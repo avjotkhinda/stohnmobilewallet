@@ -27,6 +27,10 @@ jobs:
       # this is what stops the two from describing different cadences or outcomes.
       - name: Check alert-channel guidance matches docs/ALERTS.md
         run: bash tools/verify-alert-guidance.sh
+      # Both schedule scripts are exercised against a stub gh: an API error has to read as "could not
+      # check", not as a disabled schedule or a traceback.
+      - name: Check a failed API call is reported as unchecked, not as a disabled schedule
+        run: bash tools/verify-schedule-watch-errors.sh
       - name: Cross-check the restore path against the wallet-migration script
         run: bash scripts/verify-restore-path.sh
       - name: Verify APK sidecars (artifacts/ is untracked, so this passes with none present)

@@ -183,3 +183,4 @@
 ./tools/verify-files-list.sh
 ./tools/verify-fullmode-repair.sh
 ./tools/verify-metadata-minimal.sh
+./tools/verify-schedule-watch-errors.sh

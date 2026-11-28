@@ -14,6 +14,10 @@ set -euo pipefail
 # schedule is tracked in a single issue and announced to the channel once, so a long outage costs one
 # message rather than one per day; the run itself still fails, so the repository shows it.
 #
+# A failed API call is not a stopped schedule: when `gh` cannot answer, the run reports "could not
+# check" and exits 2 without opening an issue, because an issue that says the schedule is disabled
+# would be repaired by nothing and would close by itself on the next run that could read GitHub.
+#
 # WATCH_DRY_RUN=1 runs every check and prints the verdict without touching GitHub, any issue, or the
 # channel. WATCH_MAX_LINES (default 40) bounds how much of the check output goes into the issue.
 #
@@ -76,15 +80,27 @@ BODY="$(mktemp)"
 trap 'rm -f "$LOG" "$BODY"' EXIT
 
 problem=""
+# Something GitHub did not answer for. Kept apart from `problem`: "the API is down" is not a finding
+# about the schedule, and reporting it as one is what opened a false outage issue for a 404.
+unchecked=()
 
 # Is the schedule still wired up at all: cron present, workflow enabled, default branch? The dry run's
 # own check is reused rather than reimplemented, so the two can never disagree about "is it wired".
+wiring_status=0
 if bash "$ROOT/scripts/verify-pin-schedule.sh" "$WORKFLOW_FILE" "$WORKFLOW_NAME" "$CRON_SUBJECT" > "$LOG" 2>&1; then
   echo "WATCH: schedule wiring is intact"
 else
-  problem="disabled"
+  wiring_status=$?
 fi
 cat "$LOG"
+
+# 2 is that check's "GitHub did not answer": an auth or API failure, not a disabled schedule. Only a
+# real verdict from it (1) may become "disabled".
+case "$wiring_status" in
+  0) ;;
+  2) unchecked+=("the schedule wiring") ;;
+  *) problem="disabled" ;;
+esac
 
 [[ -n "${GH_TOKEN:-}" ]] || {
   echo "WATCH: GH_TOKEN is not set, so the schedule cannot be checked against GitHub" >&2
@@ -98,15 +114,33 @@ cat "$LOG"
 # Has it actually fired? An enabled workflow that never runs looks identical from the inside, and
 # leaves no log anywhere - which is why the age of the last scheduled run is checked, not assumed.
 # Only scheduled runs count: a hand dispatch proves the file parses, not that the cron fires.
-last_run="$(gh api "repos/$GH_REPO/actions/workflows/$WORKFLOW_NAME/runs?event=schedule&per_page=1" \
-  --jq '.workflow_runs[0].created_at // ""' 2>/dev/null || true)"
-created="$(gh api "repos/$GH_REPO/actions/workflows/$WORKFLOW_NAME" --jq '.created_at // ""' 2>/dev/null || true)"
+#
+# A failed read is not "no run yet": that would be a stale verdict drawn from no evidence, and the
+# error body gh prints for a 404 is not a timestamp, so it is caught here and the age check skipped.
+last_run=""
+created=""
+age_checked=1
+if ! last_run="$(gh api "repos/$GH_REPO/actions/workflows/$WORKFLOW_NAME/runs?event=schedule&per_page=1" \
+  --jq '.workflow_runs[0].created_at // ""')"; then
+  unchecked+=("the age of the last scheduled run")
+  age_checked=0
+fi
+if ! created="$(gh api "repos/$GH_REPO/actions/workflows/$WORKFLOW_NAME" --jq '.created_at // ""')"; then
+  unchecked+=("the workflow's creation date")
+  age_checked=0
+fi
 
 # A workflow that has never run on schedule is only late once it is older than the limit: a check
 # added yesterday has not missed anything yet, and crying wolf on day one teaches people to ignore it.
-age_check="$(python3 - "$last_run" "$created" "$MAX_AGE_DAYS" <<'PY'
+age_check=""
+verdict=""
+note=""
+if (( age_checked )); then
+  age_check="$(python3 - "$last_run" "$created" "$MAX_AGE_DAYS" <<'PY'
 import datetime as dt
 import sys
+
+UNREADABLE = object()
 
 last_run, created, max_days = sys.argv[1], sys.argv[2], int(sys.argv[3])
 
@@ -117,12 +151,22 @@ def parse(value):
     # shape this check has not seen yet cannot crash the watchdog instead of reporting on it.
     if not value:
         return None
-    return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    try:
+        return dt.datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        # An API error body is not a timestamp, and a traceback here fails the run without saying
+        # what it could not read. The caller reports this as unchecked instead.
+        return UNREADABLE
 
 
 now = dt.datetime.now(dt.timezone.utc)
 recent = parse(last_run)
 began = parse(created)
+
+for value, parsed in ((last_run, recent), (created, began)):
+    if parsed is UNREADABLE:
+        print(f"unreadable\tGitHub answered with {value!r}, which is not a timestamp")
+        raise SystemExit(0)
 
 if recent is not None:
     age = (now - recent).days
@@ -136,19 +180,33 @@ else:
     print("ok\tno scheduled run yet, but the workflow is younger than the limit")
 PY
 )"
+  verdict="${age_check%%$'\t'*}"
+  note="${age_check#*$'\t'}"
 
-verdict="${age_check%%$'\t'*}"
-note="${age_check#*$'\t'}"
-echo "WATCH: $note"
+  case "$verdict" in
+    ok) echo "WATCH: $note" ;;
+    stale)
+      problem="${problem:+$problem, }stale"
+      echo "WATCH: $note"
+      # The line the chat payload quotes, in the same shape the schedule check already uses.
+      echo "PIN SCHEDULE: FAIL: $note" >> "$LOG"
+      ;;
+    *)
+      # Not an age at all: an unreadable answer, which says nothing about whether the schedule fires.
+      unchecked+=("the age of the last scheduled run")
+      echo "WATCH: could not check the age of the last scheduled run: $note" >&2
+      ;;
+  esac
+fi
 
-if [[ "$verdict" == "stale" ]]; then
-  problem="${problem:+$problem, }stale"
-  # The line the chat payload quotes, in the same shape the schedule check already uses.
-  echo "PIN SCHEDULE: FAIL: $note" >> "$LOG"
+unchecked_note=""
+if (( ${#unchecked[@]} )); then
+  unchecked_note="$(printf '%s; ' "${unchecked[@]}")"
+  unchecked_note="${unchecked_note%; }"
 fi
 
 if [[ "$DRY_RUN" == "1" ]]; then
-  echo "WATCH: dry run - verdict is '${problem:-ok}'; no issue and no message sent"
+  echo "WATCH: dry run - verdict is '${problem:-ok}'${unchecked_note:+; could not check $unchecked_note}; no issue and no message sent"
   exit 0
 fi
 
@@ -156,6 +214,16 @@ command -v gh >/dev/null || {
   echo "WATCH: the gh CLI is not installed" >&2
   exit 2
 }
+
+# A run that could not reach GitHub knows nothing about the schedule, so it claims nothing: opening
+# the outage issue here would say the schedule is disabled, which is the one thing it did not
+# establish, and it would close again on the next run that could read GitHub. Exit 2 keeps the run
+# from passing quietly, and any issue already open is left as it is. Before the issue lookup, so a
+# failing API cannot fail the run on its own terms instead.
+if [[ -z "$problem" && -n "$unchecked_note" ]]; then
+  echo "WATCH: could not check $unchecked_note; GitHub did not answer, so the schedule's state is unknown - no issue and no message sent" >&2
+  exit 2
+fi
 
 # The one open issue this watchdog owns, matched on a title prefix of its own: the pin failures use
 # "[pin-liveness]", a stopped weekly schedule uses "[pin-schedule]", the watchdog's own uses

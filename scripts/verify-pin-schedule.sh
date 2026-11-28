@@ -14,12 +14,20 @@ set -euo pipefail
 #
 # Needs GH_TOKEN and GH_REPO in the environment for the default-branch and Actions-state checks;
 # PIN_LIVENESS_WORKFLOW / PIN_LIVENESS_WORKFLOW_NAME exist so the checks themselves can be exercised.
+#
+# Exit status: 0 when the schedule is wired up, 1 when it is not (no workflow file, no cron, a
+# disabled or unexpected state), and 2 when GitHub could not be asked at all - a bad token, a 404, a
+# 5xx. scripts/watch-pin-schedule.sh reads 2 as "could not check", because GitHub not answering is
+# not evidence that the schedule stopped, and an outage issue opened for one would be a lie.
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORKFLOW="${1:-${PIN_LIVENESS_WORKFLOW:-$ROOT/.github/workflows/pin-liveness.yml}}"
 WORKFLOW_NAME="${2:-${PIN_LIVENESS_WORKFLOW_NAME:-pin-liveness.yml}}"
 SUBJECT="${3:-weekly}"
 
 fail() { echo "PIN SCHEDULE: FAIL: $*" >&2; exit 1; }
+# No verdict was reached, so this is deliberately not `fail`: the caller has to be able to tell a
+# schedule that is broken from one that could not be read.
+unchecked() { echo "PIN SCHEDULE: COULD NOT CHECK: $*" >&2; exit 2; }
 note() { echo "PIN SCHEDULE: $*"; }
 
 [[ -f "$WORKFLOW" ]] || fail "no workflow file at $WORKFLOW"
@@ -30,13 +38,17 @@ cron_lines="$(sed -n "s/^[[:space:]]*-[[:space:]]*cron:[[:space:]]*['\"]\(.*\)['
 cron="${cron_lines%%$'\n'*}"
 [[ -n "$cron" ]] || fail "$(basename "$WORKFLOW") declares no schedule cron; a scheduled run would never happen"
 
-[[ -n "${GH_TOKEN:-}" ]] || fail "GH_TOKEN is not set, so the schedule cannot be checked against GitHub"
-[[ -n "${GH_REPO:-}" ]] || fail "GH_REPO is not set, so the schedule cannot be checked against GitHub"
+[[ -n "${GH_TOKEN:-}" ]] || unchecked "GH_TOKEN is not set, so the schedule cannot be checked against GitHub"
+[[ -n "${GH_REPO:-}" ]] || unchecked "GH_REPO is not set, so the schedule cannot be checked against GitHub"
 
 # Schedules only fire from the default branch: a workflow committed to another branch is invisible to
 # the scheduler, so a dry run on such a branch saying "everything is fine" would be a lie.
-default_branch="$(gh api "repos/$GH_REPO" --jq '.default_branch')"
-[[ -n "$default_branch" ]] || fail "could not read the default branch of $GH_REPO"
+# gh exits non-zero when the API refuses, and its own message goes to stderr (the caller captures
+# it), so the failure is caught here rather than left to look like an empty answer. An empty or
+# non-JSON answer is not usable either: the schedule's state is unknown, not healthy.
+default_branch="$(gh api "repos/$GH_REPO" --jq '.default_branch')" \
+  || unchecked "gh api repos/$GH_REPO failed"
+[[ -n "$default_branch" ]] || unchecked "could not read the default branch of $GH_REPO"
 checked_out="$(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
 if [[ "$checked_out" != "$default_branch" ]]; then
   note "note: this checkout is '$checked_out', which is not the default branch '$default_branch'"
@@ -44,7 +56,9 @@ if [[ "$checked_out" != "$default_branch" ]]; then
 fi
 
 # GitHub reports a schedule disabled for inactivity as a workflow state rather than a failed run.
-state="$(gh api "repos/$GH_REPO/actions/workflows/$WORKFLOW_NAME" --jq '.state')"
+state="$(gh api "repos/$GH_REPO/actions/workflows/$WORKFLOW_NAME" --jq '.state')" \
+  || unchecked "gh api repos/$GH_REPO/actions/workflows/$WORKFLOW_NAME failed"
+[[ -n "$state" ]] || unchecked "GitHub reported no state for $WORKFLOW_NAME"
 case "$state" in
   active) note "workflow state: active" ;;
   disabled_inactivity)

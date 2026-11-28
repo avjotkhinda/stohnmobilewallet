@@ -116,7 +116,8 @@ the run page alone.
 
 `schedule-watchdog` runs the *same* age check twice, aimed at two different
 schedules. Either one failing is enough to make the run red, so a red daily run
-is always a statement about a schedule, never about the channel.
+is a statement about a schedule - or about not being able to read one - never
+about the channel.
 
 | Step | Watches | Cron | Limit | Red when |
 | --- | --- | --- | --- | --- |
@@ -138,6 +139,17 @@ Both steps run `scripts/watch-pin-schedule.sh`, and each asks two questions. A
    while a last run 3 days and 23 hours old still counts as 3 days. A workflow
    that has never fired on schedule is only late once the workflow itself is
    older than the limit, so a check added yesterday is not red on day one.
+
+A failed API call is neither a yes nor a no. When `gh` answers with an error - a
+404, an expired token, a 5xx - GitHub never judged the schedule, so that is
+reported as **could not check** and the step exits 2 instead of 1. The run is
+still red, because a check that did not happen must not pass quietly, but it
+opens no issue and sends no message: "the schedule is disabled" is the one thing
+it did not establish, and such an issue would close by itself on the next run
+that could read GitHub. `scripts/verify-pin-schedule.sh` prints
+`PIN SCHEDULE: COULD NOT CHECK: …`, the watchdog adds
+`WATCH: could not check …`, and the wiring check keeps its `PIN SCHEDULE: FAIL:`
+line for a schedule that really is broken.
 
 The log says which question failed and by how much: either the wiring line
 (`GitHub disabled this workflow after 60 days…`, `this workflow is disabled
