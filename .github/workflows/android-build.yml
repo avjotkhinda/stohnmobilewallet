@@ -101,7 +101,7 @@ jobs:
         # the wrong checksum; Gradle's own verification names the artifact. There is no setup-gradle
         # cache here on purpose, so this fetches everything over the network - the retry wrapper that
         # keeps a flaky fetch from failing the job (and never retries a pin failure) lives in the
-        # script, with the reasoning for both layers.
+        # script, together with the reasoning for the retry.
         run: bash tools/resolve-every-configuration.sh
       - name: Regenerate the pins and compare with the committed file
         run: bash tools/verify-metadata-minimal.sh

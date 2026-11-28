@@ -10,18 +10,15 @@
 # --refresh-dependencies sends every request to the network, and CI deliberately has no setup-gradle
 # cache before this step, so a flaky Maven Central or Plugin Portal fetch fails a job whose commit
 # builds fine - which is how the step went red twice in three runs (a missing jar, then the Kotlin
-# Compose plugin marker). Two layers keep those out of main:
-#   * In-process, which is why the wait is seconds rather than another six-minute resolution: Gradle
-#     retries an access it classifies as a transient network issue three times and then disables that
-#     repository for the rest of the build, turning a blip into "artifact not found". The two
-#     properties below are Gradle's own retry knobs - read with Integer.getInteger in
-#     ErrorHandlingModuleComponentRepository, so undocumented and unsupported, but still read in the
-#     Gradle 9.6 this project wraps - and widen that to eight attempts from a 2s doubling backoff.
-#   * Whole-run, as the backstop for when Gradle gives up anyway, normally because it disabled the
-#     repository: the resolution runs up to three times, and a retry happens only when the log shows
-#     the failure was the network.
+# Compose plugin marker). Gradle's built-in in-process retry does not cover that: after three attempts
+# it disables the repository for the rest of the build, so a blip becomes "artifact not found". The
+# retry is therefore the script's own - the whole resolution runs up to three times, and a retry
+# happens only when the log shows the failure was the network. Nothing here tunes Gradle through an
+# internal property: those knobs are undocumented, read by name in ErrorHandlingModuleComponentRepository,
+# and could be renamed or dropped by a Gradle upgrade, so the layer that matters is one this repository
+# controls rather than one that silently disappears.
 #
-# Neither layer touches the pin check. A verification failure is reported on the first attempt, and
+# The retry never touches the pin check. A verification failure is reported on the first attempt, and
 # the exit status is always the last attempt's, so a retry can make a flaky fetch green but can never
 # turn a real pin failure green.
 set -euo pipefail
@@ -43,8 +40,6 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
   echo "::group::resolveEveryConfiguration (attempt $attempt of $attempts)"
   set +e
   ./gradlew --no-daemon --refresh-dependencies --console=plain \
-    -Dorg.gradle.internal.repository.max.tentatives=8 \
-    -Dorg.gradle.internal.repository.initial.backoff=2000 \
     -I tools/resolve-all-configurations.init.gradle resolveEveryConfiguration 2>&1 | tee "$log"
   status=${PIPESTATUS[0]}
   set -e
