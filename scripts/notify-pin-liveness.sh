@@ -180,12 +180,31 @@ add_route "fallback (repository variable)" "$FALLBACK_VAR"
 
 if [[ ${#ROUTE_NAMES[@]} -eq 0 ]]; then
   HINT="$(alert_name_hint)"
+  # The fix text belongs to scripts/report-missing-alert-channel.sh, which prints it on every
+  # scheduled run: the two settings pages, the environment caveat and the alert-test pointer, read
+  # from that one script so the run that had an alert to send and the run that merely notices a gap
+  # cannot tell the user different things.
+  report_script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/report-missing-alert-channel.sh"
+  fix_text="$(bash "$report_script" --fix-text 2>/dev/null || true)"
+  if [[ -z "$fix_text" ]]; then
+    # The shared text could not be read, which an unusual checkout can cause. Say the same four things
+    # anyway - both settings pages, the environment caveat, and the hand-run test that proves
+    # delivery - so this message never names a setting without saying where it goes or how to check
+    # that it worked.
+    fix_repo="${GH_REPO:-${GITHUB_REPOSITORY:-}}"
+    fix_origin="${GITHUB_SERVER_URL:-https://github.com}"
+    if [[ -n "$fix_repo" ]]; then
+      fix_text="Set the repository secret PIN_ALERT_WEBHOOK_URL (${fix_origin}/${fix_repo}/settings/secrets/actions/new) or a repository variable of the same name (${fix_origin}/${fix_repo}/settings/variables/actions/new); optional second route PIN_ALERT_WEBHOOK_URL_FALLBACK, in either tab. It must not be an environment secret or variable: this workflow declares no \`environment:\`, so one scoped to an environment is invisible to it. To prove delivery first: Actions -> alert-test -> Run workflow posts one labelled test message and goes red if nothing arrives. Setup and troubleshooting: docs/ALERTS.md."
+    else
+      fix_text="Set the repository secret PIN_ALERT_WEBHOOK_URL, or a repository variable of the same name, under Settings -> Secrets and variables -> Actions; optional second route PIN_ALERT_WEBHOOK_URL_FALLBACK, in either tab. It must not be an environment secret or variable: this workflow declares no \`environment:\`, so one scoped to an environment is invisible to it. To prove delivery first: Actions -> alert-test -> Run workflow posts one labelled test message and goes red if nothing arrives. Setup and troubleshooting: docs/ALERTS.md."
+    fi
+  fi
   summarize "- Alert channel: **not configured** (\`PIN_ALERT_WEBHOOK_URL\` and \`PIN_ALERT_WEBHOOK_URL_FALLBACK\` are empty as both a secret and a repository variable), so the ${KIND} could not be sent. ${HINT}."
   if [[ "$STRICT" == "1" ]]; then
-    echo "::error title=No alert channel configured::Neither PIN_ALERT_WEBHOOK_URL nor PIN_ALERT_WEBHOOK_URL_FALLBACK is set, as a secret or a repository variable, so no alert could be delivered. ${HINT}. Add either under Settings - Secrets and variables - Actions. Setup and troubleshooting: docs/ALERTS.md."
+    echo "::error title=No alert channel configured::Neither PIN_ALERT_WEBHOOK_URL nor PIN_ALERT_WEBHOOK_URL_FALLBACK is set, as a secret or a repository variable, so no alert could be delivered. ${fix_text} ${HINT}."
     exit 1
   fi
-  echo "::notice title=No alert channel configured::Set PIN_ALERT_WEBHOOK_URL - as a secret, or as a repository variable if that is easier - and optionally PIN_ALERT_WEBHOOK_URL_FALLBACK as a second route, to be told here instead of only in the Actions tab. ${HINT}."
+  echo "::notice title=No alert channel configured::The ${KIND} was not sent, so it is only on this run's page. ${fix_text} ${HINT}."
   exit 0
 fi
 
