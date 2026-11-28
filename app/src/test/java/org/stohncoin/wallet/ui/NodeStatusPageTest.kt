@@ -336,6 +336,40 @@ class NodeStatusPageTest {
     }
 
     @Test
+    fun savingFromTheSetCustomPeerDialogWritesOnlyTheTestnetPeer() {
+        // The testnet twin of the test above: the plain path has to route by the network on screen,
+        // not by the value it happens to hold. Without this, testnet was only covered from a
+        // skipped peer, so a fix that sent the ordinary path to mainnet would go unnoticed.
+        val testnet = mutableListOf<String?>()
+        val mainnet = mutableListOf<String?>()
+        val dialogs = NodeStatusDialogs()
+        render(
+            peers = { 1 },
+            network = RuntimeBackend.Network.TESTNET,
+            savedPeer = "node.example.org:47218",
+            onTestnetPeer = { testnet += it },
+            onMainnetPeer = { mainnet += it },
+            dialogs = dialogs
+        )
+
+        // Nothing is skipped, so this is the plain path and not a repair.
+        compose.onAllNodesWithText("Fix custom peer").assertCountEquals(0)
+        compose.onNodeWithText("Set custom peer").performScrollTo().performClick()
+        // A different host from the stored one, so the save cannot be mistaken for the seed, and a
+        // port only a testnet peer uses, so the value names the chain it belongs to.
+        compose.onNode(hasSetTextAction()).performTextReplacement(" node2.example.org:47218 ")
+        compose.onNodeWithText("Save").performClick()
+
+        assertEquals(
+            "the address typed on the plain path must be saved as the testnet peer, trimmed as the dialog normalizes it",
+            listOf<String?>("node2.example.org:47218"),
+            testnet
+        )
+        assertEquals("a testnet save must not touch the mainnet peer", emptyList<String?>(), mainnet)
+        assertNull("saving closes the dialog it was opened from", dialogs.open)
+    }
+
+    @Test
     fun onlyOneControlOpensTheCustomPeerDialogWhenAPeerIsSkipped() {
         // Guard, not a description: the warning is the tempting place to add a second button that
         // opens the peer dialog, which would split the user's choice and could seed it differently.
