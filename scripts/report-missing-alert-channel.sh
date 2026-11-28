@@ -97,6 +97,7 @@ fi
   echo
   echo "$alert_test"
   echo "Full setup and troubleshooting, starting at the red-versus-warning section: [docs/ALERTS.md - Red or warning](${alerts_section_url})"
+  echo
   echo 'Once either name exists this step logs `alert channel: configured`; until then the checks above are still reported normally.'
 } >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"
 
