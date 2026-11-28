@@ -2,6 +2,7 @@ package org.stohncoin.wallet.ui
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -487,6 +488,68 @@ class NodeStatusPageTest {
         compose.onNodeWithText("Change network").performScrollTo().performClick()
 
         assertEquals(NodeStatusDialogs.Open.NETWORK, dialogs.open)
+    }
+
+    @Test
+    fun switchingTheNetworkSeedsThePeerDialogFromTheNewNetworksSavedPeer() {
+        // Rendered here instead of through [render], which fixes the network for the screen's whole
+        // life: this case has to flip it the way the wallet does when the network dialog applies.
+        val dialogs = NodeStatusDialogs()
+        // Both chains keep a peer, and the two addresses differ, so the seed the dialog receives
+        // names the network it was opened on rather than matching whichever value was seen last.
+        val testnetPeer = "testnet.example.org:47218"
+        val mainnetPeer = "mainnet.example.org:37218"
+        var network by mutableStateOf(RuntimeBackend.Network.TESTNET)
+        compose.setContent {
+            NodeStatusPage(
+                state = state(peers = 1),
+                runningForMillis = ZeroPeerHint.DELAY_MILLIS,
+                target = NodeStatusTarget(
+                    network = network,
+                    pruneMode = NodeStorage.Mode.FULL,
+                    testnetPeer = testnetPeer,
+                    mainnetPeer = mainnetPeer
+                ),
+                storage = NodeStatusStorage(),
+                dialogs = dialogs,
+                actions = NodeStatusActions(
+                    onStart = {},
+                    onStop = {},
+                    onNetwork = { chosen -> network = chosen },
+                    loadPeers = { emptyList() }
+                )
+            )
+        }
+
+        // The user's switch: the network dialog applies the choice and closes behind it.
+        compose.onNodeWithText("Change network").performScrollTo().performClick()
+        assertEquals(NodeStatusDialogs.Open.NETWORK, dialogs.open)
+        compose.onNodeWithText(RuntimeBackend.Network.MAINNET.label).performClick()
+        compose.waitForIdle()
+        assertNull("choosing a network closes its dialog", dialogs.open)
+
+        // On mainnet the row must seed the peer dialog from mainnet's stored peer; carrying the
+        // testnet address across would offer a mainnet save the other chain's host.
+        compose.onNodeWithText("Set custom peer").performScrollTo().performClick()
+        assertEquals(NodeStatusDialogs.Open.PEER, dialogs.open)
+        assertEquals(
+            "the peer dialog must start from the peer stored for the network now in use",
+            mainnetPeer,
+            dialogs.peerSeed
+        )
+        compose.onNodeWithText("Cancel").performClick()
+
+        // And back the other way, so the seed is following the network rather than keeping the
+        // first value it was given.
+        compose.onNodeWithText("Change network").performScrollTo().performClick()
+        compose.onNodeWithText(RuntimeBackend.Network.TESTNET.label).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Set custom peer").performScrollTo().performClick()
+        assertEquals(
+            "switching back must seed from the testnet peer, not the mainnet one just seen",
+            testnetPeer,
+            dialogs.peerSeed
+        )
     }
 
     @Test
