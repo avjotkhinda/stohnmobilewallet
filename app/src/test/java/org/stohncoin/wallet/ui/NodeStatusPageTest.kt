@@ -1,5 +1,6 @@
 package org.stohncoin.wallet.ui
 
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,7 +53,15 @@ class NodeStatusPageTest {
         peers: () -> Int,
         loadPeers: suspend () -> List<WalletRpc.PeerInfo> = { emptyList() },
         network: RuntimeBackend.Network = RuntimeBackend.Network.TESTNET,
+        // Held in state so the screen's own network dialog can switch it, as the wallet does;
+        // every other test keeps a fixed network for the screen's whole life.
+        activeNetwork: MutableState<RuntimeBackend.Network> = mutableStateOf(network),
         savedPeer: String? = null,
+        // The stored peer belongs to the network on screen, as it would in the wallet: on
+        // mainnet a testnet value would leave the dialog with nothing to fix. A test that switches
+        // networks names each chain's peer instead.
+        testnetPeer: String? = if (network == RuntimeBackend.Network.TESTNET) savedPeer else null,
+        mainnetPeer: String? = if (network == RuntimeBackend.Network.MAINNET) savedPeer else null,
         skippedPeer: String? = null,
         running: Boolean = true,
         onTestnetPeer: (String?) -> Unit = {},
@@ -64,12 +73,10 @@ class NodeStatusPageTest {
                 state = state(peers(), if (running) NodeController.Status.SYNCING else NodeController.Status.STOPPED),
                 runningForMillis = ZeroPeerHint.DELAY_MILLIS,
                 target = NodeStatusTarget(
-                    network = network,
+                    network = activeNetwork.value,
                     pruneMode = NodeStorage.Mode.FULL,
-                    // The stored peer belongs to the network on screen, as it would in the wallet: on
-                    // mainnet a testnet value would leave the dialog with nothing to fix.
-                    testnetPeer = if (network == RuntimeBackend.Network.TESTNET) savedPeer else null,
-                    mainnetPeer = if (network == RuntimeBackend.Network.MAINNET) savedPeer else null,
+                    testnetPeer = testnetPeer,
+                    mainnetPeer = mainnetPeer,
                     skippedPeer = skippedPeer
                 ),
                 storage = NodeStatusStorage(),
@@ -77,6 +84,7 @@ class NodeStatusPageTest {
                 actions = NodeStatusActions(
                     onStart = {},
                     onStop = {},
+                    onNetwork = { activeNetwork.value = it },
                     onTestnetPeer = onTestnetPeer,
                     onMainnetPeer = onMainnetPeer,
                     loadPeers = loadPeers
@@ -492,34 +500,20 @@ class NodeStatusPageTest {
 
     @Test
     fun switchingTheNetworkSeedsThePeerDialogFromTheNewNetworksSavedPeer() {
-        // Rendered here instead of through [render], which fixes the network for the screen's whole
-        // life: this case has to flip it the way the wallet does when the network dialog applies.
+        // The only test that flips the network mid-test; [render] holds it in state so the screen's
+        // own dialog can switch it the way the wallet does.
         val dialogs = NodeStatusDialogs()
         // Both chains keep a peer, and the two addresses differ, so the seed the dialog receives
         // names the network it was opened on rather than matching whichever value was seen last.
         val testnetPeer = "testnet.example.org:47218"
         val mainnetPeer = "mainnet.example.org:37218"
-        var network by mutableStateOf(RuntimeBackend.Network.TESTNET)
-        compose.setContent {
-            NodeStatusPage(
-                state = state(peers = 1),
-                runningForMillis = ZeroPeerHint.DELAY_MILLIS,
-                target = NodeStatusTarget(
-                    network = network,
-                    pruneMode = NodeStorage.Mode.FULL,
-                    testnetPeer = testnetPeer,
-                    mainnetPeer = mainnetPeer
-                ),
-                storage = NodeStatusStorage(),
-                dialogs = dialogs,
-                actions = NodeStatusActions(
-                    onStart = {},
-                    onStop = {},
-                    onNetwork = { chosen -> network = chosen },
-                    loadPeers = { emptyList() }
-                )
-            )
-        }
+        render(
+            peers = { 1 },
+            activeNetwork = mutableStateOf(RuntimeBackend.Network.TESTNET),
+            testnetPeer = testnetPeer,
+            mainnetPeer = mainnetPeer,
+            dialogs = dialogs
+        )
 
         // The user's switch: the network dialog applies the choice and closes behind it.
         compose.onNodeWithText("Change network").performScrollTo().performClick()
