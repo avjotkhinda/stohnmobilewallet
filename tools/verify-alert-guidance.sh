@@ -23,7 +23,12 @@
 #   * every alert variable it names is documented (the *_VAR plumbing is skipped: those are the
 #     copies the script reads from repository variables, not names a user sets);
 #   * docs/ALERTS.md has a table row for it, and the cadence in that row matches its crons;
-#   * the row's "Missing channel" outcome matches whether the workflow runs the notifier strictly.
+#   * the row's "Missing channel" outcome matches whether the workflow runs the notifier strictly;
+#   * every scheduled step that runs scripts/report-missing-alert-channel.sh passes it the same
+#     PIN_ALERT_* variables. That script owns the one copy of the text, but each step's env decides
+#     whether the text is printed at all, so a route wired into one workflow and missed in the other
+#     makes the two schedules disagree about whether a channel is configured - and the one that was
+#     missed reports the standing gap on a run that would in fact deliver.
 # The reverse is checked too: a documented workflow must still exist and mention the channel, so
 # the table cannot keep a row for a workflow that was renamed or lost its delivery step. The step
 # names listed under "Which steps read it" are checked the same way against the workflow that runs
@@ -67,6 +72,9 @@ if not rows:
 
 STEP_START = re.compile(r"^\s*-\s+\S")
 RUN_BLOCK = re.compile(r"^(\s*)run:\s*([|>][-+]?)?\s*$")
+ENV_BLOCK = re.compile(r"^(\s*)env:\s*$")
+INLINE_ENV = re.compile(r"^\s*env:\s*\{(.*)\}\s*$")
+ENV_KEY = re.compile(r"^\s*([A-Z][A-Z0-9_]*)\s*:")
 ANNOTATION = re.compile(r"::(?:warning|error|notice)\b")
 
 
@@ -77,6 +85,19 @@ def without_comments(source):
     )
 
 
+def named_steps(text):
+    """(label, lines) for each workflow step, whether or not it names an alert variable."""
+    steps = []
+    lines = text.splitlines()
+    starts = [index for index, line in enumerate(lines) if STEP_START.match(line)]
+    for position, start in enumerate(starts):
+        end = starts[position + 1] if position + 1 < len(starts) else len(lines)
+        body = lines[start:end]
+        name = re.search(r"^\s*-\s+name:\s*(.+?)\s*$", "\n".join(body), re.M)
+        steps.append((name.group(1) if name else f"the step at line {start + 1}", body))
+    return steps
+
+
 def alert_steps(text):
     """(label, lines) for each workflow step that names an alert variable.
 
@@ -84,18 +105,11 @@ def alert_steps(text):
     annotation it writes is about the channel at all, and a step is far cheaper to delimit
     reliably than the shell around a redirection.
     """
-    steps = []
-    lines = text.splitlines()
-    starts = [index for index, line in enumerate(lines) if STEP_START.match(line)]
-    for position, start in enumerate(starts):
-        end = starts[position + 1] if position + 1 < len(starts) else len(lines)
-        body = lines[start:end]
-        joined = "\n".join(body)
-        if not re.search(r"\bPIN_ALERT_[A-Z0-9_]+\b", joined):
-            continue
-        name = re.search(r"^\s*-\s+name:\s*(.+?)\s*$", joined, re.M)
-        steps.append((name.group(1) if name else f"the step at line {start + 1}", body))
-    return steps
+    return [
+        (label, body)
+        for label, body in named_steps(text)
+        if re.search(r"\bPIN_ALERT_[A-Z0-9_]+\b", "\n".join(body))
+    ]
 
 
 def run_scripts(body):
@@ -121,6 +135,37 @@ def run_scripts(body):
             scripts.append([single.group(1)])
         index += 1
     return scripts
+
+
+def env_names(body):
+    """The variable names a step's env: block declares.
+
+    Read per step rather than per workflow, because two steps in the same job can pass different
+    sets - that difference is exactly what the report-script check below is looking for.
+    """
+    names = []
+    index = 0
+    while index < len(body):
+        inline = INLINE_ENV.match(body[index])
+        if inline:
+            names.extend(re.findall(r"(?:^|,)\s*([A-Z][A-Z0-9_]*)\s*:", inline.group(1)))
+            index += 1
+            continue
+        block = ENV_BLOCK.match(body[index])
+        if not block:
+            index += 1
+            continue
+        indent = len(block.group(1))
+        index += 1
+        while index < len(body):
+            line = body[index]
+            if line.strip() and len(line) - len(line.lstrip()) <= indent:
+                break
+            key = ENV_KEY.match(line)
+            if key:
+                names.append(key.group(1))
+            index += 1
+    return names
 
 
 def grouping_characters(line):
@@ -277,6 +322,46 @@ for name, (path, text) in workflows.items():
         fail(f"{path} runs the notifier strictly but {docs_path} says a missing channel is {row['missing']!r}")
     if not strict and "warning only" not in row["missing"]:
         fail(f"{path} warns when the channel is missing but {docs_path} says {row['missing']!r}")
+
+# The shared report script owns one copy of the text, but whether a run prints that text at all
+# is decided by the variables in the invoking step's env. A route added to one workflow and not
+# the other is therefore silent: the script is the same, the wording is the same, and the two
+# schedules simply answer "is a channel configured?" differently. So every scheduled step that
+# runs it has to pass the same PIN_ALERT_* set.
+REPORT_SCRIPT = "scripts/report-missing-alert-channel.sh"
+report_steps = []
+for name, (path, text) in workflows.items():
+    if not re.findall(r"cron:\s*['\"]([^'\"]+)['\"]", text):
+        continue
+    for label, step in named_steps(text):
+        runs = [
+            line
+            for script in run_scripts(step)
+            for line in script
+            if not line.lstrip().startswith("#")
+        ]
+        if not any(REPORT_SCRIPT in line for line in runs):
+            continue
+        passed = {v for v in env_names(step) if v.startswith("PIN_ALERT_")}
+        report_steps.append((path, label, passed))
+
+if report_steps:
+    every = set().union(*(passed for _path, _label, passed in report_steps))
+    for path, label, passed in report_steps:
+        if not passed:
+            fail(
+                f"{path} runs {REPORT_SCRIPT} in step {label!r} without passing any PIN_ALERT_* "
+                f"variable, so the shared text cannot tell a configured channel from a missing one"
+            )
+            continue
+        missing = sorted(every - passed)
+        if missing:
+            fail(
+                f"{path} runs {REPORT_SCRIPT} in step {label!r} without passing "
+                f"{', '.join(missing)}, which another scheduled step that runs it passes; every "
+                f"scheduled workflow has to pass the same PIN_ALERT_* set, or a route reaches one "
+                f"schedule and is silently missed on the other"
+            )
 
 for name, row in rows.items():
     entry = workflows.get(name)
