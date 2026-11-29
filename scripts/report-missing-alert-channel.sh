@@ -70,7 +70,7 @@ fi
 # and not the others.
 environment_caveat='It must not be an environment secret or variable: this workflow declares no `environment:`, so one scoped to an environment is invisible to it.'
 alert_test='To prove delivery first: Actions -> alert-test -> Run workflow posts one labelled test message and goes red if nothing arrives.'
-fix_text="Set ${settings_choices}; optional second route PIN_ALERT_WEBHOOK_URL_FALLBACK, in either tab. ${environment_caveat} ${alert_test} Setup and troubleshooting, starting at the red-versus-warning section: ${alerts_section_url}."
+fix_text="Set ${settings_choices}; optional second route PIN_ALERT_WEBHOOK_URL_FALLBACK, in either tab. ${environment_caveat} ${alert_test} Setup and troubleshooting, starting at the red-versus-warning section: [docs/ALERTS.md](${alerts_section_url})."
 
 if (( fix_text_only )); then
   printf '%s\n' "$fix_text"
