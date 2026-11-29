@@ -23,16 +23,16 @@ class SettingsNodeStatusWarningTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private fun state() = NodeController.State(
-        status = NodeController.Status.SYNCING,
+    private fun state(running: Boolean) = NodeController.State(
+        status = if (running) NodeController.Status.SYNCING else NodeController.Status.STOPPED,
         peers = 0,
         message = "Synchronizing Stohn blockchain…"
     )
 
-    private fun render(skippedPeer: String?, onNode: () -> Unit = {}) {
+    private fun render(skippedPeer: String?, running: Boolean = true, onNode: () -> Unit = {}) {
         compose.setContent {
             SettingsPage(
-                state = state(),
+                state = state(running),
                 info = null,
                 onSecurity = {},
                 onImport = {},
@@ -67,6 +67,20 @@ class SettingsNodeStatusWarningTest {
         compose.onNodeWithText("Node Status", substring = true).performScrollTo().performClick()
 
         assertEquals("the warned row must still be the way into Node Status", 1, opened)
+    }
+
+    @Test
+    fun aStoppedNodeDoesNotShowTheIgnoredPeerWarning() {
+        // Core is down, so nothing is being started without the peer now: the record from the last
+        // run must not turn the row into a verdict about a node that is not skipping anything.
+        render(skippedPeer = "node_bad.example:47218", running = false)
+
+        // The row is still there and still opens Node Status; only the stale warning is withheld.
+        compose.onNodeWithText("Node Status", substring = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        compose.onNodeWithText("is not a valid address", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("node_bad.example:47218", substring = true).assertDoesNotExist()
     }
 
     @Test
