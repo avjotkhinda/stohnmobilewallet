@@ -64,7 +64,15 @@ fi
 
 case "$*" in
   *" .default_branch") printf '%s\n' main ;;
-  *" .state") printf '%s\n' "${STUB_GH_STATE:-active}" ;;
+  *" .state")
+    # A 200 answer whose body is an API error, not a state. That is not a disabled workflow and
+    # must not be reported as one.
+    if [[ "${STUB_GH_MODE:-}" == state-body ]]; then
+      printf '%s\n' '{"message":"Bad credentials"}'
+    else
+      printf '%s\n' "${STUB_GH_STATE:-active}"
+    fi
+    ;;
   *" .created_at"*) printf '%s\n' "${STUB_GH_CREATED:-2026-01-05T06:23:00.000Z}" ;;
   # The notifier's near-miss probe, reached because no channel is configured.
   *"/actions/secrets"*) printf '%s\n' "" ;;
@@ -99,17 +107,18 @@ grep -v 'cron:' "$root/.github/workflows/pin-liveness.yml" > "$work/no-cron.yml"
 
 # Runs one script against the stub. The status lands in $status and the output in $work/out, so a
 # check can assert on either without a pipeline hiding the exit status.
-run() { # <script under scripts/> <mode> [workflow state] [workflow file] [last scheduled run]
+run() { # <script under scripts/> <mode> [state] [workflow file] [last scheduled run] [max age days]
   local script="$1" mode="$2" state="${3:-active}"
   local workflow="${4:-$root/.github/workflows/pin-liveness.yml}"
   local last="${5:-$recent}"
+  local max_age="${6:-9}"
   : > "$work/calls"
   : > "$work/body"
   status=0
   env -u PIN_ALERT_WEBHOOK_URL -u PIN_ALERT_WEBHOOK_URL_FALLBACK \
     -u PIN_ALERT_WEBHOOK_URL_VAR -u PIN_ALERT_WEBHOOK_URL_FALLBACK_VAR \
     PATH="$work/bin:$PATH" \
-    PIN_SCHEDULE_WORKFLOW="$workflow" \
+    PIN_SCHEDULE_WORKFLOW="$workflow" PIN_SCHEDULE_MAX_AGE_DAYS="$max_age" \
     GH_TOKEN=stub-token GH_REPO=stub/repo \
     STUB_GH_MODE="$mode" STUB_GH_LOG="$work/calls" STUB_GH_STATE="$state" \
     STUB_GH_BODY="$work/body" STUB_GH_LAST_RUN="$last" \
@@ -245,8 +254,21 @@ check "still exits 1 for a disabled schedule" test "$status" = 1
 check "still says FAIL" grep -qF 'PIN SCHEDULE: FAIL: this workflow is disabled manually' "$work/out"
 check "names the reason for the caller" grep -qF 'PIN SCHEDULE: REASON: disabled-manually' "$work/out"
 
+echo "case: the age limit is not a number"
+run watch-pin-schedule.sh healthy active "" "" 9days
+check "exits 2, so the step is red" test "$status" = 2
+check "names the variable and the value" grep -qF "PIN_SCHEDULE_MAX_AGE_DAYS must be a whole number of days, not '9days'" "$work/out"
+check_not "no traceback" grep -qE 'Traceback|ValueError' "$work/out"
+check_not "opens no issue" grep -qF -- 'issue create' "$work/calls"
+
+echo "case: the state read answers with an error body"
+run watch-pin-schedule.sh state-body
+check "exits 1" test "$status" = 1
+check "names an unexpected state" grep -qF 'is not running: in an unexpected state.' "$work/body"
+check_not "does not claim a disabled schedule" grep -qF 'not running: disabled' "$work/body"
+
 if (( failed )); then
   echo "SCHEDULE WATCH ERRORS: FAIL: $failed of $((passed + failed)) check(s) failed" >&2
   exit 1
 fi
-echo "SCHEDULE WATCH ERRORS: PASS: $passed checks across 12 cases"
+echo "SCHEDULE WATCH ERRORS: PASS: $passed checks across 14 cases"

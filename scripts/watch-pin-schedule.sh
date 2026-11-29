@@ -46,6 +46,7 @@ case "$TARGET" in
     TITLE="[pin-schedule] The weekly pin check has stopped running"
     ISSUE_PREFIX="[pin-schedule]"
     MAX_AGE_DAYS="${PIN_SCHEDULE_MAX_AGE_DAYS:-9}"
+    MAX_AGE_VAR="PIN_SCHEDULE_MAX_AGE_DAYS"
     OUTCOME_PROBLEM="schedule"
     OUTCOME_OK="schedule-ok"
     EXPLAIN='The `pin-liveness` workflow is the only thing checking that the two pinned runtime URLs still serve their bytes. GitHub schedules it from the default branch and disables it after 60 days without repository activity, so a schedule that stops leaves nobody watching the pins.'
@@ -61,6 +62,7 @@ case "$TARGET" in
     TITLE="[watchdog-schedule] The schedule watchdog has stopped running"
     ISSUE_PREFIX="[watchdog-schedule]"
     MAX_AGE_DAYS="${PIN_WATCHDOG_MAX_AGE_DAYS:-3}"
+    MAX_AGE_VAR="PIN_WATCHDOG_MAX_AGE_DAYS"
     OUTCOME_PROBLEM="watchdog-schedule"
     OUTCOME_OK="watchdog-schedule-ok"
     EXPLAIN='The `schedule-watchdog` run is what turns a weekly pin check that silently stopped into a red run and a chat message. If its own daily schedule stops, a stopped weekly check is no longer noticed within a day, so this one is watched from the weekly `pin-liveness` run as well. The pair only falls quiet together when the repository itself is inactive, which no schedule inside it can report.'
@@ -72,6 +74,15 @@ case "$TARGET" in
     exit 2
     ;;
 esac
+
+# The age check hands this value to int(). A limit that is not a number used to reach that int()
+# and die there with a ValueError traceback, which says nothing, opens no issue and looks like a
+# broken workflow. It is a configuration mistake, not a finding about the schedule, so it is named
+# and reported as "could not check" (2): the run stays red without claiming the schedule stopped.
+if [[ ! "$MAX_AGE_DAYS" =~ ^[0-9]+$ ]]; then
+  echo "WATCH: $MAX_AGE_VAR must be a whole number of days, not '$MAX_AGE_DAYS'" >&2
+  exit 2
+fi
 
 DRY_RUN="${WATCH_DRY_RUN:-0}"
 # What the issue tells the reader to do. The default is the target's own repair, because the usual
