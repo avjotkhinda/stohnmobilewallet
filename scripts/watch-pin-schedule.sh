@@ -74,6 +74,9 @@ case "$TARGET" in
 esac
 
 DRY_RUN="${WATCH_DRY_RUN:-0}"
+# What the issue tells the reader to do. The default is the target's own repair, because the usual
+# outage is a disabled workflow; the wiring check overrides it when the cause is something else.
+repair="$REPAIR"
 
 LOG="$(mktemp)"
 BODY="$(mktemp)"
@@ -94,12 +97,41 @@ else
 fi
 cat "$LOG"
 
-# 2 is that check's "GitHub did not answer": an auth or API failure, not a disabled schedule. Only a
-# real verdict from it (1) may become "disabled".
+# 2 is that check's "GitHub did not answer": an auth or API failure, not a schedule finding. Only a
+# real verdict from it (1) may become a problem, and its REASON line says which one: the same exit
+# covers a missing file, a missing cron, a disabled workflow and an unexpected state. Reporting all
+# of them as "disabled" names a cause that did not happen and points at a repair that cannot work.
 case "$wiring_status" in
   0) ;;
   2) unchecked+=("the schedule wiring") ;;
-  *) problem="disabled" ;;
+  *)
+    wiring_reason="$(sed -n 's/^PIN SCHEDULE: REASON: //p' "$LOG" | head -n 1)"
+    case "$wiring_reason" in
+      missing-workflow-file)
+        problem="the workflow file is missing"
+        repair="To repair: restore the workflow file on the default branch."
+        ;;
+      no-cron)
+        problem="the schedule trigger is missing"
+        repair="To repair: restore the \`on: schedule:\` cron entry in the workflow file."
+        ;;
+      disabled-inactivity)
+        problem="disabled after 60 days without repository activity"
+        ;;
+      disabled-manually)
+        problem="disabled manually"
+        repair="To repair: re-enable the workflow from the Actions tab."
+        ;;
+      unexpected-state)
+        problem="in an unexpected state"
+        repair="To repair: check the workflow's state in the Actions tab and re-enable it if it was disabled."
+        ;;
+      *)
+        problem="the schedule wiring is broken"
+        repair="To repair: read the check output above, which names what is wrong with the schedule wiring."
+        ;;
+    esac
+    ;;
 esac
 
 [[ -n "${GH_TOKEN:-}" ]] || {
@@ -186,6 +218,12 @@ PY
   case "$verdict" in
     ok) echo "WATCH: $note" ;;
     stale)
+      # Nothing is disabled here: the workflow is enabled and its last scheduled run is simply too
+      # old. The default repair would claim GitHub disabled it for inactivity, a state it never
+      # reported, and send the reader to re-enable something that is already on.
+      if [[ -z "$problem" ]]; then
+        repair="To repair: the workflow is enabled but has not run on schedule; check that its cron is still present on the default branch, then dispatch it by hand to confirm the run works."
+      fi
       problem="${problem:+$problem, }stale"
       echo "WATCH: $note"
       # The line the chat payload quotes, in the same shape the schedule check already uses.
@@ -248,7 +286,7 @@ render() {
     printf 'Watchdog run: %s\n\n' "$RUN_URL"
   fi
   if [[ -n "$problem" ]]; then
-    echo "$REPAIR"
+    echo "$repair"
   else
     echo "The ${TITLE_SUBJECT} is enabled and firing again."
   fi

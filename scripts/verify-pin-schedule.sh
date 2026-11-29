@@ -19,24 +19,34 @@ set -euo pipefail
 # disabled or unexpected state), and 2 when GitHub could not be asked at all - a bad token, a 404, a
 # 5xx. scripts/watch-pin-schedule.sh reads 2 as "could not check", because GitHub not answering is
 # not evidence that the schedule stopped, and an outage issue opened for one would be a lie.
+#
+# A 1 also prints `PIN SCHEDULE: REASON: <token>` before its FAIL line. Those shapes are repaired
+# differently, so the caller needs to name the one that happened rather than guess.
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORKFLOW="${1:-${PIN_LIVENESS_WORKFLOW:-$ROOT/.github/workflows/pin-liveness.yml}}"
 WORKFLOW_NAME="${2:-${PIN_LIVENESS_WORKFLOW_NAME:-pin-liveness.yml}}"
 SUBJECT="${3:-weekly}"
 
-fail() { echo "PIN SCHEDULE: FAIL: $*" >&2; exit 1; }
+# A broken schedule has several shapes, and calling all of them "disabled" points the reader at
+# the wrong repair: a missing file and a lost cron are not something re-enabling can fix. The
+# reason token is machine-readable for the caller; the FAIL line stays the human sentence.
+broken() { # <reason token> <message>
+  echo "PIN SCHEDULE: REASON: $1" >&2
+  echo "PIN SCHEDULE: FAIL: $2" >&2
+  exit 1
+}
 # No verdict was reached, so this is deliberately not `fail`: the caller has to be able to tell a
 # schedule that is broken from one that could not be read.
 unchecked() { echo "PIN SCHEDULE: COULD NOT CHECK: $*" >&2; exit 2; }
 note() { echo "PIN SCHEDULE: $*"; }
 
-[[ -f "$WORKFLOW" ]] || fail "no workflow file at $WORKFLOW"
+[[ -f "$WORKFLOW" ]] || broken missing-workflow-file "no workflow file at $WORKFLOW"
 
 # A scheduled workflow that lost its cron trigger still parses, still dispatches by hand, and never
 # runs on its own - which is why this is checked rather than assumed.
 cron_lines="$(sed -n "s/^[[:space:]]*-[[:space:]]*cron:[[:space:]]*['\"]\(.*\)['\"][[:space:]]*$/\1/p" "$WORKFLOW")"
 cron="${cron_lines%%$'\n'*}"
-[[ -n "$cron" ]] || fail "$(basename "$WORKFLOW") declares no schedule cron; a scheduled run would never happen"
+[[ -n "$cron" ]] || broken no-cron "$(basename "$WORKFLOW") declares no schedule cron; a scheduled run would never happen"
 
 [[ -n "${GH_TOKEN:-}" ]] || unchecked "GH_TOKEN is not set, so the schedule cannot be checked against GitHub"
 [[ -n "${GH_REPO:-}" ]] || unchecked "GH_REPO is not set, so the schedule cannot be checked against GitHub"
@@ -62,10 +72,10 @@ state="$(gh api "repos/$GH_REPO/actions/workflows/$WORKFLOW_NAME" --jq '.state')
 case "$state" in
   active) note "workflow state: active" ;;
   disabled_inactivity)
-    fail "GitHub disabled this workflow after 60 days without repository activity; re-enable it from the Actions tab, or push any commit to restore the schedule"
+    broken disabled-inactivity "GitHub disabled this workflow after 60 days without repository activity; re-enable it from the Actions tab, or push any commit to restore the schedule"
     ;;
-  disabled_manually) fail "this workflow is disabled manually; re-enable it from the Actions tab" ;;
-  *) fail "unexpected workflow state '$state' for $WORKFLOW_NAME" ;;
+  disabled_manually) broken disabled-manually "this workflow is disabled manually; re-enable it from the Actions tab" ;;
+  *) broken unexpected-state "unexpected workflow state '$state' for $WORKFLOW_NAME" ;;
 esac
 
 # Printing when the next run is due is the part a human actually wants from a dry run. The evaluator

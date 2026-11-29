@@ -92,19 +92,27 @@ recent="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
 passed=0
 failed=0
 
+# A workflow that lost only its cron. Everything GitHub reports is healthy, so the reason has to
+# come from the wiring check: this is the case that used to be reported as a disabled workflow and
+# pointed the reader at re-enabling something that was never disabled.
+grep -v 'cron:' "$root/.github/workflows/pin-liveness.yml" > "$work/no-cron.yml"
+
 # Runs one script against the stub. The status lands in $status and the output in $work/out, so a
 # check can assert on either without a pipeline hiding the exit status.
-run() { # <script under scripts/> <mode> [workflow state]
+run() { # <script under scripts/> <mode> [workflow state] [workflow file] [last scheduled run]
   local script="$1" mode="$2" state="${3:-active}"
+  local workflow="${4:-$root/.github/workflows/pin-liveness.yml}"
+  local last="${5:-$recent}"
   : > "$work/calls"
   : > "$work/body"
   status=0
   env -u PIN_ALERT_WEBHOOK_URL -u PIN_ALERT_WEBHOOK_URL_FALLBACK \
     -u PIN_ALERT_WEBHOOK_URL_VAR -u PIN_ALERT_WEBHOOK_URL_FALLBACK_VAR \
     PATH="$work/bin:$PATH" \
+    PIN_SCHEDULE_WORKFLOW="$workflow" \
     GH_TOKEN=stub-token GH_REPO=stub/repo \
     STUB_GH_MODE="$mode" STUB_GH_LOG="$work/calls" STUB_GH_STATE="$state" \
-    STUB_GH_BODY="$work/body" STUB_GH_LAST_RUN="$recent" \
+    STUB_GH_BODY="$work/body" STUB_GH_LAST_RUN="$last" \
     bash "$root/scripts/$script" > "$work/out" 2>&1 || status=$?
 }
 
@@ -179,9 +187,46 @@ check_not "opens no issue" grep -q 'issue create' "$work/calls"
 echo "case: the schedule really is disabled"
 run watch-pin-schedule.sh disabled disabled_manually
 check "still exits 1" test "$status" = 1
-check "still names the disabled workflow in the issue" grep -qF 'is not running: disabled.' "$work/body"
+check "names a manually disabled workflow" grep -qF 'is not running: disabled manually.' "$work/body"
+check_not "does not blame inactivity for a manual disable" grep -qF 'for inactivity' "$work/body"
+check "offers re-enabling it" grep -qF 're-enable the workflow from the Actions tab.' "$work/body"
 check "opens the pin-schedule issue" grep -qF -- 'issue create --title [pin-schedule] The weekly pin check has stopped running' "$work/calls"
+
+echo "case: GitHub disabled the workflow for inactivity"
+run watch-pin-schedule.sh healthy disabled_inactivity
+check "exits 1" test "$status" = 1
+check "names inactivity as the cause" grep -qF 'is not running: disabled after 60 days without repository activity.' "$work/body"
+check "offers restoring the schedule" grep -qF 'restore a schedule that GitHub disabled for inactivity' "$work/body"
+
+echo "case: the workflow is enabled but its last scheduled run is too old"
+run watch-pin-schedule.sh healthy active "$root/.github/workflows/pin-liveness.yml" "2026-09-01T06:00:00.000Z"
+check "exits 1" test "$status" = 1
+check "calls it stale" grep -qF 'is not running: stale.' "$work/body"
+check_not "does not claim a disabled schedule" grep -qF 'disabled' "$work/body"
+check "says it is enabled and has not fired" grep -qF 'the workflow is enabled but has not run on schedule' "$work/body"
 check_not "does not fall back to could not check" grep -qF 'could not check' "$work/out"
+
+echo "case: the workflow lost its cron trigger"
+run watch-pin-schedule.sh healthy active "$work/no-cron.yml"
+check "exits 1" test "$status" = 1
+check "names the missing trigger" grep -qF 'is not running: the schedule trigger is missing.' "$work/body"
+check_not "does not call it a disabled workflow" grep -qF 'is not running: disabled' "$work/body"
+check "carries the machine-readable reason" grep -qF 'PIN SCHEDULE: REASON: no-cron' "$work/out"
+check "offers the cron repair, not re-enabling" grep -qF 'restore the `on: schedule:` cron entry' "$work/body"
+check "opens the pin-schedule issue" grep -qF -- 'issue create --title [pin-schedule]' "$work/calls"
+
+echo "case: the workflow file is missing"
+run watch-pin-schedule.sh healthy active "$work/missing.yml"
+check "exits 1" test "$status" = 1
+check "names the missing file" grep -qF 'is not running: the workflow file is missing.' "$work/body"
+check "offers restoring the file, not re-enabling" grep -qF 'restore the workflow file on the default branch' "$work/body"
+check_not "does not call it disabled" grep -qF 'is not running: disabled' "$work/body"
+
+echo "case: GitHub reports a state the check does not know"
+run watch-pin-schedule.sh healthy queued
+check "exits 1" test "$status" = 1
+check "names the unexpected state" grep -qF 'is not running: in an unexpected state.' "$work/body"
+check_not "does not call it disabled" grep -qF 'is not running: disabled' "$work/body"
 
 echo "case: the schedule is enabled and has fired"
 run watch-pin-schedule.sh healthy
@@ -198,9 +243,10 @@ check_not "does not call the schedule a FAIL" grep -qF 'PIN SCHEDULE: FAIL' "$wo
 run verify-pin-schedule.sh disabled disabled_manually
 check "still exits 1 for a disabled schedule" test "$status" = 1
 check "still says FAIL" grep -qF 'PIN SCHEDULE: FAIL: this workflow is disabled manually' "$work/out"
+check "names the reason for the caller" grep -qF 'PIN SCHEDULE: REASON: disabled-manually' "$work/out"
 
 if (( failed )); then
   echo "SCHEDULE WATCH ERRORS: FAIL: $failed of $((passed + failed)) check(s) failed" >&2
   exit 1
 fi
-echo "SCHEDULE WATCH ERRORS: PASS: $passed checks across 7 cases"
+echo "SCHEDULE WATCH ERRORS: PASS: $passed checks across 12 cases"
