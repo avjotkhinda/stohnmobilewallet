@@ -84,7 +84,7 @@ jobs:
       # the runner: the release artifact below needs a keystore, which is why the only build a
       # tester could get was one built by hand. Publishing it here is what makes "build it and
       # try it" repeatable.
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: stohn-wallet-debug-apk
           path: app/build/outputs/apk/debug/*.apk
@@ -285,7 +285,7 @@ jobs:
         run: |
           openssl pkeyutl -verify -pubin -inkey stohn-release-signing-key.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
           sha256sum -c SHA256SUMS
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.signing.outputs.configured == 'true'
         with:
           name: stohn-wallet-release-apk
@@ -356,7 +356,7 @@ jobs:
         run: |
           echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
           bash scripts/generate-sbom.sh app/build/outputs/apk/release/app-release.apk
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reproducibility-rebuild
           path: |
