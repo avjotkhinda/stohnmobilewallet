@@ -27,6 +27,11 @@ jobs:
       # this is what stops the two from describing different cadences or outcomes.
       - name: Check alert-channel guidance matches docs/ALERTS.md
         run: bash tools/verify-alert-guidance.sh
+      # BUILD.md, ARCHITECTURE.md, ROADMAP.md and ALERTS.md name scripts, workflows, jobs
+      # and steps by hand; a rename on either side leaves a page pointing at something that
+      # is not there, and no build step or test would notice.
+      - name: Check docs name scripts and workflow steps that exist
+        run: bash tools/verify-doc-names.sh
       # Both schedule scripts are exercised against a stub gh: an API error has to read as "could not
       # check", not as a disabled schedule or a traceback.
       - name: Check a failed API call is reported as unchecked, not as a disabled schedule

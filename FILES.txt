@@ -180,6 +180,7 @@
 ./tools/sign-runtime-manifest.sh
 ./tools/verify-alert-guidance.sh
 ./tools/verify-apk-sidecars.sh
+./tools/verify-doc-names.sh
 ./tools/verify-files-list.sh
 ./tools/verify-fullmode-repair.sh
 ./tools/verify-metadata-minimal.sh
