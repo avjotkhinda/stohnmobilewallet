@@ -104,6 +104,38 @@ tasks.withType<Test>().configureEach {
     }
 }
 
+// ---- Robolectric runtime ------------------------------------------------------------------
+// Robolectric otherwise downloads its android-all runtime jar from Maven Central at test time
+// through a bare HttpURLConnection, outside Gradle's repository retries and its caches. One
+// failed fetch there kills every Robolectric class at initialization with a
+// MavenArtifactFetcher/IOException and reds the unit-test job without a single test running.
+// Resolving the same jar as a dependency gives it the retry and caching every other artifact
+// already gets, and dependency verification finally covers its bytes.
+val robolectricRuntime by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+
+dependencies {
+    // Must stay the runtime for sdk=35 in src/test/resources/robolectric.properties: Robolectric
+    // maps API 35 to this exact artifact, and an offline run looks for its file name there.
+    robolectricRuntime("org.robolectric:android-all-instrumented:15-robolectric-13954326-i7")
+}
+
+val robolectricRuntimeDir = layout.buildDirectory.dir("robolectric-runtime")
+
+val copyRobolectricRuntime by tasks.registering(Copy::class) {
+    from(robolectricRuntime) { include("*.jar") }
+    into(robolectricRuntimeDir)
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(copyRobolectricRuntime)
+    // No runtime download: the jar is already unpacked under the name Robolectric asks for.
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", robolectricRuntimeDir.get().asFile.absolutePath)
+}
+
 val coveragePackages = listOf("wallet", "security")
 
 fun coverageClasses(): FileCollection =
@@ -207,8 +239,8 @@ dependencies {
     // the parts that only make sense with a real Context - the app-lock store, Compose screens -
     // can be exercised by the same `test` task as everything else. Pinned to API 35 in
     // src/test/resources/robolectric.properties because CI runs JDK 17 and API 36 needs JDK 21.
-    // It fetches its android-all runtime jars itself at test time, so the first run is slow and
-    // needs network access; Gradle's dependency verification does not cover those downloads.
+    // Its android-all runtime is a real dependency resolved above, not a test-time download, so
+    // a flaky fetch cannot fail the class initializers before the tests start.
     testImplementation("org.robolectric:robolectric:4.17")
     testImplementation("androidx.test:core-ktx:1.6.1")
     testImplementation(platform("androidx.compose:compose-bom:2026.09.00"))

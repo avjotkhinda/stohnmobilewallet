@@ -152,9 +152,11 @@ for a device. Two limits are worth knowing before reaching for it:
   `AppAuthManager` therefore makes its decisions in `store`-taking overloads against a plain
   `SharedPreferences`; test those, and do not add a plaintext fallback to the Context path.
 - Tests are pinned to API 35 in `app/src/test/resources/robolectric.properties` because CI runs
-  JDK 17 and Robolectric needs JDK 21 to simulate API 36. Robolectric downloads its own runtime
-  jars on the first run, which Gradle's dependency verification does not cover — expect that first
-  run to be slow and to need network access.
+  JDK 17 and Robolectric needs JDK 21 to simulate API 36. Its android-all runtime is a pinned
+  `robolectricRuntime` dependency that Gradle resolves and copies to `build/robolectric-runtime`,
+  and the tests run with `robolectric.offline=true`, so no test run downloads it and dependency
+  verification covers its bytes — bump that pin together with `sdk=`, or Robolectric looks for a
+  jar that is not there.
 
 ## Release key custody and rotation
 
