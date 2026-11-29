@@ -32,6 +32,10 @@ jobs:
       # is not there, and no build step or test would notice.
       - name: Check docs name scripts and workflow steps that exist
         run: bash tools/verify-doc-names.sh
+      # The transient-failure cause list exists once per resolution gate; only a comment keeps
+      # the copies equal, so a cause added to one side would retry differently in each.
+      - name: Check the two transient-failure retry lists agree
+        run: bash tools/verify-transient-regex.sh
       # Both schedule scripts are exercised against a stub gh: an API error has to read as "could not
       # check", not as a disabled schedule or a traceback.
       - name: Check a failed API call is reported as unchecked, not as a disabled schedule
