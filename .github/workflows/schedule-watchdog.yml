@@ -16,7 +16,8 @@ name: schedule-watchdog
 # No alert channel is a warning, not a failure: a stopped schedule already fails this run and opens an
 # issue by itself, so a run that is red every morning for a setting would hide the failure it exists to
 # report behind a red that says nothing new. The gap is still named on every run - annotation, summary,
-# and the weekly check's channel line - and alert-test stays strict, because proving delivery is its job.
+# and the weekly check's channel line - and alert-test stays strict about delivery while warning only
+# when there is no channel to test yet.
 on:
   schedule:
     - cron: '41 5 * * *'

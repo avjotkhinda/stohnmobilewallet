@@ -7,7 +7,7 @@ Three workflows can send a message to a chat channel, all through
 | --- | --- | --- | --- |
 | `pin-liveness` | weekly | a dead-pin failure, and the all-clear that closes it | **fails the run** when there is a message to send; otherwise a warning |
 | `schedule-watchdog` | daily | a stopped-schedule warning, and its all-clear | warning only |
-| `alert-test` | hand-run | one labelled test message | **fails the run** |
+| `alert-test` | hand-run | one labelled test message | **notice**, run stays green; a refusal from a configured route **fails the run** |
 
 Nothing is sent until one of the names below exists in the repository. The
 schedule checks still run and still fail on their own without it; only the chat
@@ -80,11 +80,14 @@ loopback for local testing.
 ## Prove delivery with `alert-test`
 
 **Actions → alert-test → Run workflow.** It is hand-run only (no schedule, no
-issue), posts one labelled test message through the same script and the same
-secret, and is strict: green means one of the routes answered 2xx and the
-summary names which, red means nothing was delivered and the log gives the HTTP
-code each route answered. Run it once when setting the channel up, and again
-after rotating or changing a webhook.
+issue) and posts one labelled test message through the same script and the same
+secret. With a channel configured, green means one of the routes answered 2xx
+and the summary names which, and red means every configured route refused it,
+with the HTTP code each answered in the log. With no channel configured at all,
+the run stays green and prints one `No alert channel configured` warning with
+the setup links: that is a setting still to finish, not a broken workflow. Run
+it once when setting the channel up, and again after rotating or changing a
+webhook.
 
 ## Reading a red run
 
@@ -92,11 +95,11 @@ The `schedule-watchdog` run summary and the strict error annotations on
 `alert-test` and `pin-liveness` each link here, so a red run can be read from
 the run page alone.
 
-- **`alert-test` red** — the channel is missing or refused the message. The
-  summary line starts with `Alert channel: **not configured**` or
-  `**delivery failed**`; the log names the HTTP code each route answered. This
-  run is deliberately strict: a test that goes green without sending anything
-  would hide the exact problem it exists to find.
+- **`alert-test` red** — a configured channel refused the message: the summary
+  line starts with `Alert channel: **delivery failed**`, and the log names the
+  HTTP code each route answered. A missing channel is not red: it prints the
+  `No alert channel configured` warning and the run stays green, because a test
+  that goes red before any channel exists would read as a broken workflow.
 - **`schedule-watchdog` red** — a schedule really has stopped, or the schedule
   is no longer wired up. The failure is not about the channel; the watchdog
   opens one issue and exits 1 until the schedule fires again. See the next
@@ -200,12 +203,15 @@ healthy again**, which run only when a pin failed or just recovered. A missing
 channel therefore fails that run exactly when there was something to send, and
 a routine green week carries the watchdog's warning instead.
 
-`alert-test` stays strict on purpose (`PIN_ALERT_STRICT=1`): proving delivery is
-its whole job, so a missing or refused channel is a red there. Delivery failures
-inside a schedule check are warnings as well — `scripts/notify-pin-liveness.sh`
-warns and exits 0 unless strict — so a refused message never turns a schedule
-run red on its own. A red `schedule-watchdog` run is only ever the checks'
-verdict about a schedule.
+`alert-test` is strict about delivery (`PIN_ALERT_STRICT=1`): proving that a
+configured channel accepts a message is its whole job, so a refusal is red
+there. Its one exception is the missing channel itself
+(`PIN_ALERT_MISSING_IS_NOTICE=1`): with nothing configured there is nothing to
+prove yet, so it warns and the run stays green. Delivery failures inside a
+schedule check are warnings as well — `scripts/notify-pin-liveness.sh` warns and
+exits 0 unless strict — so a refused message never turns a schedule run red on
+its own. A red `schedule-watchdog` run is only ever the checks' verdict about a
+schedule.
 
 ## Troubleshooting
 

@@ -42,7 +42,7 @@ fi
 # Only the warning itself needs the repository name: GitHub resolves an annotation's file and line
 # inside the workflow, so that path has to be exact. The shared fix text can fall back to the two tab
 # paths, which is all a run outside Actions has to work with.
-repo=${GH_REPO:-}
+repo=${GH_REPO:-${GITHUB_REPOSITORY:-}}
 if (( ! fix_text_only )); then
   : "${repo:?GH_REPO must name the repository, owner/name}"
 fi
@@ -69,7 +69,7 @@ fi
 # annotation and --fix-text are all built from these, so a reworded sentence cannot reach one surface
 # and not the others.
 environment_caveat='It must not be an environment secret or variable: this workflow declares no `environment:`, so one scoped to an environment is invisible to it.'
-alert_test='To prove delivery first: Actions -> alert-test -> Run workflow posts one labelled test message and goes red if nothing arrives.'
+alert_test='To prove delivery first: Actions -> alert-test -> Run workflow posts one labelled test message; it warns, and stays green, when no channel is set, and goes red only when a configured channel refuses it.'
 fix_text="Set ${settings_choices}; optional second route PIN_ALERT_WEBHOOK_URL_FALLBACK, in either tab. ${environment_caveat} ${alert_test} Setup and troubleshooting, starting at the red-versus-warning section: [docs/ALERTS.md](${alerts_section_url})."
 
 if (( fix_text_only )); then

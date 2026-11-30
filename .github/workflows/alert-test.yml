@@ -5,9 +5,10 @@ name: alert-test
 # This posts one labelled test message instead, through the same script and the same secret.
 #
 # It is hand-run only - no schedule, no checkout of artifacts, no issue, no report step - so running
-# it can never disturb the real incident tracking. It fails the run when the channel is unconfigured
-# or the webhook refuses the message: a test that goes green without delivering anything would hide
-# exactly the problem it exists to find.
+# it can never disturb the real incident tracking. A configured channel has to accept the message, so
+# a refusal fails the run. When no channel is configured at all there is nothing to test yet: the
+# run stays green and reports the gap as a warning with the setup links, because a red X on a first
+# hand-run reads as a broken workflow rather than as "add the secret".
 on:
   workflow_dispatch:
 
@@ -28,6 +29,9 @@ jobs:
           PIN_ALERT_WEBHOOK_URL_FALLBACK_VAR: ${{ vars.PIN_ALERT_WEBHOOK_URL_FALLBACK }}
           # Delivery is the whole point here, so anything short of a 2xx fails the run.
           PIN_ALERT_STRICT: '1'
+          # A missing channel is the setting this run can report, not a delivery failure: warn and
+          # stay green, while a configured route that refuses the message still fails the run.
+          PIN_ALERT_MISSING_IS_NOTICE: '1'
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

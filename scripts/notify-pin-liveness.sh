@@ -13,11 +13,17 @@ set -euo pipefail
 #   scripts/notify-pin-liveness.sh test "" [run-url]
 #
 # `test` goes through exactly this delivery path with a payload that says it was run by hand, so the
-# channel can be confirmed without waiting for, or faking, a dead pin. PIN_ALERT_STRICT=1 makes an
-# unset channel or a refused delivery fail the step instead of warning: a deliberate test that passes
-# without sending anything would only hide the problem.
+# channel can be confirmed without waiting for, or faking, a dead pin. PIN_ALERT_STRICT=1 makes a
+# refused delivery fail the step instead of warning: a deliberate test that passes without sending
+# anything to a configured channel would only hide the problem.
 #
-# The pin check and the alert test both run strict, so a channel that cannot receive is a red run. The
+# A missing channel is not a refusing one. PIN_ALERT_MISSING_IS_NOTICE=1 (set by alert-test) keeps a
+# test run green and reports the gap as a warning, because "no webhook has been added yet" is a
+# setting to finish rather than a failed test - a red X on a first hand-run reads as a broken
+# workflow, and the scheduled runs already warn about the same gap. A configured route that refuses
+# the message still fails the run, with or without this flag.
+#
+# The pin check runs strict, so a channel that cannot receive is a red run. The
 # default stays lenient for a script run by hand, where a chat problem should not look like a code
 # problem; scripts/watch-pin-schedule.sh relies on that while it tracks its own outage in an issue.
 #
@@ -58,6 +64,8 @@ WEBHOOK_VAR="${PIN_ALERT_WEBHOOK_URL_VAR:-}"
 FALLBACK_VAR="${PIN_ALERT_WEBHOOK_URL_FALLBACK_VAR:-}"
 MAX_LINES="${PIN_ALERT_MAX_LINES:-6}"
 STRICT="${PIN_ALERT_STRICT:-0}"
+# Set only by the hand-run alert test: a missing channel stays a warning there even under strict.
+MISSING_NOTICE="${PIN_ALERT_MISSING_IS_NOTICE:-0}"
 
 case "$OUTCOME" in
   failure | success | test | schedule | schedule-ok | watchdog-schedule | watchdog-schedule-ok) ;;
@@ -208,14 +216,24 @@ if [[ ${#ROUTE_NAMES[@]} -eq 0 ]]; then
     # anyway - both settings pages, the environment caveat, and the hand-run test that proves
     # delivery - so this message never names a setting without saying where it goes or how to check
     # that it worked.
-    fix_text="Set ${fix_settings}; optional second route PIN_ALERT_WEBHOOK_URL_FALLBACK, in either tab. It must not be an environment secret or variable: this workflow declares no \`environment:\`, so one scoped to an environment is invisible to it. To prove delivery first: Actions -> alert-test -> Run workflow posts one labelled test message and goes red if nothing arrives. Setup and troubleshooting: [docs/ALERTS.md](${fix_docs_url})."
+    fix_text="Set ${fix_settings}; optional second route PIN_ALERT_WEBHOOK_URL_FALLBACK, in either tab. It must not be an environment secret or variable: this workflow declares no \`environment:\`, so one scoped to an environment is invisible to it. To prove delivery first: Actions -> alert-test -> Run workflow posts one labelled test message; it warns, and stays green, when no channel is set, and goes red only when a configured channel refuses it. Setup and troubleshooting: [docs/ALERTS.md](${fix_docs_url})."
   fi
-  summarize "- Alert channel: **not configured** (\`PIN_ALERT_WEBHOOK_URL\` and \`PIN_ALERT_WEBHOOK_URL_FALLBACK\` are empty as both a secret and a repository variable), so the ${KIND} could not be sent. ${HINT}."
-  if [[ "$STRICT" == "1" ]]; then
+  if [[ "$STRICT" == "1" && "$MISSING_NOTICE" != "1" ]]; then
+    summarize "- Alert channel: **not configured** (\`PIN_ALERT_WEBHOOK_URL\` and \`PIN_ALERT_WEBHOOK_URL_FALLBACK\` are empty as both a secret and a repository variable), so the ${KIND} could not be sent. ${HINT}."
     echo "::error title=No alert channel configured::Neither PIN_ALERT_WEBHOOK_URL nor PIN_ALERT_WEBHOOK_URL_FALLBACK is set, as a secret or a repository variable, so no alert could be delivered. ${fix_text} ${HINT}."
     exit 1
   fi
-  echo "::notice title=No alert channel configured::The ${KIND} was not sent, so it is only on this run's page. ${fix_text} ${HINT}."
+  if [[ "$MISSING_NOTICE" == "1" ]]; then
+    # A hand-run test before any channel exists: the gap is the answer, not a failure. The warning
+    # still carries the whole fix, and the annotation names this script's warning line so the checks
+    # list opens where the message is written rather than on the workflow file.
+    summarize "- Alert channel: **not configured** (\`PIN_ALERT_WEBHOOK_URL\` and \`PIN_ALERT_WEBHOOK_URL_FALLBACK\` are empty as both a secret and a repository variable), so the ${KIND} was not sent. This run stays green because a missing channel is a setting to finish; a configured channel that refuses the message still fails it. ${HINT}."
+    warning_line="$(awk '/^[[:space:]]*echo "::warning title=No alert channel configured,file=/ { print NR; exit }' "${BASH_SOURCE[0]}")"
+    echo "::warning title=No alert channel configured,file=scripts/notify-pin-liveness.sh,line=${warning_line:-1}::The ${KIND} was not sent because no alert channel is configured; this run stays green for that, and a configured channel that refuses the message still fails it. ${fix_text} ${HINT}."
+    exit 0
+  fi
+  summarize "- Alert channel: **not configured** (\`PIN_ALERT_WEBHOOK_URL\` and \`PIN_ALERT_WEBHOOK_URL_FALLBACK\` are empty as both a secret and a repository variable), so the ${KIND} could not be sent. ${HINT}."
+    echo "::notice title=No alert channel configured::The ${KIND} was not sent, so it is only on this run's page. ${fix_text} ${HINT}."
   exit 0
 fi
 
