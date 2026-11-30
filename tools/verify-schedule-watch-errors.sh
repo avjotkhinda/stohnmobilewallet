@@ -12,6 +12,13 @@ set -euo pipefail
 # covered here, together with the real outage that must still open its issue: a fix that simply
 # stopped reporting problems would pass the first cases and fail the last one.
 #
+# The same distinction has to hold one step earlier, in the workflow: a manual dry run of
+# pin-liveness reads the exit status of scripts/verify-pin-schedule.sh, whose 2 means "GitHub could
+# not be asked" rather than "the schedule is broken". That wording lives in YAML, so the step's run
+# block is lifted out of the workflow, its inputs are substituted, and it is executed here against a
+# stub script that answers 0, 1 or 2. Grepping the YAML would assert that the text exists, not that
+# the right status produces it.
+#
 # gh is a stub on PATH, so nothing here needs a token or a network. The alert channel is unset,
 # which takes the notifier's lenient path - a warning, no request - so no message can leave the
 # machine either. Each case asserts the exit status, the words the run printed, and whether an
@@ -267,8 +274,83 @@ check "exits 1" test "$status" = 1
 check "names an unexpected state" grep -qF 'is not running: in an unexpected state.' "$work/body"
 check_not "does not claim a disabled schedule" grep -qF 'not running: disabled' "$work/body"
 
+# The dry-run step's run block, extracted so it can be executed: the substitute below replaces the
+# workflow expression and the script invocation, and the extraction fails loudly if a new expression
+# appears that this harness does not know how to fill in.
+python3 - "$root/.github/workflows/pin-liveness.yml" "$work/dry-run-step.sh" <<'PY'
+import sys
+
+source, target = sys.argv[1], sys.argv[2]
+lines = open(source, encoding='utf-8').read().splitlines()
+start = next(i for i, line in enumerate(lines)
+             if line.strip() == '- name: Check the pins, or only the schedule in a dry run')
+run_at = next(i for i in range(start, len(lines)) if lines[i].strip() == 'run: |')
+indent = len(lines[run_at]) - len(lines[run_at].lstrip())
+bodies = []
+for line in lines[run_at + 1:]:
+    if line.strip() and (len(line) - len(line.lstrip())) <= indent:
+        break
+    bodies.append(line)
+while bodies and not bodies[-1].strip():
+    bodies.pop()
+pad = min(len(line) - len(line.lstrip()) for line in bodies if line.strip())
+script = '\n'.join(line[pad:] if line.strip() else '' for line in bodies) + '\n'
+script = script.replace('${{ inputs.dry_run }}', 'true')
+if '${{' in script:
+    raise SystemExit('unsubstituted workflow expression in the dry-run step')
+script = script.replace('scripts/verify-pin-schedule.sh', '${STUB_PIN_SCHEDULE:?}')
+open(target, 'w', encoding='utf-8').write(script)
+PY
+
+# Answers the way scripts/verify-pin-schedule.sh does: 0 wired up, 1 broken, 2 could not be asked.
+cat > "$work/verify-pin-schedule-stub.sh" <<'STUB'
+#!/usr/bin/env bash
+case "${STUB_PIN_SCHEDULE_EXIT:?}" in
+  0) echo "PIN SCHEDULE: PASS: the weekly schedule is wired up" ;;
+  1) echo "PIN SCHEDULE: REASON: disabled-manually" >&2
+     echo "PIN SCHEDULE: FAIL: this workflow is disabled manually" >&2 ;;
+  2) echo "PIN SCHEDULE: COULD NOT CHECK: gh api repos/stub/repo failed" >&2 ;;
+  *) echo "stub verify-pin-schedule: unexpected status" >&2 ;;
+esac
+exit "${STUB_PIN_SCHEDULE_EXIT}"
+STUB
+chmod +x "$work/verify-pin-schedule-stub.sh"
+
+# Runs the workflow's dry-run step with that stub. $status is the step's own status (the job is
+# failed by a later step), and $work/step-outputs holds what it wrote to GITHUB_OUTPUT.
+dry_run() { # <exit status the stub should answer with>
+  : > "$work/out"
+  : > "$work/step-outputs"
+  status=0
+  ( cd "$work" && env STUB_PIN_SCHEDULE="$work/verify-pin-schedule-stub.sh" \
+      STUB_PIN_SCHEDULE_EXIT="$1" GITHUB_OUTPUT="$work/step-outputs" \
+      bash "$work/dry-run-step.sh" > "$work/out" 2>&1 ) || status=$?
+}
+
+echo "case: the dry run of a wired-up schedule"
+dry_run 0
+check "the step passes" test "$status" = 0
+check "records success" grep -qxF 'outcome=success' "$work/step-outputs"
+check_not "makes no claim about the schedule" grep -qF 'cannot fire' "$work/out"
+check_not "does not call it unchecked" grep -qF 'could not be checked' "$work/out"
+
+echo "case: the dry run of a broken schedule"
+dry_run 1
+check "the step itself still succeeds, so the report step can run" test "$status" = 0
+check "records failure, so the job ends red" grep -qxF 'outcome=failure' "$work/step-outputs"
+check "names the broken schedule" grep -qF '::error title=The weekly schedule cannot fire::' "$work/out"
+check_not "does not call it unchecked" grep -qF 'could not be checked' "$work/out"
+
+echo "case: the dry run when GitHub cannot be asked (verify-pin-schedule exits 2)"
+dry_run 2
+check "the step itself still succeeds, so the report step can run" test "$status" = 0
+check "records failure, so the job ends red" grep -qxF 'outcome=failure' "$work/step-outputs"
+check "names it as unchecked" grep -qF '::error title=The weekly schedule could not be checked::' "$work/out"
+check "says GitHub did not answer" grep -qF 'GitHub did not answer' "$work/out"
+check_not "does not claim the schedule cannot fire" grep -qF 'cannot fire' "$work/out"
+
 if (( failed )); then
   echo "SCHEDULE WATCH ERRORS: FAIL: $failed of $((passed + failed)) check(s) failed" >&2
   exit 1
 fi
-echo "SCHEDULE WATCH ERRORS: PASS: $passed checks across 14 cases"
+echo "SCHEDULE WATCH ERRORS: PASS: $passed checks across 17 cases"

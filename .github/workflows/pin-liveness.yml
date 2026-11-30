@@ -57,8 +57,20 @@ jobs:
           set -o pipefail
           if [[ "${{ inputs.dry_run }}" == "true" ]]; then
             echo "::notice title=Dry run::Verifying the weekly schedule only; no artifacts are downloaded and no issue is touched."
-            if bash scripts/verify-pin-schedule.sh 2>&1 | tee pin-liveness.log; then
+            # verify-pin-schedule.sh answers three ways, and only two of those are a finding: 0 for a
+            # wired-up schedule, 1 for one that cannot fire, 2 for one GitHub could not be asked about.
+            # A 2 still has to end red - an unread schedule is not a proven one - but repeating the
+            # broken-schedule claim would be the same false assertion the watchdog stopped making when
+            # its own API call fails.
+            set +e
+            bash scripts/verify-pin-schedule.sh 2>&1 | tee pin-liveness.log
+            schedule_status=${PIPESTATUS[0]}
+            set -e
+            if [[ $schedule_status -eq 0 ]]; then
               echo "outcome=success" >> "$GITHUB_OUTPUT"
+            elif [[ $schedule_status -eq 2 ]]; then
+              echo "outcome=failure" >> "$GITHUB_OUTPUT"
+              echo "::error title=The weekly schedule could not be checked::GitHub did not answer for the workflow's state, so whether the schedule still fires is unknown; this is not evidence that it stopped. See the log above."
             else
               echo "outcome=failure" >> "$GITHUB_OUTPUT"
               echo "::error title=The weekly schedule cannot fire::See the log above."
