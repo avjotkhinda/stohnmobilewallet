@@ -160,8 +160,9 @@ jobs:
               echo '- `PIN_ALERT_WEBHOOK_URL_FALLBACK`: not configured - a refused primary alert has no second route'
             fi
             # The channel line is on every run, so it is also the place the setup page is reachable
-            # from when nothing needed sending.
-            echo "- Full setup and troubleshooting: [docs/ALERTS.md](${GITHUB_SERVER_URL:-https://github.com}/${GH_REPO}/blob/main/docs/ALERTS.md)"
+            # from when nothing needed sending. It names the same section the no-channel warning
+            # below links, so one run page cannot send a reader to two different targets.
+            echo "- Full setup and troubleshooting, starting at the red-versus-warning section: [docs/ALERTS.md - Red or warning](${GITHUB_SERVER_URL:-https://github.com}/${GH_REPO}/blob/main/docs/ALERTS.md#red-or-warning-what-the-schedule-checks-actually-decide)"
           } >> "$GITHUB_STEP_SUMMARY"
 
       # A missing channel is a standing configuration gap, not a pin or schedule failure, so it warns

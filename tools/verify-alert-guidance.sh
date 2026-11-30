@@ -24,6 +24,8 @@
 #     copies the script reads from repository variables, not names a user sets);
 #   * docs/ALERTS.md has a table row for it, and the cadence in that row matches its crons;
 #   * the row's "Missing channel" outcome matches whether the workflow runs the notifier strictly;
+#   * every docs/ALERTS.md link carrying a #fragment names a heading that still slugs to it, so
+#     renaming a section fails here instead of quietly retargeting a link to the top of the page;
 #   * every scheduled step that runs scripts/report-missing-alert-channel.sh passes it the same
 #     PIN_ALERT_* variables. That script owns the one copy of the text, but each step's env decides
 #     whether the text is printed at all, so a route wired into one workflow and missed in the other
@@ -434,11 +436,63 @@ else:
                 f"a PIN_ALERT_* variable: {', '.join(sorted(steps))}"
             )
 
+# A link carrying a #fragment names a heading, and GitHub resolves the fragment only while a
+# heading here still slugs to it. Renaming a section therefore breaks every link to it without
+# touching the link text or the path: the link is present, the path is right, and the reader lands
+# at the top of the page believing they were sent to the section. So every docs/ALERTS.md link that
+# carries a fragment - in a workflow, in a script those workflows run, or in a page - has its
+# fragment compared with the slugs GitHub derives from this file's own headings.
+FRAGMENT = re.compile(r"""docs/ALERTS\.md#([^)\s"'<>]+)""")
+HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")
+
+
+def slug(text):
+    """The anchor GitHub gives a heading: lowercased, punctuation dropped, spaces to hyphens."""
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)  # a link keeps its label
+    text = text.replace("`", "").replace("*", "").lower()
+    text = re.sub(r"[^\w\s-]", "", text)
+    return re.sub(r"\s+", "-", text.strip())
+
+
+fragments = set()
+repeats = {}
+for line in docs.splitlines():
+    heading = HEADING.match(line)
+    if not heading:
+        continue
+    base = slug(heading.group(1))
+    # GitHub disambiguates a repeated heading with -1, -2, ... in document order.
+    seen = repeats.get(base, 0)
+    repeats[base] = seen + 1
+    fragments.add(base if seen == 0 else f"{base}-{seen}")
+
+section_links = 0
+for source in sorted(
+    set(glob.glob(".github/workflows/*.yml"))
+    | set(glob.glob("scripts/*.sh"))
+    | set(glob.glob("tools/*.sh"))
+    | set(glob.glob("docs/*.md"))
+):
+    with open(source, encoding="utf-8") as handle:
+        for number, line in enumerate(handle, 1):
+            for fragment in FRAGMENT.findall(line):
+                section_links += 1
+                if fragment not in fragments:
+                    fail(
+                        f"{source}:{number} links {docs_path}#{fragment}, but no heading in "
+                        f"{docs_path} slugs to {fragment!r}; renaming that section would break "
+                        f"this link while the file it names still exists"
+                    )
+
+
 if failures:
     print(f"ALERT GUIDANCE: FAIL: {len(failures)} disagreement(s) with {docs_path}:", file=sys.stderr)
     for failure in failures:
         print(f"  {failure}", file=sys.stderr)
     sys.exit(1)
 
-print(f"ALERT GUIDANCE: PASS: {len(rows)} documented workflow(s) match their guidance")
+print(
+    f"ALERT GUIDANCE: PASS: {len(rows)} documented workflow(s) match their guidance, "
+    f"{section_links} section link(s) resolve to a heading"
+)
 PY
