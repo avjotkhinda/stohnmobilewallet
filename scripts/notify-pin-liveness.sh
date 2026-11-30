@@ -191,18 +191,21 @@ if [[ ${#ROUTE_NAMES[@]} -eq 0 ]]; then
   # Both settings pages are built here, next to each other and in the order
   # scripts/report-missing-alert-channel.sh states them, so the run that had an alert to send and the
   # run that merely notices a gap cannot point at different pages: the secret page first, the variable
-  # page second, and the ALERTS.md link the shared text ends on.
+  # page second, and the ALERTS.md link the shared text ends on. That link names the section a
+  # no-channel run is actually about, not just the page: the fragment is the heading's GitHub
+  # anchor, so renaming that heading breaks the link here instead of quietly landing the reader
+  # at the top of the page.
   fix_repo="${GH_REPO:-${GITHUB_REPOSITORY:-}}"
   fix_origin="${GITHUB_SERVER_URL:-https://github.com}"
   if [[ -n "$fix_repo" ]]; then
     fix_secret_url="${fix_origin}/${fix_repo}/settings/secrets/actions/new"
     fix_variable_url="${fix_origin}/${fix_repo}/settings/variables/actions/new"
-    fix_docs_url="${fix_origin}/${fix_repo}/blob/main/docs/ALERTS.md"
+    fix_docs_url="${fix_origin}/${fix_repo}/blob/main/docs/ALERTS.md#red-or-warning-what-the-schedule-checks-actually-decide"
     fix_settings="the repository secret PIN_ALERT_WEBHOOK_URL (${fix_secret_url}) or a repository variable of the same name (${fix_variable_url})"
   else
     fix_secret_url=""
     fix_variable_url=""
-    fix_docs_url="docs/ALERTS.md"
+    fix_docs_url="docs/ALERTS.md#red-or-warning-what-the-schedule-checks-actually-decide"
     fix_settings="the repository secret PIN_ALERT_WEBHOOK_URL, or a repository variable of the same name, under Settings -> Secrets and variables -> Actions"
   fi
   # The fix text belongs to scripts/report-missing-alert-channel.sh, which prints it on every
@@ -216,7 +219,7 @@ if [[ ${#ROUTE_NAMES[@]} -eq 0 ]]; then
     # anyway - both settings pages, the environment caveat, and the hand-run test that proves
     # delivery - so this message never names a setting without saying where it goes or how to check
     # that it worked.
-    fix_text="Set ${fix_settings}; optional second route PIN_ALERT_WEBHOOK_URL_FALLBACK, in either tab. It must not be an environment secret or variable: this workflow declares no \`environment:\`, so one scoped to an environment is invisible to it. To prove delivery first: Actions -> alert-test -> Run workflow posts one labelled test message; it warns, and stays green, when no channel is set, and goes red only when a configured channel refuses it. Setup and troubleshooting: [docs/ALERTS.md](${fix_docs_url})."
+    fix_text="Set ${fix_settings}; optional second route PIN_ALERT_WEBHOOK_URL_FALLBACK, in either tab. It must not be an environment secret or variable: this workflow declares no \`environment:\`, so one scoped to an environment is invisible to it. To prove delivery first: Actions -> alert-test -> Run workflow posts one labelled test message; it warns, and stays green, when no channel is set, and goes red only when a configured channel refuses it. Setup and troubleshooting, starting at the red-versus-warning section: [docs/ALERTS.md - Red or warning](${fix_docs_url})."
   fi
   if [[ "$STRICT" == "1" && "$MISSING_NOTICE" != "1" ]]; then
     summarize "- Alert channel: **not configured** (\`PIN_ALERT_WEBHOOK_URL\` and \`PIN_ALERT_WEBHOOK_URL_FALLBACK\` are empty as both a secret and a repository variable), so the ${KIND} could not be sent. ${HINT}."

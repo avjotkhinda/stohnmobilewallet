@@ -60,7 +60,7 @@ if [[ -n $repo ]]; then
 else
   new_secret_url=""
   new_variable_url=""
-  alerts_section_url="docs/ALERTS.md"
+  alerts_section_url="docs/ALERTS.md#red-or-warning-what-the-schedule-checks-actually-decide"
   settings_choices="the repository secret PIN_ALERT_WEBHOOK_URL, or a repository variable of the same name, under Settings -> Secrets and variables -> Actions"
 fi
 
