@@ -32,7 +32,7 @@ The `android-build` GitHub Actions workflow has two jobs:
    - Restore path check (`scripts/verify-restore-path.sh`)
    - `assembleDebug`
    - APK artifact verification (`scripts/verify-apk-artifact.sh`)
-   - Files-drift gate (`tools/verify-files-list.sh`)
+   - Files-drift gate (`tools/verify-files-list.sh`, the step "Check FILES.txt matches the tracked files") — fails when `FILES.txt` no longer matches `git ls-files`; regenerate it with `git ls-files | sed 's|^|./|' | LC_ALL=C sort > FILES.txt`
    - APK sidecar check (`tools/verify-apk-sidecars.sh`)
 
 2. **`release`** — currently fails at "Build pinned PRoot Android bundle" until the PRoot package pin is updated (see `runtime/proot/TERMUX-PACKAGE-LOCK.json`). When the bundle step succeeds, the remaining steps are:

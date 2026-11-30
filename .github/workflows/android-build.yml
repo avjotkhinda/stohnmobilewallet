@@ -31,6 +31,18 @@ jobs:
       # this is what stops the two from describing different cadences or outcomes.
       - name: Check alert-channel guidance matches docs/ALERTS.md
         run: bash tools/verify-alert-guidance.sh
+      # FILES.txt is the project's inventory of its own files, kept by hand. A new, renamed or
+      # deleted file drifts it silently, and nothing else here reads it, so the inventory is
+      # regenerated and compared. It sits beside the other repository-shape checks: a file that
+      # never reached the inventory would otherwise only surface as a stale listing much later.
+      - name: Check FILES.txt matches the tracked files
+        run: bash tools/verify-files-list.sh
+      # Every action is pinned to a commit, which fixes the code but not the runtime: a pin can
+      # name a release that still runs on node20, and that only ever showed up as a
+      # deprecated-runtime annotation on each job. This reads runs.using from each pinned
+      # action.yml and fails on it, so the next such bump cannot land quietly.
+      - name: Check pinned actions run on a current Node.js runtime
+        run: bash tools/verify-action-runtimes.sh
       # BUILD.md, ARCHITECTURE.md, ROADMAP.md and ALERTS.md name scripts, workflows, jobs
       # and steps by hand; a rename on either side leaves a page pointing at something that
       # is not there, and no build step or test would notice.

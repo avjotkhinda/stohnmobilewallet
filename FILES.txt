@@ -178,6 +178,7 @@
 ./tools/resolve-every-configuration.sh
 ./tools/security-audit.sh
 ./tools/sign-runtime-manifest.sh
+./tools/verify-action-runtimes.sh
 ./tools/verify-alert-guidance.sh
 ./tools/verify-apk-sidecars.sh
 ./tools/verify-doc-names.sh
