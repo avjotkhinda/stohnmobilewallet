@@ -9,6 +9,10 @@ set -euo pipefail
 #
 # Needs GH_TOKEN and GH_REPO in the environment for the GitHub calls; REPORT_DRY_RUN=1 renders the
 # report and the action it would take without contacting GitHub.
+#
+# Exit status: 0 when the report was handled or there was nothing to do, 1 when it could not be made,
+# and 2 when the open issues could not be read. An unreadable list is not "no incident is open", so
+# on 2 nothing is opened, updated or closed and no clean pass is reported.
 OUTCOME="${1:-}"
 LOG="${2:-}"
 RUN_URL="${3:-}"
@@ -97,7 +101,23 @@ command -v gh >/dev/null || {
   exit 1
 }
 
-number="$(open_issue_number)"
+# The issue lookup is its own API call, so it can be refused while everything else answers. Left to
+# `set -e`, that refusal ended the script with exit 1 and no line saying why, and on a passing check
+# it read exactly like a failed run. Here it is "could not check": still non-zero, but claiming
+# nothing and touching no issue.
+if ! listed="$(open_issue_number 2>&1)"; then
+  # gh prints the API's JSON body and then its own one-line message; the status is the useful part.
+  reason="$(printf '%s\n' "$listed" | grep -o 'HTTP [0-9]\{3\}' | head -n1 || true)"
+  [[ -n "$reason" ]] || reason="$(printf '%s' "${listed%%$'\n'*}" | cut -c1-120)"
+  echo "report: could not read the open [pin-liveness] issues (the issues API answered ${reason:-no status}), so whether an incident is tracked is unknown; no issue opened, updated or closed" >&2
+  exit 2
+fi
+# A zero exit with an error body instead of a number is not an issue to comment on either.
+if [[ -n "$listed" && ! "$listed" =~ ^[0-9]+$ ]]; then
+  echo "report: could not read the open [pin-liveness] issues (GitHub answered '$(printf '%s' "$listed" | cut -c1-120)', which is not an issue number); no issue opened, updated or closed" >&2
+  exit 2
+fi
+number="$listed"
 
 if [[ "$OUTCOME" == "failure" ]]; then
   if [[ -n "$number" ]]; then

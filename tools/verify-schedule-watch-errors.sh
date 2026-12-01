@@ -12,6 +12,14 @@ set -euo pipefail
 # covered here, together with the real outage that must still open its issue: a fix that simply
 # stopped reporting problems would pass the first cases and fail the last one.
 #
+# The same rule covers the issue lookups. Both scripts list the open issues before deciding whether
+# an outage is already tracked, and that list is a second API call with its own scope: a token that
+# can read the workflow state can still be refused by the issues API. Left to `set -e`, the refusal
+# ended those scripts with exit 1 - the code that means "there is a finding" - after a run that had
+# just proved the schedule was fine, and silently, with no line saying what went wrong. They now
+# answer "could not check" (2) and refuse to read an API error body as an issue number, so neither
+# touches an issue it could not find.
+#
 # The same distinction has to hold one step earlier, in the workflow: a manual dry run of
 # pin-liveness reads the exit status of scripts/verify-pin-schedule.sh, whose 2 means "GitHub could
 # not be asked" rather than "the schedule is broken". That wording lives in YAML, so the step's run
@@ -83,7 +91,23 @@ case "$*" in
   *" .created_at"*) printf '%s\n' "${STUB_GH_CREATED:-2026-01-05T06:23:00.000Z}" ;;
   # The notifier's near-miss probe, reached because no channel is configured.
   *"/actions/secrets"*) printf '%s\n' "" ;;
-  "issue list"*) printf '%s\n' "" ;;
+  "issue list"*)
+    case "${STUB_GH_MODE:-}" in
+      fail-issue-list)
+        # The shape a missing `issues: read` or an expired token produces, and the one that used to
+        # abort both scripts with exit 1: the API body on stdout, gh's message on stderr, non-zero.
+        printf '%s\n' '{"message":"Resource not accessible by integration","documentation_url":"https://docs.github.com/rest"}'
+        echo "gh: Resource not accessible by integration (HTTP 403)" >&2
+        exit 1
+        ;;
+      body-issue-list)
+        # A zero exit that hands back an error body instead of a number: not an issue to act on.
+        printf '%s\n' '{"message":"Not Found","status":"404"}'
+        exit 0
+        ;;
+    esac
+    printf '%s\n' ""
+    ;;
   "issue create"*)
     printf '%s\n' "https://github.com/stub/repo/issues/7"
     # The issue's wording is part of what is being checked, so the body is kept when asked for.
@@ -130,6 +154,21 @@ run() { # <script under scripts/> <mode> [state] [workflow file] [last scheduled
     STUB_GH_MODE="$mode" STUB_GH_LOG="$work/calls" STUB_GH_STATE="$state" \
     STUB_GH_BODY="$work/body" STUB_GH_LAST_RUN="$last" \
     bash "$root/scripts/$script" > "$work/out" 2>&1 || status=$?
+}
+
+# The report step takes the check's outcome and a log instead of the watch environment, so it gets its
+# own runner. What it shares is the stub, the issue lookups and the status/output convention.
+run_report() { # <failure|success> <mode>
+  : > "$work/calls"
+  : > "$work/body"
+  printf 'the check log line\n' > "$work/check.log"
+  status=0
+  env -u PIN_ALERT_WEBHOOK_URL -u PIN_ALERT_WEBHOOK_URL_FALLBACK \
+    PATH="$work/bin:$PATH" \
+    GH_TOKEN=stub-token GH_REPO=stub/repo \
+    STUB_GH_MODE="$2" STUB_GH_LOG="$work/calls" STUB_GH_BODY="$work/body" \
+    bash "$root/scripts/report-pin-liveness.sh" "$1" "$work/check.log" https://github.com/stub/repo/actions/runs/1 \
+    > "$work/out" 2>&1 || status=$?
 }
 
 check() { # <description> <command...>
@@ -349,8 +388,46 @@ check "names it as unchecked" grep -qF '::error title=The weekly schedule could 
 check "says GitHub did not answer" grep -qF 'GitHub did not answer' "$work/out"
 check_not "does not claim the schedule cannot fire" grep -qF 'cannot fire' "$work/out"
 
+echo "case: the watchdog's open-issue lookup is refused (403, expired token)"
+run watch-pin-schedule.sh fail-issue-list
+check "exits 2, not 1, so an unreadable list is not a stopped schedule" test "$status" = 2
+check "names the issue lookup as unchecked" grep -qF 'could not check whether an outage issue is already open' "$work/out"
+check "names the status GitHub answered" grep -qF 'HTTP 403' "$work/out"
+check_not "does not call it a stopped schedule" grep -qF 'is not running:' "$work/out"
+check_not "opens no issue" grep -q 'issue create' "$work/calls"
+check_not "no traceback" grep -qE 'Traceback|JSONDecodeError' "$work/out"
+
+echo "case: the watchdog's open-issue lookup answers with an error body and a zero exit"
+run watch-pin-schedule.sh body-issue-list
+check "exits 2" test "$status" = 2
+check "refuses to read the body as an issue number" grep -qF 'which is not an issue number' "$work/out"
+check_not "does not treat it as an already-tracked outage" grep -qF 'already tracked in issue #' "$work/out"
+check_not "opens no issue" grep -q 'issue create' "$work/calls"
+
+echo "case: the report step's open-issue lookup is refused"
+run_report failure fail-issue-list
+check "exits 2, not 1, so the report claims nothing" test "$status" = 2
+check "names the lookup as unread" grep -qF 'could not read the open [pin-liveness] issues' "$work/out"
+check "names the status GitHub answered" grep -qF 'HTTP 403' "$work/out"
+check_not "does not report a clean pass" grep -qF 'nothing to do' "$work/out"
+check_not "opens no issue" grep -q 'issue create' "$work/calls"
+check_not "comments on no issue" grep -q 'issue comment' "$work/calls"
+
+echo "case: the report step's open-issue lookup answers with an error body and a zero exit"
+run_report success body-issue-list
+check "exits 2" test "$status" = 2
+check "refuses to read the body as an issue number" grep -qF 'which is not an issue number' "$work/out"
+check_not "does not report a clean pass" grep -qF 'nothing to do' "$work/out"
+check_not "comments on no issue" grep -q 'issue comment' "$work/calls"
+
+echo "case: the report step with a readable issue list"
+run_report success healthy
+check "exits 0" test "$status" = 0
+check "says there is nothing to do" grep -qF 'nothing to do' "$work/out"
+check_not "opens no issue" grep -q 'issue create' "$work/calls"
+
 if (( failed )); then
   echo "SCHEDULE WATCH ERRORS: FAIL: $failed of $((passed + failed)) check(s) failed" >&2
   exit 1
 fi
-echo "SCHEDULE WATCH ERRORS: PASS: $passed checks across 17 cases"
+echo "SCHEDULE WATCH ERRORS: PASS: $passed checks across $(grep -c '^echo "case: ' "${BASH_SOURCE[0]}") cases"

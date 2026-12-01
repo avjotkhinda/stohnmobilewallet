@@ -154,6 +154,15 @@ that could read GitHub. `scripts/verify-pin-schedule.sh` prints
 `WATCH: could not check …`, and the wiring check keeps its `PIN SCHEDULE: FAIL:`
 line for a schedule that really is broken.
 
+The watchdog's own issue lookup follows the same rule, because it is a second call with
+its own scope: a token that can read the workflow state can still be refused by the
+issues API. That refusal used to end the run with exit 1, the code for "the schedule
+stopped", right after the run had shown it firing — and with no line saying why. It is
+**could not check** too, and an API error body that arrives with a zero exit is refused
+rather than read as an issue number. `scripts/report-pin-liveness.sh`, which maintains
+the `[pin-liveness]` issue, behaves the same way: a list it could not read is not "no
+incident is open", so it exits 2 and neither opens, updates nor closes an issue.
+
 The log says which question failed and by how much: either the wiring line
 (`GitHub disabled this workflow after 60 days…`, `this workflow is disabled
 manually`, `declares no schedule cron`) or the age line (`no scheduled run for

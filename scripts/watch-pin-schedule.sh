@@ -17,6 +17,8 @@ set -euo pipefail
 # A failed API call is not a stopped schedule: when `gh` cannot answer, the run reports "could not
 # check" and exits 2 without opening an issue, because an issue that says the schedule is disabled
 # would be repaired by nothing and would close by itself on the next run that could read GitHub.
+# That covers the open-issue lookup too: it is a second call with its own scope, so a list it could
+# not read is not "no incident is open".
 #
 # WATCH_DRY_RUN=1 runs every check and prints the verdict without touching GitHub, any issue, or the
 # channel. WATCH_MAX_LINES (default 40) bounds how much of the check output goes into the issue.
@@ -305,7 +307,24 @@ render() {
   echo "$MAINTAINED"
 }
 
-number="$(open_issue)"
+# The issue lookup is a second call, with a scope of its own: a token that can read the workflow
+# state can still be refused here, and left to `set -e` that refusal ends the run with exit 1 - the
+# code for "the schedule stopped" - right after the run proved it is firing. An unreadable list is
+# not evidence either way, so it is "could not check": red, but claiming nothing and opening nothing.
+if ! listed="$(open_issue 2>&1)"; then
+  # gh prints the API's JSON body and then its own one-line message; the status is the useful part.
+  reason="$(printf '%s\n' "$listed" | grep -o 'HTTP [0-9]\{3\}' | head -n1 || true)"
+  [[ -n "$reason" ]] || reason="$(printf '%s' "${listed%%$'\n'*}" | cut -c1-120)"
+  echo "WATCH: could not check whether an outage issue is already open (the issues API answered ${reason:-no status}); no issue and no message sent" >&2
+  exit 2
+fi
+# An error body that came back with a zero exit is not an issue number either: reading it as one
+# would comment on, or close, whatever issue that body happened to name.
+if [[ -n "$listed" && ! "$listed" =~ ^[0-9]+$ ]]; then
+  echo "WATCH: could not check whether an outage issue is already open (GitHub answered '$(printf '%s' "$listed" | cut -c1-120)', which is not an issue number); no issue and no message sent" >&2
+  exit 2
+fi
+number="$listed"
 
 if [[ -n "$problem" ]]; then
   if [[ -n "$number" ]]; then
