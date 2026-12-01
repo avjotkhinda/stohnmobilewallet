@@ -42,7 +42,7 @@ fi
 # Only the warning itself needs the repository name: GitHub resolves an annotation's file and line
 # inside the workflow, so that path has to be exact. The shared fix text can fall back to the two tab
 # paths, which is all a run outside Actions has to work with.
-repo=${GH_REPO:-${GITHUB_REPOSITORY:-}}
+repo=${GH_REPO:-}
 if (( ! fix_text_only )); then
   : "${repo:?GH_REPO must name the repository, owner/name}"
 fi
