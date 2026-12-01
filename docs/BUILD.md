@@ -24,26 +24,36 @@
 
 ## Release pipeline (CI)
 
-The `android-build` GitHub Actions workflow has two jobs:
+The `android-build` GitHub Actions workflow runs on every push to `main` and every pull request, and has six jobs:
 
-1. **`build`** — green when all steps pass:
-   - Audit (`tools/security-audit.sh`)
-   - Full-mode repair verification (`tools/verify-fullmode-repair.sh`)
-   - Restore path check (`scripts/verify-restore-path.sh`)
-   - `assembleDebug`
-   - APK artifact verification (`scripts/verify-apk-artifact.sh`)
+1. **`build`** — the gate every push and every pull request goes through. In order:
+   - Full-mode runtime manifest check (`tools/verify-fullmode-repair.sh`)
+   - Source security audit (`tools/security-audit.sh`)
+   - Alert-channel guidance against `docs/ALERTS.md` (`tools/verify-alert-guidance.sh`)
    - Files-drift gate (`tools/verify-files-list.sh`, the step "Check FILES.txt matches the tracked files") — fails when `FILES.txt` no longer matches `git ls-files`; regenerate it with `git ls-files | sed 's|^|./|' | LC_ALL=C sort > FILES.txt`
-   - APK sidecar check (`tools/verify-apk-sidecars.sh`)
+   - Pinned actions on a supported Node.js runtime (`tools/verify-action-runtimes.sh`)
+   - Docs name scripts, workflows and steps that exist (`tools/verify-doc-names.sh`)
+   - The two transient-failure retry lists still agree (`tools/verify-transient-regex.sh`)
+   - Both schedule scripts against a stub `gh` (`tools/verify-schedule-watch-errors.sh`)
+   - Restore path cross-check against the wallet-migration script (`scripts/verify-restore-path.sh`)
+   - APK sidecar check (`tools/verify-apk-sidecars.sh`, which passes with no sidecars present because `artifacts/` is untracked)
+   - `./gradlew test`, then the coverage floor (`./gradlew :app:jacocoDebugUnitTestCoverage`)
+   - `./gradlew detekt` and `./gradlew :app:lintDebug`
+   - RuntimeManifest pin validation (inline: the four 64-char hex hashes must be set and valid)
+   - Release preflight (`scripts/release-preflight.sh`)
+   - `./gradlew assembleDebug`, uploaded as the `stohn-wallet-debug-apk` artifact
 
-2. **`release`** — currently fails at "Build pinned PRoot Android bundle" until the PRoot package pin is updated (see `runtime/proot/TERMUX-PACKAGE-LOCK.json`). When the bundle step succeeds, the remaining steps are:
-   - `apt install patchelf binutils dpkg-dev`
-   - `scripts/build-proot-android-bundle.sh` (downloads pinned packages, extracts, patchelf‑patches, emits `SHA256SUMS`)
-   - `scripts/integrate-proot-bundle.sh --write` (derives `PROOT_SHA256` etc. and writes new `RuntimeManifest` pins)
-   - `scripts/release-preflight.sh` (version-strings, hash checks, JNI libs presence)
-   - Keystore decode (skipped when release secrets are unset)
-   - `assembleRelease`
-   - `scripts/verify-apk-artifact.sh` (native hash checks against `RuntimeManifest`)
-   - Upload release APK
+   This job does not build or inspect a release APK: it runs the sidecar check, **not** `scripts/verify-apk-artifact.sh`. Release-APK verification happens in `release-smoke` and `release`.
+
+2. **`metadata-minimal`** ("Verification metadata is minimal and complete") — runs without `setup-gradle` on purpose, so it resolves from an empty dependency cache. It installs the API 37 platform, runs `tools/resolve-every-configuration.sh` under strict verification, then `tools/verify-metadata-minimal.sh`, which regenerates `gradle/verification-metadata.xml` with `--refresh-dependencies` and fails on a pinned component this build never resolves, a resolved one that is unpinned, or a checksum the build does not resolve.
+
+3. **`release-smoke`** — pull requests only. Creates a throwaway signing key that dies with the runner, builds `assembleRelease`, verifies the payload with `scripts/verify-apk-artifact.sh` and generates the SBOM with `scripts/generate-sbom.sh`. This is how R8, the release manifest and packaging are exercised without the real keystore.
+
+4. **`release`** — pushes to `main` only, after `build`. It installs `patchelf binutils dpkg-dev`, runs the step "Build pinned PRoot Android bundle" (`scripts/build-proot-android-bundle.sh`), verifies it against `RuntimeManifest` (`scripts/integrate-proot-bundle.sh` in its read-only mode), runs `scripts/release-preflight.sh`, and checks that the previous release's baseline was committed (`scripts/verify-baseline-committed.sh`). It then decodes the keystore secret: when no keystore is set, the remaining steps are skipped and the job emits a notice instead of failing. With a keystore it builds `assembleRelease`, verifies the payload against `RuntimeManifest` (`scripts/verify-apk-artifact.sh`), checks the APK installs over the last release (`scripts/verify-upgrade-compatibility.sh`), generates the SBOM and `SHA256SUMS`, signs the checksums (`scripts/sign-release-checksums.sh`), verifies them the way a downloader would, and uploads the APK, SBOM, checksums and signature. The signing key is removed on every path.
+
+5. **`reproducibility`** — only when `release` actually published a signed APK. It rebuilds the same commit on a second clean runner, repeating the bundle, pin and keystore steps, and uploads the result as `reproducibility-rebuild`.
+
+6. **`reproducibility-compare`** — only when a signed release exists. It downloads both APKs and both SBOMs and compares them with `scripts/verify-reproducible-build.sh`: entry contents and the SBOM component list must match, while the APK signatures differ by construction because `apksigner` randomises its nonce.
 
 The scheduled `pin-liveness` and `schedule-watchdog` workflows report into a chat channel that is configured outside the repository, in a repository secret or variable. [ALERTS.md](ALERTS.md) covers adding it, what a red run or a "no alert channel" warning means, and how to prove delivery with `alert-test`.
 
