@@ -106,6 +106,7 @@
 ./app/src/test/java/org/stohncoin/wallet/ui/QrTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/SendPageTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/SettingsNodeStatusWarningTest.kt
+./app/src/test/java/org/stohncoin/wallet/ui/WalletHomeSkippedPeerTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/ZeroPeerHintTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/ZeroPeerHintUiTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/AddressBookEncryptionTest.kt

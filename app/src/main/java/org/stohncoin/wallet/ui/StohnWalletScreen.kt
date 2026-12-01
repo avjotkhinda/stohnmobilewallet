@@ -593,7 +593,9 @@ private fun AppHeader(route: String, onBack: () -> Unit, onActivity: () -> Unit)
 
 
 @Composable
-private fun WalletHome(
+// internal rather than private so the wallet-home tests can render the card that carries the
+// skipped-peer warning; it is not part of the programmatic surface the app navigates by.
+internal fun WalletHome(
     node: NodeController,
     state: NodeController.State,
     reminder: BackupReminder.State,
@@ -606,7 +608,9 @@ private fun WalletHome(
     onActivity: () -> Unit,
     onNode: () -> Unit,
     onBackup: () -> Unit,
-    // The peer Core started without; shown on the Node Status card so 0 peers is explained here.
+    // The peer Core started without; shown on the Node Status card while Core is running, so 0
+    // peers is explained here. A stopped node is skipping nothing, and the record left from the
+    // last run must not read as news about a node that is down.
     skippedPeer: String? = null
 ) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 22.dp)) {
@@ -696,7 +700,7 @@ private fun WalletHome(
                         Column { Text("Peers", fontSize = 10.sp, color = DarkMuted); Text("${state.peers}", fontSize = 12.sp) }
                         Column { Text("Connection", fontSize = 10.sp, color = DarkMuted); Text("Local Node", fontSize = 12.sp) }
                     }
-                    skippedPeer?.let { peer -> IgnoredPeerWarning(peer) }
+                    if (state.isRunning) skippedPeer?.let { peer -> IgnoredPeerWarning(peer) }
                     if (state.canStart) {
                         OutlinedButton(onClick = { node.start() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Start node") }
                     }
