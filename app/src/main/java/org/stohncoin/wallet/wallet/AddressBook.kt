@@ -26,6 +26,9 @@ data class AddressBook(val labels: List<AddressBookLabel>) {
 
         private const val IV_LEN = 12
 
+        /** Leading bytes of an encrypted book: the file format's own marker. */
+        private val MAGIC = "SAB1".toByteArray(Charsets.US_ASCII)
+
         /**
          * Reads the book, decrypting it when [key] is given and the file is encrypted. A plaintext
          * (legacy) file is still read so an existing book is not lost, and is migrated to the
@@ -40,18 +43,28 @@ data class AddressBook(val labels: List<AddressBookLabel>) {
             if (bytes.isEmpty() || bytes.all { it.toInt() and 0xff in setOf(0x20, 0x09, 0x0a, 0x0d) }) {
                 return AddressBook(emptyList())
             }
-            val isPlain = bytes[0] == '{'.code.toByte()
-            val text = if (isPlain) {
-                String(bytes, Charsets.UTF_8)
+            // An encrypted file carries the marker, so its bytes cannot be mistaken for a book. A file
+            // written before the marker existed has no such prefix, and its first byte is a plaintext
+            // '{' or the first byte of a random IV - which is a '{' for one encrypted book in 256.
+            // A plaintext read is therefore believed only when it parses; anything else is retried as
+            // ciphertext. Sniffing alone returned an empty book for those, losing every label.
+            val marked = bytes.size >= MAGIC.size && bytes.copyOfRange(0, MAGIC.size).contentEquals(MAGIC)
+            val body = if (marked) bytes.copyOfRange(MAGIC.size, bytes.size) else bytes
+            val plainCandidate = !marked && body.isNotEmpty() && body[0] == '{'.code.toByte()
+            val plain = if (plainCandidate) {
+                runCatching { parse(String(body, Charsets.UTF_8)) }.getOrNull()
             } else {
-                if (key == null) return AddressBook(emptyList())
-                runCatching { decrypt(bytes, key) }.getOrNull() ?: return AddressBook(emptyList())
+                null
             }
+            if (plain != null) {
+                // Migrate a legacy plaintext book to encrypted storage on first read.
+                if (key != null) runCatching { save(dir, plain.labels, key) }
+                return plain
+            }
+            if (key == null) return AddressBook(emptyList())
+            val text = runCatching { decrypt(body, key) }.getOrNull() ?: return AddressBook(emptyList())
             if (text.isBlank()) return AddressBook(emptyList())
-            val parsed = runCatching { parse(text) }.getOrNull() ?: return AddressBook(emptyList())
-            // Migrate a legacy plaintext book to encrypted storage on first read.
-            if (key != null && isPlain) runCatching { save(dir, parsed.labels, key) }
-            return parsed
+            return runCatching { parse(text) }.getOrNull() ?: AddressBook(emptyList())
         }
 
         internal fun parse(text: String): AddressBook {
@@ -172,6 +185,7 @@ data class AddressBook(val labels: List<AddressBookLabel>) {
             } else {
                 val bytes = encrypt(plaintext, key)
                 FileOutputStream(tmp).use { out ->
+                    out.write(MAGIC)
                     out.write(bytes)
                     out.flush()
                     out.fd.sync()

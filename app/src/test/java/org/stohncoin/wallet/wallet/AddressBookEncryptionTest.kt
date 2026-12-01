@@ -1,7 +1,9 @@
 package org.stohncoin.wallet.wallet
 
 import java.io.File
+import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
+import javax.crypto.spec.GCMParameterSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -71,5 +73,39 @@ class AddressBookEncryptionTest {
         assertTrue("migrated file must not be plaintext", !raw.toString(Charsets.UTF_8).contains("\"labels\""))
         // And it must still load.
         assertEquals(listOf(AddressBookLabel("SaddrA", "Plain")), AddressBook.load(folder, k).labels)
+    }
+
+    @Test
+    fun `a saved encrypted book is marked so its bytes are never sniffed as plaintext`() {
+        val folder = dir()
+        val k = key()
+        AddressBook.save(folder, listOf(AddressBookLabel("SaddrA", "Plain")), k)
+        val raw = File(folder, "labels.json").readBytes()
+        // The format's marker, written ahead of the IV and the ciphertext.
+        assertEquals("SAB1", String(raw.copyOfRange(0, 4), Charsets.US_ASCII))
+        assertEquals(listOf(AddressBookLabel("SaddrA", "Plain")), AddressBook.load(folder, k).labels)
+        // Another key reads nothing: the marker says what the bytes are, not who may read them.
+        assertTrue(AddressBook.load(folder, key()).labels.isEmpty())
+    }
+
+    @Test
+    fun `an encrypted book whose first byte looks like plaintext is still read`() {
+        val folder = dir()
+        val k = key()
+        // A file written before the marker existed: nothing separates it from a plaintext book except
+        // the parse that follows. One encrypted book in 256 begins with '{', because its first bytes
+        // are a random IV - and the reader used to believe that byte and return an empty book.
+        val payload = """{"labels":[{"raw":"SaddrA","label":"Plain"}]}"""
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        val iv = ByteArray(12)
+        iv[0] = '{'.code.toByte()
+        cipher.init(Cipher.ENCRYPT_MODE, k, GCMParameterSpec(128, iv))
+        val ciphertext = cipher.doFinal(payload.toByteArray(Charsets.UTF_8))
+        File(folder, "labels.json").writeBytes(iv + ciphertext)
+
+        assertEquals(listOf(AddressBookLabel("SaddrA", "Plain")), AddressBook.load(folder, k).labels)
+        // Read with the wrong key, or none, it is empty rather than a described-book.
+        assertTrue(AddressBook.load(folder, null).labels.isEmpty())
+        assertTrue(AddressBook.load(folder, key()).labels.isEmpty())
     }
 }
