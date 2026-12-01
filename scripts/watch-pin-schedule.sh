@@ -90,6 +90,13 @@ DRY_RUN="${WATCH_DRY_RUN:-0}"
 # What the issue tells the reader to do. The default is the target's own repair, because the usual
 # outage is a disabled workflow; the wiring check overrides it when the cause is something else.
 repair="$REPAIR"
+# What the channel is told as the reason, as a sentence. `problem` is what the issue's headline reads,
+# and for a stale schedule that is the bare token "stale"; the message gets the sentence the check
+# found instead, so the reason it quotes and the reason the log prints are the same fact. Both go to
+# scripts/notify-pin-liveness.sh, whose own fallback names no cause at all: a missing cron, a manual
+# disable and an enabled-but-stale schedule all reach that script, and claiming inactivity for them
+# would name a state GitHub never reported.
+cause=""
 
 LOG="$(mktemp)"
 BODY="$(mktemp)"
@@ -122,25 +129,31 @@ case "$wiring_status" in
     case "$wiring_reason" in
       missing-workflow-file)
         problem="the workflow file is missing"
+        cause="the workflow file $WORKFLOW_NAME is missing from the default branch"
         repair="To repair: restore the workflow file on the default branch."
         ;;
       no-cron)
         problem="the schedule trigger is missing"
+        cause="the schedule trigger is missing - $WORKFLOW_NAME declares no \`on: schedule:\` cron entry"
         repair="To repair: restore the \`on: schedule:\` cron entry in the workflow file."
         ;;
       disabled-inactivity)
         problem="disabled after 60 days without repository activity"
+        cause="GitHub disabled $WORKFLOW_NAME after 60 days without repository activity"
         ;;
       disabled-manually)
         problem="disabled manually"
+        cause="$WORKFLOW_NAME was disabled manually"
         repair="To repair: re-enable the workflow from the Actions tab."
         ;;
       unexpected-state)
         problem="in an unexpected state"
+        cause="GitHub reports a state for $WORKFLOW_NAME that is neither active nor disabled"
         repair="To repair: check the workflow's state in the Actions tab and re-enable it if it was disabled."
         ;;
       *)
         problem="the schedule wiring is broken"
+        cause="the schedule wiring check failed without naming which part is wrong"
         repair="To repair: read the check output above, which names what is wrong with the schedule wiring."
         ;;
     esac
@@ -237,6 +250,8 @@ PY
       if [[ -z "$problem" ]]; then
         repair="To repair: the workflow is enabled but has not run on schedule; check that its cron is still present on the default branch, then dispatch it by hand to confirm the run works."
       fi
+      # The age check's own sentence, which names the gap and the limit, instead of the token.
+      cause="${cause:+$cause; }$note"
       problem="${problem:+$problem, }stale"
       echo "WATCH: $note"
       # The line the chat payload quotes, in the same shape the schedule check already uses.
@@ -335,7 +350,11 @@ if [[ -n "$problem" ]]; then
   render "The ${TITLE_SUBJECT} is not running: ${problem}." > "$BODY"
   created_url="$(gh issue create --title "$TITLE" --body-file "$BODY")"
   echo "WATCH: opened $created_url"
-  bash "$ROOT/scripts/notify-pin-liveness.sh" "$OUTCOME_PROBLEM" "$LOG" "$RUN_URL" "$created_url"
+  # The cause and the repair the issue just recorded, handed over as they are: the channel then reads
+  # the same reason the issue states, rather than a sentence this call site would have to keep in step
+  # with the check. `repair` carries the issue's "To repair:" label, which the message words its own way.
+  bash "$ROOT/scripts/notify-pin-liveness.sh" "$OUTCOME_PROBLEM" "$LOG" "$RUN_URL" "$created_url" \
+    "$cause" "${repair#To repair: }"
   exit 1
 fi
 

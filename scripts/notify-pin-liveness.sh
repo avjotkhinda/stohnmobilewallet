@@ -27,13 +27,21 @@ set -euo pipefail
 # default stays lenient for a script run by hand, where a chat problem should not look like a code
 # problem; scripts/watch-pin-schedule.sh relies on that while it tracks its own outage in an issue.
 #
-#   scripts/notify-pin-liveness.sh <schedule|schedule-ok> <log-file> [run-url] [issue-url]
+#   scripts/notify-pin-liveness.sh <schedule|schedule-ok> <log-file> [run-url] [issue-url] [cause] [repair]
 #
 # The schedule outcomes belong to the watchdog: `schedule` says the weekly check has stopped running,
 # which is a different failure from a dead pin and must not read like one, and `schedule-ok` closes
 # it out. scripts/watch-pin-schedule.sh sends each of them at most once per outage.
 #
-#   scripts/notify-pin-liveness.sh <watchdog-schedule|watchdog-schedule-ok> <log-file> [run-url] [issue-url]
+# [cause] and [repair] are the two sentences scripts/watch-pin-schedule.sh writes into the tracking
+# issue: what actually stopped the schedule, and what fixes it. A schedule stops for several reasons -
+# a missing cron entry, a workflow disabled by hand, one GitHub disabled after 60 days of inactivity,
+# or one that is enabled but has not fired - and only the first of those is repairable by pushing a
+# commit. Passing them through is what keeps the message from telling the channel that GitHub disabled
+# a workflow whose cron was simply deleted. Without them the message names no cause and points at the
+# tracking issue instead of guessing one.
+#
+#   scripts/notify-pin-liveness.sh <watchdog-schedule|watchdog-schedule-ok> <log-file> [run-url] [issue-url] [cause] [repair]
 #
 # The watchdog has a schedule of its own, and that one is guarded from both sides: it checks itself on
 # every run, and the weekly pin check checks it back. `watchdog-schedule` says that daily schedule has
@@ -57,6 +65,9 @@ OUTCOME="${1:-}"
 LOG="${2:-}"
 RUN_URL="${3:-}"
 ISSUE_URL="${4:-}"
+# The cause and the repair, as the tracking issue records them. Empty for every other outcome.
+CAUSE="${5:-}"
+REPAIR_TEXT="${6:-}"
 WEBHOOK="${PIN_ALERT_WEBHOOK_URL:-}"
 FALLBACK="${PIN_ALERT_WEBHOOK_URL_FALLBACK:-}"
 # The same two names as they arrive from `vars.*` instead of `secrets.*`.
@@ -257,13 +268,14 @@ trap 'rm -f "$PAYLOAD"' EXIT
 # The payload is assembled by python3 so the check's own output cannot break the JSON: a quote or a
 # backslash in a URL is normal, and hand-rolled quoting here would corrupt the message exactly when
 # it matters.
-python3 - "$OUTCOME" "$LOG" "$RUN_URL" "$ISSUE_URL" "$MAX_LINES" > "$PAYLOAD" <<'PY'
+python3 - "$OUTCOME" "$LOG" "$RUN_URL" "$ISSUE_URL" "$MAX_LINES" "$CAUSE" "$REPAIR_TEXT" > "$PAYLOAD" <<'PY'
 import json
 import re
 import sys
 
 outcome, log_path, run_url, issue_url = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 max_lines = int(sys.argv[5])
+cause, repair_given = sys.argv[6].strip(), sys.argv[7].strip()
 
 # A hand-run test has no check output behind it; every other outcome does.
 lines = []
@@ -306,23 +318,30 @@ elif outcome in ("schedule", "schedule-ok", "watchdog-schedule", "watchdog-sched
     detail = "\n".join([line for line in lines if "PIN SCHEDULE:" in line][-max_lines:])
     if outcome == "schedule":
         headline = ":warning: *stohnmobilewallet: the weekly pin check has stopped running*"
-        reason = "GitHub only runs a schedule from the default branch, and disables it after 60 days without repository activity. Until this is fixed nobody is watching the runtime pins, so a dead URL would be found by a user instead of here."
-        repair = "Repair: re-enable the workflow from the Actions tab, or push any commit to restore a schedule GitHub disabled for inactivity."
+        stake = "Until this is fixed nobody is watching the runtime pins, so a dead URL would be found by a user instead of here."
     elif outcome == "schedule-ok":
         headline = ":white_check_mark: *stohnmobilewallet: the weekly pin check is running on schedule again*"
-        reason = "The `pin-liveness` schedule is enabled and its last scheduled run is recent, so the runtime pins are being watched weekly again."
-        repair = "Nothing to do - this closes out the earlier warning."
+        stake = "The `pin-liveness` schedule is enabled and its last scheduled run is recent, so the runtime pins are being watched weekly again."
     elif outcome == "watchdog-schedule":
         # Not fatal on its own: the weekly run checks the watchdog back, so the pair still covers a
         # stopped weekly schedule. It is the daily half that is missing, and that is worth a warning
         # rather than an outage notice.
         headline = ":warning: *stohnmobilewallet: the schedule watchdog has stopped running*"
-        reason = "`schedule-watchdog` is what turns a weekly pin check that silently stopped into a red run and a message here. Its own daily schedule has stopped, so a stopped weekly check is no longer noticed within a day - only when the next weekly run checks the watchdog back."
-        repair = "Repair: re-enable `schedule-watchdog` from the Actions tab, or push any commit to restore a schedule GitHub disabled for inactivity."
+        stake = "`schedule-watchdog` is what turns a weekly pin check that silently stopped into a red run and a message here. Its own daily schedule has stopped, so a stopped weekly check is no longer noticed within a day - only when the next weekly run checks the watchdog back."
     else:
         headline = ":white_check_mark: *stohnmobilewallet: the schedule watchdog is running on schedule again*"
-        reason = "The `schedule-watchdog` daily schedule is enabled and its last scheduled run is recent, so a weekly pin check that stops is noticed again within a day."
+        stake = "The `schedule-watchdog` daily schedule is enabled and its last scheduled run is recent, so a weekly pin check that stops is noticed again within a day."
+    if outcome.endswith("-ok"):
+        reason = stake
         repair = "Nothing to do - this closes out the earlier warning."
+    else:
+        # The cause comes from the same sentences the issue records, so the reason the channel reads
+        # and the reason the issue states cannot disagree. A message with no cause says so and points
+        # at the issue: naming inactivity for a schedule whose cron was deleted sends the reader to
+        # re-enable something that was never disabled, and hides the repair that would work.
+        found = f"What the check found: {cause.rstrip('.')}." if cause else "The check output below names what stopped it."
+        reason = f"{found} {stake}"
+        repair = f"Repair: {repair_given}" if repair_given else "Repair: the tracking issue names what stopped the schedule and what fixes it."
     text = [
         headline,
         reason,

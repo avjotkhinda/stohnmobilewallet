@@ -170,9 +170,13 @@ N days (limit M); the last was …`).
 
 What a red run does, besides being red: it opens exactly one issue whose title
 starts with `[pin-schedule]` (the weekly check) or `[watchdog-schedule]` (its own
-schedule), and sends the channel one message the first time. While that issue
-stays open, later runs are still red but send nothing new, so a long outage
-does not cost one message per morning. When the schedule fires again the issue
+schedule), and sends the channel one message the first time. That message repeats
+the reason the issue records - the sentence the check printed - so a deleted
+cron, a workflow disabled by hand and a schedule that is enabled but stale each
+reach the channel as what they are, instead of all three arriving as "GitHub
+disabled it for inactivity" and pointing at a repair that would not fix any of
+them. While that issue stays open, later runs are still red but send nothing
+new, so a long outage does not cost one message per morning. When the schedule fires again the issue
 is closed, an all-clear is sent, and the run goes green.
 
 The weekly `pin-liveness` run performs the watchdog check too

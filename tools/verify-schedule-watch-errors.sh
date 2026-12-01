@@ -426,6 +426,115 @@ check "exits 0" test "$status" = 0
 check "says there is nothing to do" grep -qF 'nothing to do' "$work/out"
 check_not "opens no issue" grep -q 'issue create' "$work/calls"
 
+# --- what the channel reads -------------------------------------------------
+#
+# The message quotes the reason, so the reason has to come from the check rather than from a sentence
+# written into the notifier. A deleted cron, a workflow disabled by hand and a schedule that is enabled
+# but stale are not "disabled for inactivity", which is what the channel used to be told for all of
+# them - and re-enabling something that was never disabled does not fix any of them. The payload is
+# the thing under test, so each case runs the watchdog against a loopback webhook and reads the text
+# out of the POST the notifier makes.
+
+payload_text() { # <payload file>
+  python3 - "$1" <<'PY'
+import json
+import sys
+
+print(json.load(open(sys.argv[1], encoding="utf-8"))["text"])
+PY
+}
+
+# One request, then the server exits: each route is tried once per message.
+start_capture() { # <payload file> <port file>
+  python3 - "$1" "$2" <<'PY' &
+import http.server
+import sys
+
+payload, port_file = sys.argv[1], sys.argv[2]
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        with open(payload, "wb") as handle:
+            handle.write(self.rfile.read(length))
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+    def log_message(self, *args):
+        pass
+
+
+server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+with open(port_file, "w", encoding="utf-8") as handle:
+    handle.write(str(server.server_address[1]))
+server.handle_request()
+PY
+  capture_pid=$!
+  for _ in $(seq 1 100); do
+    [[ -s "$2" ]] && return 0
+    sleep 0.1
+  done
+  echo "the capture webhook did not start" >&2
+  return 1
+}
+
+# The watchdog for one outage, with the notifier pointed at the capture server. Its status is 1 (the
+# outage is the finding), and $work/message holds what the channel would have read.
+notify_case() { # <mode> [state] <workflow file> [last scheduled run] [max age days]
+  : > "$work/calls"
+  : > "$work/body"
+  : > "$work/payload.json"
+  : > "$work/message"
+  rm -f "$work/port"
+  start_capture "$work/payload.json" "$work/port"
+  status=0
+  env -u PIN_ALERT_WEBHOOK_URL_FALLBACK -u PIN_ALERT_WEBHOOK_URL_VAR -u PIN_ALERT_WEBHOOK_URL_FALLBACK_VAR \
+    PATH="$work/bin:$PATH" \
+    PIN_SCHEDULE_WORKFLOW="$3" PIN_SCHEDULE_MAX_AGE_DAYS="${5:-9}" \
+    PIN_ALERT_WEBHOOK_URL="http://127.0.0.1:$(cat "$work/port")/hook" \
+    GH_TOKEN=stub-token GH_REPO=stub/repo \
+    STUB_GH_MODE="$1" STUB_GH_STATE="${2:-active}" STUB_GH_LOG="$work/calls" \
+    STUB_GH_BODY="$work/body" STUB_GH_LAST_RUN="${4:-$recent}" \
+    bash "$root/scripts/watch-pin-schedule.sh" > "$work/out" 2>&1 || status=$?
+  for _ in $(seq 1 100); do
+    [[ -s "$work/payload.json" ]] && break
+    sleep 0.1
+  done
+  sleep 0.2
+  kill "$capture_pid" 2>/dev/null || true
+  wait "$capture_pid" 2>/dev/null || true
+  if [[ -s "$work/payload.json" ]]; then
+    payload_text "$work/payload.json" > "$work/message"
+  fi
+}
+
+echo "case: the channel is told the cron was deleted, not that inactivity disabled it"
+notify_case healthy active "$work/no-cron.yml"
+check "the outage is still reported" test "$status" = 1
+check "the message names the missing trigger" grep -qF 'the schedule trigger is missing' "$work/message"
+check "the message quotes the cron repair" grep -qF 'restore the `on: schedule:` cron entry' "$work/message"
+check_not "does not blame inactivity" grep -qF 'for inactivity' "$work/message"
+
+echo "case: the channel is told a stale schedule is still enabled"
+notify_case healthy active "$root/.github/workflows/pin-liveness.yml" "2026-09-01T06:00:00.000Z"
+check "the message quotes the gap the check measured" grep -qF 'no scheduled run for' "$work/message"
+check "the message offers the enabled-but-not-firing repair" grep -qF 'has not run on schedule' "$work/message"
+check_not "does not blame inactivity" grep -qF 'for inactivity' "$work/message"
+check_not "does not send the reader to re-enable it" grep -qF 're-enable the workflow' "$work/message"
+
+echo "case: the channel is told the workflow was disabled by hand"
+notify_case disabled disabled_manually "$root/.github/workflows/pin-liveness.yml"
+check "the message names the manual disable" grep -qF 'was disabled manually' "$work/message"
+check "the message offers re-enabling it" grep -qF 'Repair: re-enable the workflow from the Actions tab.' "$work/message"
+check_not "does not blame inactivity" grep -qF 'for inactivity' "$work/message"
+
+echo "case: the channel is still told about inactivity when that is the cause"
+notify_case healthy disabled_inactivity "$root/.github/workflows/pin-liveness.yml"
+check "the message names inactivity" grep -qF 'GitHub disabled pin-liveness.yml after 60 days without repository activity' "$work/message"
+check "the message offers the repair for it" grep -qF 'restore a schedule that GitHub disabled for inactivity' "$work/message"
+
 if (( failed )); then
   echo "SCHEDULE WATCH ERRORS: FAIL: $failed of $((passed + failed)) check(s) failed" >&2
   exit 1
