@@ -213,22 +213,22 @@ gradle.taskGraph.whenReady {
 dependencies {
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.activity:activity-compose:1.10.0")
-    implementation(platform("androidx.compose:compose-bom:2026.09.00"))
+    implementation(platform("androidx.compose:compose-bom:2026.11.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
-    implementation("org.apache.commons:commons-compress:1.27.1")
-    implementation("androidx.biometric:biometric:1.2.0-alpha05")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("org.apache.commons:commons-compress:1.28.0")
+    implementation("androidx.biometric:biometric:1.4.0-rc01")
     // Deprecated in 1.1.0 with no replacement class: the final release, not a version to bump.
     // AppAuthManager records why the migration cannot be a drive-by.
     implementation("androidx.security:security-crypto:1.1.0")
-    implementation("androidx.fragment:fragment-ktx:1.8.5")
-    implementation("org.tukaani:xz:1.10")
-    implementation("com.google.zxing:core:3.5.3")
+    implementation("androidx.fragment:fragment-ktx:1.9.1")
+    implementation("org.tukaani:xz:1.12")
+    implementation("com.google.zxing:core:3.5.4")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     testImplementation("junit:junit:4.13.2")
     // Unit tests run against the mockable android.jar, whose org.json throws "not mocked" on
@@ -241,9 +241,9 @@ dependencies {
     // src/test/resources/robolectric.properties because CI runs JDK 17 and API 36 needs JDK 21.
     // Its android-all runtime is a real dependency resolved above, not a test-time download, so
     // a flaky fetch cannot fail the class initializers before the tests start.
-    testImplementation("org.robolectric:robolectric:4.17")
+    testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("androidx.test:core-ktx:1.6.1")
-    testImplementation(platform("androidx.compose:compose-bom:2026.09.00"))
+    testImplementation(platform("androidx.compose:compose-bom:2026.11.01"))
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
