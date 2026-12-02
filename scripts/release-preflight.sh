@@ -37,7 +37,7 @@ for key in DEBIAN_SHA256 PROOT_SHA256 PROOT_LOADER_SHA256 LIBTALLOC_SHA256 LIBAN
 done
 
 [[ -s "$LOCK" ]] || { echo 'FAIL: native runtime package lock missing' >&2; exit 1; }
-for sha in 10a394b585c2fc2b2c8502544f4e5f1be581dc8bfff79e8ba62f16207423e030 0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6 556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7; do
+for sha in deecd14c8f2e05f2235d9edddc211ba288033091e10dbc06c0619a5af6f064db 0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6 556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7; do
   grep -F "$sha" "$LOCK" >/dev/null || { echo "FAIL: expected native package hash missing: $sha" >&2; exit 1; }
 done
 
@@ -99,8 +99,8 @@ runbook = {
     "generated_at": str(datetime.datetime.now(datetime.timezone.utc)),
     "package": "proot",
     "original_download": "5.1.107.101",
-    "re_pinned_to": "5.1.107.102",
-    "reason": "5.1.107.101 was withdrawn from every Termux mirror (HTTP 404 on main, Cloudflare, grimler, TUNA, USTC, BFSU).",
+    "re_pinned_to": "5.1.107.104",
+    "reason": "5.1.107.101 and then 5.1.107.102 were withdrawn from every Termux mirror (HTTP 404 on main and Cloudflare); the pool now serves 5.1.107.104 only.",
     "proot_bin_so_sha256": lock_proot,
     "integrated_sha256": lock_proot,
     "integrated_loader_sha256": lock_loader,

@@ -20,7 +20,7 @@ object RuntimeManifest {
     // SHA-256 published by the Linux Containers image server for this exact immutable snapshot; the
     // project-owned mirror release republishes that digest file unchanged.
     const val DEBIAN_SHA256 = "68ce225782c47e500c42ef90cf4c8a4d19ed2dc1b77004010405cc7c643820ee"
-    const val PROOT_SHA256 = "fc632a66a262498517080e14930740910b7beb186e1ca613d371b3cb189f17d1"
+    const val PROOT_SHA256 = "fb9b9460434c600ecb70933a8b9943fa8352d4f583372b0c84c56094e6a21d0a"
     const val PROOT_LOADER_SHA256 = "1da54355333cca3fb6ee10e3b82a24df24fb230c99241ce83809bf9e240609b5"
     const val LIBTALLOC_SHA256 = "742b438c4d09e276985a61d44164c9de207b6d8cc268f3018cb3001961bcb309"
     const val LIBANDROID_SHMEM_SHA256 = "84475798e07c8174dbbfaec70a827fdb02f19ffa69a589380c13e7507fd0e731"
