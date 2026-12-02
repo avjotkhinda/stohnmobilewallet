@@ -61,13 +61,36 @@ keytool -genkeypair -keystore "$keystore" -storetype PKCS12 -storepass "$passwor
   -dname "CN=record-fixture" -noprompt >/dev/null 2>&1 ||
   fail "could not create the fixture signing key"
 fixture="$work/fixture.apk"
-"$apksigner" sign --ks "$keystore" --ks-pass "pass:$password" --key-pass "pass:$password" \
-  --out "$fixture" "$fixture_source" >/dev/null 2>&1 ||
+# apksigner's own message is the only useful thing when either step breaks, so it is kept and
+# shown: a bare "does not verify" reads as a bug in this check rather than in what it signed.
+if ! sign_output=$("$apksigner" sign --ks "$keystore" --ks-pass "pass:$password" \
+  --key-pass "pass:$password" --out "$fixture" "$fixture_source" 2>&1); then
+  printf '%s\n' "$sign_output" >&2
   fail "could not sign the fixture APK"
+fi
+if ! verify_output=$("$apksigner" verify --print-certs "$fixture" 2>&1); then
+  printf '%s\n' "$verify_output" >&2
+  fail "the fixture APK does not verify, so it cannot stand in for a release"
+fi
 
-signer=$("$apksigner" verify --print-certs "$fixture" 2>/dev/null |
-  sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1 | tr 'A-F' 'a-f')
-[[ -n "$signer" ]] || fail "the fixture APK does not verify, so it cannot stand in for a release"
+# The expected certificate comes from the keystore that signed it, not from apksigner's report of
+# the APK: then the record under test is compared against an independently derived digest rather
+# than against another reading of the same file by the same tool.
+if ! keytool -exportcert -keystore "$keystore" -storepass "$password" -alias record-fixture \
+  -rfc > "$work/cert.pem"; then
+  fail "could not read the fixture certificate back out of the keystore"
+fi
+signer=$(python3 - "$work/cert.pem" <<'PY'
+import base64
+import hashlib
+import sys
+
+pem = open(sys.argv[1], encoding="utf-8").read()
+der = base64.b64decode("".join(line for line in pem.splitlines() if not line.startswith("-----")))
+print(hashlib.sha256(der).hexdigest())
+PY
+)
+[[ -n "$signer" ]] || fail "could not derive the fixture certificate's SHA-256 digest"
 badging=$("$aapt2" dump badging "$fixture" 2>/dev/null)
 package=$(printf '%s\n' "$badging" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -1)
 version_code=$(printf '%s\n' "$badging" | sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
