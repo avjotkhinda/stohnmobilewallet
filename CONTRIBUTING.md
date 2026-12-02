@@ -263,10 +263,11 @@ them is caught: before building anything, `scripts/verify-baseline-committed.sh`
 committed baseline with the one inside the previous release's artifact, and fails when the tree still
 records an older release. That comparison is why the baseline must be committed after publishing —
 the artifact expires, and the record of the version goes with it. After publishing, run
-`scripts/record-release-baseline.sh` — `--run <run-id> --repo <owner/name>` pulls the emitted files
-back out of that run's artifact, and a downloaded `app-release.apk` path reads the certificate
-locally — then commit the two files it rewrites; otherwise the next release is only checked for its
-package name. The script refuses a build it cannot read a certificate from, so an unsigned release
+`scripts/record-release-baseline.sh app-release.apk` on the APK that went out — the release download,
+or the copy inside that run's artifact — then commit the two files it rewrites; otherwise the next
+release is only checked for its package name. The artifact also carries the `release-baseline.json`
+and `release-history.json` the release job emitted, so a machine without the Android SDK can copy
+those two in instead. The script refuses a build it cannot read a certificate from, so an unsigned release
 cannot be recorded as one, and it replaces the exemption the first release, `0.1` (`versionCode` 1),
 carries: once the baseline names a certificate, the preflight's "not pinned" warning stops for good.
 
