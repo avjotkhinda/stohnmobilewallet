@@ -4,6 +4,21 @@
 // classpath no task of the standard build touches could lose a pin or carry a wrong hash and stay
 // invisible until the day someone runs that task. This walks the whole set instead.
 //
+// Resolution is strict. Lenient resolution is what let a knocked-out repository read as a clean
+// pass: the artifacts it could not fetch were never thrown, never counted and never verified, so
+// this task exited 0 and the retry wrapper around it had no failure to retry. A configuration that
+// cannot resolve every artifact now fails the task, naming the configuration and carrying the
+// original failure as the cause, so the causes Gradle recorded (a 5xx, a disabled repository, a
+// missing checksum) are still in the log for the caller to classify.
+//
+// Exactly two configurations are allowlisted, and only when the failure is variant selection:
+//     :app:debugAndroidTestCompileClasspath
+//     :app:debugUnitTestCompileClasspath
+// AGP asks these for attributes this host cannot satisfy for artifact selection, which is a
+// property of the build's variants rather than of a pin. They are named here rather than matched
+// by message, so another one has to be added deliberately, and any other failure in one of them -
+// a network error, an unpinned artifact - still fails.
+//
 // Run it under strict verification (no --write-verification-metadata): a missing or mismatched pin
 // then fails inside Gradle itself, naming the artifact, before this task can report success.
 //
@@ -15,10 +30,17 @@ gradle.rootProject { root ->
         group = 'verification'
         description = 'Resolves every resolvable configuration so dependency verification covers all of them.'
         doLast {
+            // Variant selection only, and only for these two. Keyed by "project:configuration" so a
+            // renamed configuration beside a same-named one is not silently covered.
+            def variantSelectionAllowlist = [
+                ':app:debugAndroidTestCompileClasspath',
+                ':app:debugUnitTestCompileClasspath',
+            ] as Set
+
             def resolvedProjects = 0
             def resolvedConfigurations = 0
             def resolvedArtifacts = 0
-            def skipped = []
+            def allowlisted = []
 
             root.allprojects { project ->
                 resolvedProjects++
@@ -35,42 +57,48 @@ gradle.rootProject { root ->
                         return
                     }
                     resolvedConfigurations++
+                    def coordinates = "${project.path == ':' ? '' : project.path}:${configuration.name}".toString()
                     try {
-                        configuration.resolvedConfiguration.lenientConfiguration.artifacts.each {
+                        // Strict: throws rather than dropping what it could not resolve.
+                        configuration.resolvedConfiguration.resolvedArtifacts.each {
                             resolvedArtifacts++
                             it.file.length()
                         }
                     } catch (Throwable failure) {
-                        // Only a resolution failure is worth failing on: it means an artifact this
-                        // configuration needs is not covered by the committed metadata. Anything
-                        // else (a variant this host cannot build) is not a verification question.
-                        // Walk the cause chain instead of trusting the top message: a
-                        // verification failure arrives wrapped in a resolve exception, and
-                        // matching on text is how a real one could be mistaken for noise.
-                        def verificationFailure = false
+                        // Walk the cause chain instead of trusting the top message: the useful cause
+                        // (variant selection, a verification failure, a 5xx) is nested, and matching
+                        // on text is how a real one could be mistaken for noise.
                         def cursor = failure
-                        while (cursor != null && !verificationFailure) {
-                            def name = cursor.class.name.toLowerCase()
-                            verificationFailure = name.contains('verification') ||
-                                name.contains('checksum')
+                        def variantSelection = false
+                        while (cursor != null) {
+                            if (cursor.class.name.contains('ArtifactSelectionException')) {
+                                variantSelection = true
+                                break
+                            }
                             cursor = cursor.cause
                         }
-                        if (verificationFailure) {
-                            throw failure
+                        if (variantSelection && variantSelectionAllowlist.contains(coordinates)) {
+                            allowlisted << coordinates
+                            return
                         }
-                        def causes = []
-                        def causeCursor = failure
-                        while (causeCursor != null) {
-                            causes << "${causeCursor.class.name}: ${(causeCursor.message ?: '').readLines().first()}"
-                            causeCursor = causeCursor.cause
-                        }
-                        skipped << "${project.path}:${configuration.name}\n      " + causes.join("\n      ")
+                        // Everything else is the answer this step exists to give or a fetch that
+                        // failed; either way the configuration's artifacts were not verified, so it
+                        // cannot report success. The name goes out as its own line, and then the
+                        // original failure is rethrown so Gradle prints the messages it recorded -
+                        // the network causes and "Dependency verification failed" are what the
+                        // retry wrapper greps for.
+                        logger.error(
+                            "resolveEveryConfiguration: ${coordinates} did not fully resolve, " +
+                                "so its artifacts were not checked against the committed " +
+                                "dependency verification metadata. A failed fetch, an unpinned " +
+                                "artifact and a checksum mismatch all land here.")
+                        throw failure
                     }
                 }
             }
 
             println "resolved ${resolvedArtifacts} artifacts across ${resolvedConfigurations} configurations in ${resolvedProjects} projects"
-            skipped.each { println "  skipped (not a verification question): ${it}" }
+            allowlisted.each { println "  allowlisted (variant selection only): ${it}" }
         }
     }
 }
