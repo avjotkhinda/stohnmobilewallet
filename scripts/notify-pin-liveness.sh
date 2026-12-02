@@ -232,13 +232,9 @@ if [[ ${#ROUTE_NAMES[@]} -eq 0 ]]; then
     # that it worked.
     fix_text="Set ${fix_settings}; optional second route PIN_ALERT_WEBHOOK_URL_FALLBACK, in either tab. It must not be an environment secret or variable: this workflow declares no \`environment:\`, so one scoped to an environment is invisible to it. To prove delivery first: Actions -> alert-test -> Run workflow posts one labelled test message; it warns, and stays green, when no channel is set, and goes red only when a configured channel refuses it. Setup and troubleshooting, starting at the red-versus-warning section: [docs/ALERTS.md - Red or warning](${fix_docs_url})."
   fi
-  # The settings-URL sentence is named by fix_settings alone, so it is not repeated here: strip the
-  # leading "Set ...;" that carries it, leaving the rest of the guidance to follow it once.
-  fix_text_rest="${fix_text#*;}"
-  fix_text_rest="${fix_text_rest# }"
   if [[ "$STRICT" == "1" && "$MISSING_NOTICE" != "1" ]]; then
     summarize "- Alert channel: **not configured** (\`PIN_ALERT_WEBHOOK_URL\` and \`PIN_ALERT_WEBHOOK_URL_FALLBACK\` are empty as both a secret and a repository variable), so the ${KIND} could not be sent. ${HINT}."
-    echo "::error title=No alert channel configured::Neither PIN_ALERT_WEBHOOK_URL nor PIN_ALERT_WEBHOOK_URL_FALLBACK is set, as a secret or a repository variable, so no alert could be delivered. Set ${fix_settings};${fix_text_rest:+ ${fix_text_rest}} ${HINT}."
+    echo "::error title=No alert channel configured::Neither PIN_ALERT_WEBHOOK_URL nor PIN_ALERT_WEBHOOK_URL_FALLBACK is set, as a secret or a repository variable, so no alert could be delivered. ${fix_text} ${HINT}."
     exit 1
   fi
   if [[ "$MISSING_NOTICE" == "1" ]]; then
@@ -247,11 +243,11 @@ if [[ ${#ROUTE_NAMES[@]} -eq 0 ]]; then
     # list opens where the message is written rather than on the workflow file.
     summarize "- Alert channel: **not configured** (\`PIN_ALERT_WEBHOOK_URL\` and \`PIN_ALERT_WEBHOOK_URL_FALLBACK\` are empty as both a secret and a repository variable), so the ${KIND} was not sent. This run stays green because a missing channel is a setting to finish; a configured channel that refuses the message still fails it. ${HINT}."
     warning_line="$(awk '/^[[:space:]]*echo "::warning title=No alert channel configured,file=/ { print NR; exit }' "${BASH_SOURCE[0]}")"
-    echo "::warning title=No alert channel configured,file=scripts/notify-pin-liveness.sh,line=${warning_line:-1}::The ${KIND} was not sent because no alert channel is configured; this run stays green for that, and a configured channel that refuses the message still fails it. Set ${fix_settings};${fix_text_rest:+ ${fix_text_rest}} ${HINT}."
+    echo "::warning title=No alert channel configured,file=scripts/notify-pin-liveness.sh,line=${warning_line:-1}::The ${KIND} was not sent because no alert channel is configured; this run stays green for that, and a configured channel that refuses the message still fails it. ${fix_text} ${HINT}."
     exit 0
   fi
   summarize "- Alert channel: **not configured** (\`PIN_ALERT_WEBHOOK_URL\` and \`PIN_ALERT_WEBHOOK_URL_FALLBACK\` are empty as both a secret and a repository variable), so the ${KIND} could not be sent. ${HINT}."
-    echo "::notice title=No alert channel configured::The ${KIND} was not sent, so it is only on this run's page. Set ${fix_settings};${fix_text_rest:+ ${fix_text_rest}} ${HINT}."
+    echo "::notice title=No alert channel configured::The ${KIND} was not sent, so it is only on this run's page. ${fix_text} ${HINT}."
   exit 0
 fi
 
