@@ -1,10 +1,10 @@
 {
-  "note": "Every release that went out, oldest first, appended by scripts/verify-upgrade-compatibility.sh --emit. This list and runtime/release-baseline.json describe the same releases, so tools/check-release-history.py (run by the preflight and the release job) refuses a baseline that is not the newest entry here; the app version guard in AppVersionSingleSourceTest rejects any versionName listed here. signerSha256 is deliberately empty for the first release: it must come from the key the APK was actually signed with, so fill it by running scripts/verify-upgrade-compatibility.sh <published apk> --emit <file> (which re-records this release) or by pasting the 'Signer #1 certificate SHA-256 digest' that apksigner verify --print-certs prints. Until it is set, the signing-certificate check is skipped for the next release.",
+  "note": "Every release that went out, oldest first, appended by scripts/verify-upgrade-compatibility.sh --emit (or scripts/record-release-baseline.sh, which runs it). This list and runtime/release-baseline.json describe the same releases, so tools/check-release-history.py (run by the preflight and the release job) refuses a baseline that is not the newest entry here; the app version guard in AppVersionSingleSourceTest rejects any versionName listed here. signerSha256 is the certificate the APK was actually signed with: the first release records the production release key generated offline, which is the app's permanent identity, and every later release must name the same certificate or the upgrade check fails before it is published.",
   "releases": [
     {
       "versionCode": 1,
       "versionName": "0.1",
-      "signerSha256": ""
+      "signerSha256": "0a5666474612a27336d015562d6afc4b7f6d3d95d177a00bd9bf6be31333c818"
     }
   ]
 }
