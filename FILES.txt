@@ -159,6 +159,7 @@
 ./scripts/integrate-runtime-manifest.sh
 ./scripts/notify-pin-liveness.sh
 ./scripts/pin-debian-rootfs.sh
+./scripts/record-release-baseline.sh
 ./scripts/release-preflight.sh
 ./scripts/report-missing-alert-channel.sh
 ./scripts/report-pin-liveness.sh

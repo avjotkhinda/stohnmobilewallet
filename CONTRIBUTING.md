@@ -262,11 +262,13 @@ release to `runtime/release-history.json`, and uploads both with the artifact. F
 them is caught: before building anything, `scripts/verify-baseline-committed.sh` compares the
 committed baseline with the one inside the previous release's artifact, and fails when the tree still
 records an older release. That comparison is why the baseline must be committed after publishing —
-the artifact expires, and the record of the version goes with it. After publishing,
-replace the tracked files with those, otherwise the next release is only checked for its package
-name. The history already records the first release, `0.1` (`versionCode` 1), with an empty signer:
-fill it from the key that APK was signed with — `--emit` on the published APK does it — because until
-it is set a release signed by a different key is not caught.
+the artifact expires, and the record of the version goes with it. After publishing, run
+`scripts/record-release-baseline.sh` — `--run <run-id> --repo <owner/name>` pulls the emitted files
+back out of that run's artifact, and a downloaded `app-release.apk` path reads the certificate
+locally — then commit the two files it rewrites; otherwise the next release is only checked for its
+package name. The script refuses a build it cannot read a certificate from, so an unsigned release
+cannot be recorded as one, and it replaces the exemption the first release, `0.1` (`versionCode` 1),
+carries: once the baseline names a certificate, the preflight's "not pinned" warning stops for good.
 
 ## Reproducible releases
 
