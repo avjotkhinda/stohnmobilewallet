@@ -42,6 +42,7 @@ The `android-build` GitHub Actions workflow runs on every push to `main` and eve
    - RuntimeManifest pin validation (inline: the four 64-char hex hashes must be set and valid)
    - Release preflight (`scripts/release-preflight.sh`)
    - `./gradlew assembleDebug`, uploaded as the `stohn-wallet-debug-apk` artifact
+   - `tools/verify-record-release-baseline.sh` — drives `scripts/record-release-baseline.sh` against that debug APK re-signed with a throwaway key, in a copy of the tracked release files: every argument guard, the record-then-validate path, a re-record that must not duplicate the release, and the rollback that leaves both files untouched when the APK cannot be read. Nothing else runs that script, since it is a manual step after a release
 
    This job does not build or inspect a release APK: it runs the sidecar check, **not** `scripts/verify-apk-artifact.sh`. Release-APK verification happens in `release-smoke` and `release`.
 

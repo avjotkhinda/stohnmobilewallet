@@ -91,6 +91,12 @@ jobs:
         run: bash scripts/release-preflight.sh
       - name: Build debug APK (release builds need signing secrets; see release job)
         run: ./gradlew assembleDebug
+      # record-release-baseline.sh only ever runs by hand after a release, so without this nothing
+      # would notice it rejecting a valid APK or recording a release the history disagrees with. It
+      # drives the real script against the debug APK from the step above, re-signed with a throwaway
+      # key, in a copy of the tracked release files.
+      - name: Check record-release-baseline.sh guards and record path
+        run: bash tools/verify-record-release-baseline.sh
 
       # A debug APK is what gets installed on a phone to try a change, and until now it never left
       # the runner: the release artifact below needs a keystore, which is why the only build a
