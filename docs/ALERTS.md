@@ -232,6 +232,11 @@ schedule.
   name, then check whether it was saved as an *environment* secret. The log
   attempts one best-effort probe of the repository's secret names and reports a
   similar name when it finds one.
+  That probe needs a token that can read the secret list - `Secrets: read` on a
+  fine-grained token, or an admin's - and a workflow run cannot have one:
+  `GITHUB_TOKEN` is never granted that permission, so the probe stays silent
+  there rather than guessing. Confirm the exact names locally with
+  `gh secret list --repo avjotkhinda/stohnmobilewallet`.
 - **Every route answered a non-2xx.** A revoked webhook, or one copied from a
   different workspace, answers a 4xx (Slack reports `no_service`); a Slack
   channel the app was removed from refuses with `403`. Rotate the webhook in the

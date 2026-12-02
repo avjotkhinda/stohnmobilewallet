@@ -124,26 +124,18 @@ fi
 
 # Reached only when all four names are empty, which is most often a name that is nearly right rather
 # than a missing channel. One best-effort probe: the repository's own secret list, for something one
-# character off. A token that cannot read the list must not turn a clear "no channel" message into a
-# confusing one.
+# character off. It reports only what it found. A token that cannot read the list - no gh CLI, no
+# token, a 401 or 403 - has no finding, and saying so on every run turns the message the reader came
+# for into a paragraph they learn to skip; docs/ALERTS.md names the local command for checking names.
 alert_name_hint() {
   if ! command -v gh >/dev/null 2>&1; then
-    echo "a near-miss secret name could not be ruled out (no gh CLI in this environment)"
     return 0
   fi
   if [[ -z "${GH_TOKEN:-}" || -z "${GH_REPO:-}" ]]; then
-    echo "a near-miss secret name could not be ruled out (GH_TOKEN or GH_REPO is not set for this step)"
     return 0
   fi
-  local names reason
-  if ! names="$(gh api "repos/$GH_REPO/actions/secrets?per_page=100" --jq '.secrets[].name' 2>&1)"; then
-    # gh prints the API's JSON body and then its own one-line message; the status is all that is useful
-    # here, and a wall of JSON in a log line is what makes people stop reading alerts.
-    reason="$(printf '%s\n' "$names" | grep -o 'HTTP [0-9]\{3\}' | head -n1 || true)"
-    [[ -n "$reason" ]] || reason="$(printf '%s' "${names%%$'\n'*}" | cut -c1-120)"
-    echo "a near-miss secret name could not be ruled out (the secrets API answered ${reason:-no status}) - check the exact name with \`gh secret list --repo ${GH_REPO}\`"
-    return 0
-  fi
+  local names
+  names="$(gh api "repos/$GH_REPO/actions/secrets?per_page=100" --jq '.secrets[].name' 2>/dev/null)" || return 0
   printf '%s\n' "$names" | python3 -c '
 import difflib
 import sys
