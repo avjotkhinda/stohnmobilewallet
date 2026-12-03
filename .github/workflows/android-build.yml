@@ -241,13 +241,47 @@ jobs:
           keystore_b64="${STORE_FILE_B64:-$LEGACY_KEYSTORE_B64}"
           if [ -z "$keystore_b64" ]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "No release keystore secret configured; skipping the signed release build."
+            echo "::warning title=Release keystore secret missing::No release keystore secret configured (STOHN_RELEASE_STORE_FILE_B64 / STOHN_RELEASE_KEYSTORE_BASE64); skipping the signed release build. Consequence: the release signer cannot be recorded or verified from this run, so runtime/release-baseline.json keeps whatever signer it already has and the signer-mismatch check is bypassed. Set STOHN_RELEASE_STORE_FILE_B64 (plus STOHN_RELEASE_STORE_PASSWORD, STOHN_RELEASE_KEY_ALIAS, STOHN_RELEASE_KEY_PASSWORD) to enable signed releases and signer verification."
             exit 0
           fi
           printf '%s' "$keystore_b64" | base64 -d > "$RUNNER_TEMP/stohn-release.jks"
           chmod 600 "$RUNNER_TEMP/stohn-release.jks"
           echo "STOHN_RELEASE_STORE_FILE=$RUNNER_TEMP/stohn-release.jks" >> "$GITHUB_ENV"
           echo "configured=true" >> "$GITHUB_OUTPUT"
+
+      # The baseline's signerSha256 is what catches a build signed by a different key. It is normally
+      # recorded by verify-upgrade-compatibility.sh --emit (which reads Signer #1 out of the signed
+      # APK), but that only runs once the APK is built. Checking the keystore's own certificate here
+      # catches a rotated or wrong keystore before any build time is spent, using the keystore secret
+      # that is already decoded above. When that secret is missing this step is skipped and the note
+      # in the keystore step above explains why the signer cannot be verified.
+      - name: Verify release keystore certificate matches the committed baseline signer
+        if: steps.signing.outputs.configured == 'true'
+        env:
+          STOHN_RELEASE_STORE_PASSWORD: ${{ secrets.STOHN_RELEASE_STORE_PASSWORD }}
+          STOHN_RELEASE_KEY_ALIAS: ${{ secrets.STOHN_RELEASE_KEY_ALIAS }}
+          STOHN_RELEASE_KEY_PASSWORD: ${{ secrets.STOHN_RELEASE_KEY_PASSWORD }}
+        run: |
+          ks_cert=$(keytool -list -v -keystore "$STOHN_RELEASE_STORE_FILE" \
+            -storepass "${STOHN_RELEASE_STORE_PASSWORD}" \
+            -keypass "${STOHN_RELEASE_KEY_PASSWORD:-$STOHN_RELEASE_STORE_PASSWORD}" \
+            -alias "${STOHN_RELEASE_KEY_ALIAS}" 2>/dev/null \
+            | sed -n 's/^[[:space:]]*SHA256: //p' | head -1 \
+            | tr -d ':[:space:]' | tr 'A-F' 'a-f')
+          if [ -z "$ks_cert" ]; then
+            echo "::error title=Release keystore certificate unreadable::keytool reported no SHA-256 for alias ${STOHN_RELEASE_KEY_ALIAS:-<unset>}; check STOHN_RELEASE_STORE_FILE_B64, STOHN_RELEASE_STORE_PASSWORD and STOHN_RELEASE_KEY_ALIAS."
+            exit 1
+          fi
+          baseline_cert=$(python3 -c "import json; print(json.load(open('runtime/release-baseline.json')).get('signerSha256',''))")
+          if [ -z "$baseline_cert" ]; then
+            echo "::warning title=Release signing certificate not pinned::runtime/release-baseline.json pins no signing certificate, so a build signed by a different key would not be caught. The keystore certificate is ${ks_cert}; run a signed release (keystore secret present) so verify-upgrade-compatibility.sh --emit records it, then commit the emitted baseline and the matching release-history.json entry."
+            exit 0
+          fi
+          if [ "$ks_cert" != "$baseline_cert" ]; then
+            echo "::error title=Release keystore does not match the committed baseline::the keystore certificate (${ks_cert}) differs from runtime/release-baseline.json (${baseline_cert}). A release signed by this key would not install over the published one. Either restore the original keystore, or commit the emitted baseline from a release signed by the new key."
+            exit 1
+          fi
+          echo "Release keystore certificate matches the committed baseline signer (${ks_cert})."
 
       - name: Build signed release APK
         if: steps.signing.outputs.configured == 'true'
