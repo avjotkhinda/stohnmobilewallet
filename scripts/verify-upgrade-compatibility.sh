@@ -58,8 +58,12 @@ trap 'rm -f "$certs"' EXIT
     cat "$certs"
     exit 1
 }
-signer=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$certs" | head -1 | tr 'A-F' 'a-f')
-[ -n "$signer" ] || { echo "no signer certificate found in $apk" >&2; exit 1; }
+# Match the certificate field, not the label before it: build-tools 37 prints "V2 Signer:" or
+# "V3.0 Signer:" where earlier releases print "Signer #1", and the same APK has to be read by
+# whichever build-tools the SDK happens to hold. The output is shown when nothing matches, so a
+# label this cannot read is visible in the failure instead of looking like an unsigned APK.
+signer=$(sed -n 's/.*certificate SHA-256 digest: //p' "$certs" | head -1 | tr 'A-F' 'a-f')
+[ -n "$signer" ] || { echo "no signer certificate found in $apk" >&2; cat "$certs"; exit 1; }
 
 badging=$("$aapt2" dump badging "$apk")
 package=$(printf '%s\n' "$badging" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -1)
