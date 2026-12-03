@@ -77,6 +77,9 @@ When a new PRoot version (or any of the four pinned `.so` packages) must be upda
    ```
    This rewrites `RuntimeManifest.PROOT_SHA256`, `PROOT_LOADER_SHA256`, `LIBTALLOC_SHA256`, `LIBANDROID_SHMEM_SHA256` and copies the new `.so` files into `app/src/main/jniLibs/arm64-v8a/`.
 4. **Update provenance and notices**:
+   - `runtime/proot/proot-version-runbook.json` — set `original_download` to the version this
+     re-pin replaces, `re_pinned_to` to the new version and `reason` to why it was needed;
+     `scripts/release-preflight.sh` fails until the record agrees with the lock
    - `scripts/build-proot-android-bundle.sh` — update the "PRoot upstream source:" line
    - `app/src/main/assets/legal/third_party_runtime_notices.md` — update the version tag
    - `THIRD_PARTY_NOTICES/README.md` — same

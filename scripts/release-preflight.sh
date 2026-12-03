@@ -78,51 +78,96 @@ else
   echo "Case (c) delta: not logged (expected when the bundle has already been integrated)"
 fi
 
-# --- Record the runbook: delta between integrated bundle prop binary and original download ---
-python3 - "$LOCK_DIR" "$LOCK_PROOT" "$LOCK_LOADER" "$LOCK_TALLOC" "$LOCK_SHMEM" "$MANIFEST_PROOT" "$LOCK_DIR/proot-version-runbook.json" << 'INNERPY'
-import json, pathlib, hashlib, sys, datetime
+# --- the runbook record has to describe the pin the lock actually holds ---
+# `original_download` and `reason` record why a pin moved, and only a person can write them:
+# deriving them here is how this check once rewrote the record claiming 5.1.107.104 after the
+# lock had already moved to a newer package. So the lock's version is the fact, and the committed
+# record is checked against it: a re-pin fails here until the record names the new pin and the
+# download it replaced. The mechanical facts are refreshed only while the record is accurate;
+# `generated_at` dates the facts, not the run, so an unchanged record is left alone.
+python3 - "$LOCK_DIR" "$LOCK_PROOT" "$LOCK_LOADER" "$MANIFEST_PROOT" "$LOCK_DIR/proot-version-runbook.json" << 'INNERPY'
+import datetime, hashlib, json, pathlib, sys
 
-lock_dir   = pathlib.Path(sys.argv[1])
-lock_proot   = sys.argv[2]
-lock_loader  = sys.argv[3]
-lock_talloc  = sys.argv[4]
-lock_shmem   = sys.argv[5]
-manifest_proot = sys.argv[6]
-delta_json  = pathlib.Path(sys.argv[7])
+lock_dir       = pathlib.Path(sys.argv[1])
+lock_proot     = sys.argv[2]
+lock_loader    = sys.argv[3]
+manifest_proot = sys.argv[4]
+record_path    = pathlib.Path(sys.argv[5])
+lock_path      = lock_dir / "TERMUX-PACKAGE-LOCK.json"
 
-# The record's facts, without the time it was written. A preflight that finds them unchanged
-# leaves the file alone: rewriting only the timestamp made every run leave a dirty file that
-# had to be checked out by hand before the next commit.
+
+def fail(message):
+    print(f"FAIL: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+# The pin itself comes from the lock, never from a constant in this script: the record's
+# re_pinned_to is a claim about the lock, checked below, not another copy of it.
+try:
+    packages = json.loads(lock_path.read_text(encoding="utf-8")).get("packages", [])
+except OSError as error:
+    fail(f"cannot read {lock_path}: {error}")
+except json.JSONDecodeError as error:
+    fail(f"{lock_path} is not valid JSON: {error}")
+proot = [package for package in packages if package.get("name") == "proot"]
+if len(proot) != 1 or not proot[0].get("version"):
+    fail(f"{lock_path} must name the proot package exactly once, with a version")
+lock_version = proot[0]["version"]
+
+if not record_path.exists():
+    fail(
+        f"{record_path} is missing: it records the download the current pin replaced and why, "
+        "and a release cannot be signed without that history"
+    )
+try:
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+except json.JSONDecodeError as error:
+    fail(f"{record_path} is not valid JSON: {error}")
+
+if record.get("package") != "proot":
+    fail(f"{record_path} describes package {record.get('package')!r}, not proot")
+recorded_original = record.get("original_download", "")
+recorded_pin = record.get("re_pinned_to", "")
+if recorded_pin != lock_version:
+    fail(
+        f"the lock pins PRoot {lock_version}, but {record_path} records re_pinned_to "
+        f"{recorded_pin!r}. Record the re-pin by hand: set original_download to the version "
+        f"this one replaces, set re_pinned_to to {lock_version}, and write the reason the new "
+        "download was needed. This check will not rewrite that history for you."
+    )
+if not recorded_original:
+    fail(f"{record_path} names no original_download: name the PRoot version this pin replaced")
+if recorded_original == recorded_pin:
+    fail(
+        f"{record_path} says PRoot {recorded_pin} replaced itself: original_download and "
+        "re_pinned_to have to name different versions"
+    )
+if not record.get("reason", "").strip():
+    fail(f"{record_path} gives no reason for replacing PRoot {recorded_original}")
+
+# The hashes and the delta come from the lock and the bundle: a record that disagrees with the
+# files is a hard failure, not something this check silently rewrites.
 facts = {
-    "package": "proot",
-    "original_download": "5.1.107.101",
-    "re_pinned_to": "5.1.107.104",
-    "reason": "5.1.107.101 and then 5.1.107.102 were withdrawn from every Termux mirror (HTTP 404 on main and Cloudflare); the pool now serves 5.1.107.104 only.",
     "proot_bin_so_sha256": lock_proot,
     "integrated_sha256": lock_proot,
     "integrated_loader_sha256": lock_loader,
 }
-
-# delta: sym_diff between integrated_sha256 and manifest PROOT_SHA256
-# If this is zero the manifest pin already matches the integrated bundle.
 integrated_bytes = bytes.fromhex(lock_proot)
 manifest_bytes   = bytes.fromhex(manifest_proot)
-delta_int        = int.from_bytes(integrated_bytes, 'big') ^ int.from_bytes(manifest_bytes, 'big')
-delta_hex        = hashlib.sha256(delta_int.to_bytes(32, 'big')).hexdigest()
-
+delta_int        = int.from_bytes(integrated_bytes, "big") ^ int.from_bytes(manifest_bytes, "big")
+delta_hex        = hashlib.sha256(delta_int.to_bytes(32, "big")).hexdigest()
 facts["delta"] = delta_hex
 facts["delta_hex"] = delta_hex
 
-previous = {}
-if delta_json.exists():
-    previous = json.loads(delta_json.read_text())
-if {key: value for key, value in previous.items() if key != "generated_at"} == facts:
-    print("Unchanged", delta_json)
-else:
-    # generated_at dates the facts above, not this run: it moves only when they do.
-    record = {"generated_at": str(datetime.datetime.now(datetime.timezone.utc)), **facts}
-    delta_json.write_text(json.dumps(record, indent=2) + "\n")
-    print("Wrote", delta_json)
+for key, value in facts.items():
+    if record.get(key) != value:
+        fail(
+            f"{record_path} records {key}={record.get(key)!r}, but the lock and the bundle "
+            f"give {value}. The record disagrees with what is pinned; correct it by hand."
+        )
+
+# generated_at only changes when the facts above do, so a run leaves the record untouched.
+print("Checked", record_path, "against the pinned PRoot", lock_version)
 INNERPY
 
 # --- versionCode must move past the last published release, before anything is built ---

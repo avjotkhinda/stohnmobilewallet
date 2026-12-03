@@ -80,9 +80,10 @@ git ls-files | sed 's|^|./|' | LC_ALL=C sort > FILES.txt
   shared libraries, and for the rootfs and Stohn Core. Changing a version means re-pinning **and**
   proving the new artifact reproduces the hash — see
   `runtime/proot/proot-version-runbook.json` for the shape of that record. Never accept a
-  "close enough" binary. The preflight rewrites that record only when the facts in it change, so
-  running it does not leave a dirty file behind; `generated_at` dates the recorded facts, not the
-  last run.
+  "close enough" binary. The preflight reads that record and fails when it disagrees with the lock:
+  a re-pin updates `original_download`, `re_pinned_to` and `reason` by hand, and the check only
+  refreshes the recorded hashes while `re_pinned_to` still matches the lock. `generated_at` dates
+  the recorded facts, not the last run.
 - **No plaintext key material.** Key export is restricted by `KeyExportGuard` to `info`, `dump` and
   `createfromdump`. A change that reaches `dumpwallet`, `dumpprivkey`, `dumphdinfo` or their
   relatives is rejected regardless of the reason.
