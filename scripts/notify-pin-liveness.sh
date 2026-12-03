@@ -225,21 +225,21 @@ if [[ ${#ROUTE_NAMES[@]} -eq 0 ]]; then
     fix_text="Set ${fix_settings}; optional second route PIN_ALERT_WEBHOOK_URL_FALLBACK, in either tab. It must not be an environment secret or variable: this workflow declares no \`environment:\`, so one scoped to an environment is invisible to it. To prove delivery first: Actions -> alert-test -> Run workflow posts one labelled test message; it warns, and stays green, when no channel is set, and goes red only when a configured channel refuses it. Setup and troubleshooting, starting at the red-versus-warning section: [docs/ALERTS.md - Red or warning](${fix_docs_url})."
   fi
   if [[ "$STRICT" == "1" && "$MISSING_NOTICE" != "1" ]]; then
-    summarize "- Alert channel: **not configured** (\`PIN_ALERT_WEBHOOK_URL\` and \`PIN_ALERT_WEBHOOK_URL_FALLBACK\` are empty as both a secret and a repository variable), so the ${KIND} could not be sent. ${HINT}."
-    echo "::error title=No alert channel configured::Neither PIN_ALERT_WEBHOOK_URL nor PIN_ALERT_WEBHOOK_URL_FALLBACK is set, as a secret or a repository variable, so no alert could be delivered. ${fix_text} ${HINT}."
+    summarize "- Alert channel: **not configured** (\`PIN_ALERT_WEBHOOK_URL\` and \`PIN_ALERT_WEBHOOK_URL_FALLBACK\` are empty as both a secret and a repository variable), so the ${KIND} could not be sent. ${HINT:+ ${HINT}.}"
+    echo "::error title=No alert channel configured::Neither PIN_ALERT_WEBHOOK_URL nor PIN_ALERT_WEBHOOK_URL_FALLBACK is set, as a secret or a repository variable, so no alert could be delivered. ${fix_text} ${HINT:+ ${HINT}.}"
     exit 1
   fi
   if [[ "$MISSING_NOTICE" == "1" ]]; then
     # A hand-run test before any channel exists: the gap is the answer, not a failure. The warning
     # still carries the whole fix, and the annotation names this script's warning line so the checks
     # list opens where the message is written rather than on the workflow file.
-    summarize "- Alert channel: **not configured** (\`PIN_ALERT_WEBHOOK_URL\` and \`PIN_ALERT_WEBHOOK_URL_FALLBACK\` are empty as both a secret and a repository variable), so the ${KIND} was not sent. This run stays green because a missing channel is a setting to finish; a configured channel that refuses the message still fails it. ${HINT}."
+    summarize "- Alert channel: **not configured** (\`PIN_ALERT_WEBHOOK_URL\` and \`PIN_ALERT_WEBHOOK_URL_FALLBACK\` are empty as both a secret and a repository variable), so the ${KIND} was not sent. This run stays green because a missing channel is a setting to finish; a configured channel that refuses the message still fails it. ${HINT:+ ${HINT}.}"
     warning_line="$(awk '/^[[:space:]]*echo "::warning title=No alert channel configured,file=/ { print NR; exit }' "${BASH_SOURCE[0]}")"
-    echo "::warning title=No alert channel configured,file=scripts/notify-pin-liveness.sh,line=${warning_line:-1}::The ${KIND} was not sent because no alert channel is configured; this run stays green for that, and a configured channel that refuses the message still fails it. ${fix_text} ${HINT}."
+    echo "::warning title=No alert channel configured,file=scripts/notify-pin-liveness.sh,line=${warning_line:-1}::The ${KIND} was not sent because no alert channel is configured; this run stays green for that, and a configured channel that refuses the message still fails it. ${fix_text} ${HINT:+ ${HINT}.}"
     exit 0
   fi
-  summarize "- Alert channel: **not configured** (\`PIN_ALERT_WEBHOOK_URL\` and \`PIN_ALERT_WEBHOOK_URL_FALLBACK\` are empty as both a secret and a repository variable), so the ${KIND} could not be sent. ${HINT}."
-    echo "::notice title=No alert channel configured::The ${KIND} was not sent, so it is only on this run's page. ${fix_text} ${HINT}."
+  summarize "- Alert channel: **not configured** (\`PIN_ALERT_WEBHOOK_URL\` and \`PIN_ALERT_WEBHOOK_URL_FALLBACK\` are empty as both a secret and a repository variable), so the ${KIND} could not be sent. ${HINT:+ ${HINT}.}"
+    echo "::notice title=No alert channel configured::The ${KIND} was not sent, so it is only on this run's page. ${fix_text} ${HINT:+ ${HINT}.}"
   exit 0
 fi
 
