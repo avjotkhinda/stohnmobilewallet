@@ -31,6 +31,7 @@ The `android-build` GitHub Actions workflow runs on every push to `main` and eve
    - Source security audit (`tools/security-audit.sh`)
    - Alert-channel guidance against `docs/ALERTS.md` (`tools/verify-alert-guidance.sh`)
    - Files-drift gate (`tools/verify-files-list.sh`, the step "Check FILES.txt matches the tracked files") — fails when `FILES.txt` no longer matches `git ls-files`; regenerate it with `git ls-files | sed 's|^|./|' | LC_ALL=C sort > FILES.txt`
+   - Workflow CRLF gate (`tools/verify-workflow-crlf.sh`, the step "Check workflow files have no CRLF line endings") — fails when any file under `.github/workflows` contains a CR byte
    - Pinned actions on a supported Node.js runtime (`tools/verify-action-runtimes.sh`)
    - Docs name scripts, workflows and steps that exist (`tools/verify-doc-names.sh`)
    - The two transient-failure retry lists still agree (`tools/verify-transient-regex.sh`)

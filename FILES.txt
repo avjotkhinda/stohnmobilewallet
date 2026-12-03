@@ -192,3 +192,4 @@
 ./tools/verify-record-release-baseline.sh
 ./tools/verify-schedule-watch-errors.sh
 ./tools/verify-transient-regex.sh
+./tools/verify-workflow-crlf.sh
