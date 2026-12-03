@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.stohncoin.wallet.runtime.CoreLog
 import org.stohncoin.wallet.runtime.RuntimeBackend
 import org.stohncoin.wallet.runtime.RuntimeBackendFactory
 import org.stohncoin.wallet.runtime.RuntimeInstaller
@@ -150,16 +151,34 @@ class NodeController private constructor(context: Context) : SendGateway {
         }
     }
 
+    /**
+     * Waits for Core's RPC to answer, then reports what stopped it when it never does.
+     *
+     * Core opens the port only after it has loaded its chain index, which takes longer on a cold
+     * start and longer still on a slow device, so a fixed 30 seconds used to kill a node that was
+     * still starting. The wait now follows the process instead of only the clock: a Core that exited
+     * is reported at once, and a Core that is still running is given [RPC_READY_TIMEOUT_MILLIS].
+     * The failure names Core's own last output, because "RPC did not become ready" alone says
+     * nothing about why.
+     */
     private suspend fun waitForRpc(b: RuntimeBackend) {
-        repeat(60) {
+        val deadline = System.currentTimeMillis() + RPC_READY_TIMEOUT_MILLIS
+        while (true) {
             try {
                 b.status()
                 return
             } catch (_: Throwable) {
-                delay(500)
+                // Not up yet: Core writes the cookie and the port when it is ready, not before.
             }
+            if (!b.isAlive) break
+            if (System.currentTimeMillis() >= deadline) break
+            delay(RPC_READY_POLL_MILLIS)
         }
-        error("Stohn Core RPC did not become ready")
+        val alive = b.isAlive
+        val output = CoreLog.tail(appContext, RPC_FAILURE_OUTPUT_BYTES)
+        val message = rpcNotReadyMessage(alive, output)
+        logDiagnostic("waitForRpc", message)
+        error(message)
     }
 
     internal suspend fun restoreWallet(b: RuntimeBackend) {
@@ -632,6 +651,11 @@ class NodeController private constructor(context: Context) : SendGateway {
         private const val KEY_MAINNET_PEER = "mainnet_peer"
         private const val DEFAULT_WALLET_NAME = "stohn-wallet"
         private const val DIAGNOSTICS_FILE = "node_diagnostics.log"
+        // Long enough for a cold start that has to load and verify its chain index on a slow device.
+        private const val RPC_READY_TIMEOUT_MILLIS = 120_000L
+        private const val RPC_READY_POLL_MILLIS = 500L
+        private const val RPC_FAILURE_OUTPUT_BYTES = 4096
+        private const val RPC_FAILURE_OUTPUT_CHARS = 1500
         private const val DIAGNOSTICS_MAX_BYTES = 512L * 1024L
         private val DIAGNOSTICS_LOCK = Any()
 
@@ -658,6 +682,21 @@ class NodeController private constructor(context: Context) : SendGateway {
                     file.appendText(line)
                 }
             } catch (_: Throwable) {
+            }
+        }
+
+        /**
+         * The failure shown and recorded when Core never opened its RPC port. Names whether Core
+         * exited or was still initializing, then quotes what Core itself printed, which is the only
+         * description of the cause that exists.
+         */
+        internal fun rpcNotReadyMessage(alive: Boolean, output: String): String = buildString {
+            append("Stohn Core RPC did not become ready")
+            append(if (alive) " while Core was still starting" else "; Core exited")
+            val quoted = output.trim().takeLast(RPC_FAILURE_OUTPUT_CHARS)
+            if (quoted.isNotEmpty()) {
+                append(". Core reported:\n")
+                append(quoted)
             }
         }
 

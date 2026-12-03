@@ -79,6 +79,7 @@
 ./app/src/test/java/org/stohncoin/wallet/core/NodeControllerNetworkTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/NodeDiagnosticsTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/NodeStorageTest.kt
+./app/src/test/java/org/stohncoin/wallet/core/RpcReadinessFailureTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/SeedConnectionSelfTestTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/SyncProgressTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/AppVersionSingleSourceTest.kt

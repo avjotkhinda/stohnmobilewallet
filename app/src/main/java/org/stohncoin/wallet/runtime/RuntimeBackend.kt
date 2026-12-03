@@ -35,6 +35,13 @@ interface RuntimeBackend {
     val rpcPort: Int
 
     /**
+     * True while the Core process [start] launched is still running. A backend that never launched
+     * one answers false, so a start that gives up can tell "Core is still initializing" apart from
+     * "Core exited without opening RPC" instead of waiting out the same timeout for both.
+     */
+    val isAlive: Boolean get() = false
+
+    /**
      * How Core sees [file]. The glibc runtime bind-mounts the data directory into its chroot, so a
      * path on this side of the boundary is not the same path on Core's side; a native runtime has
      * no boundary to cross and answers with the real path.

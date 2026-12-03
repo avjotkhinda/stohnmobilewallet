@@ -24,6 +24,7 @@ class EmbeddedLinuxRuntime(private val context: Context, private val pruneMiB: I
     override val dataDir: File = RuntimeBackend.dataDirectory(context)
     private val conf = File(dataDir, "stohn.conf")
     private var process: Process? = null
+    override val isAlive: Boolean get() = process?.isAlive == true
     // RPC listens on a fresh random loopback port for every start so another app on the
     // device cannot pre-bind a fixed, publicly known port. A caller (or attacker) that wins
     // the bind race simply prevents Core from starting; the readiness check then fails.

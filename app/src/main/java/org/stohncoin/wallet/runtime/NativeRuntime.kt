@@ -35,6 +35,7 @@ class NativeRuntime(
     override val dataDir: File = RuntimeBackend.dataDirectory(context)
     private val conf = File(dataDir, "stohn.conf")
     private var process: Process? = null
+    override val isAlive: Boolean get() = process?.isAlive == true
 
     @Volatile
     override var rpcPort: Int = 0
