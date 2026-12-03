@@ -26,7 +26,7 @@
 
 The `android-build` GitHub Actions workflow runs on every push to `main` and every pull request, and has six jobs:
 
-1. **`build`** — the gate every push and every pull request goes through. In order:
+1. **`build`** — the gate every push and every pull request goes through. The list below is the gate's checks in order (runner setup, checkout, Gradle caching and the artifact upload are omitted as plumbing):
    - Full-mode runtime manifest check (`tools/verify-fullmode-repair.sh`)
    - Source security audit (`tools/security-audit.sh`)
    - Alert-channel guidance against `docs/ALERTS.md` (`tools/verify-alert-guidance.sh`)
