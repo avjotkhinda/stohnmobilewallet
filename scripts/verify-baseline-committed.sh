@@ -99,15 +99,29 @@ if [ -z "$previous" ]; then
         echo "cannot download release artifact $artifact_id" >&2
         exit 1
     fi
-    if ! unzip -p "$work/artifact.zip" release-baseline.json > "$work/previous.json" 2> "$work/error"; then
+    # upload-artifact keeps the paths it was given relative to their common parent, and the
+    # release job uploads app/build/outputs/apk/release/release-baseline.json beside
+    # runtime/release-history.json. The emitted baseline is therefore nested, not at the archive
+    # root: looking only at the root found nothing and failed the check on a release that had
+    # recorded its baseline correctly.
+    entry=$(unzip -Z1 "$work/artifact.zip" 2> "$work/error" | grep -E '(^|/)release-baseline\.json$' | head -1 || true)
+    if [ -z "$entry" ]; then
         report "## Release baseline check" "" \
-            "- **Result: FAIL** — artifact $artifact_id (run $artifact_run) has no release-baseline.json"
+            "- **Result: FAIL** — artifact $artifact_id (run $artifact_run) has no release-baseline.json" \
+            "- Entries: $(unzip -Z1 "$work/artifact.zip" 2>/dev/null | head -20 | tr '\n' ' ')"
         echo "artifact $artifact_id has no release-baseline.json:" >&2
         cat "$work/error" >&2
         exit 1
     fi
+    if ! unzip -p "$work/artifact.zip" "$entry" > "$work/previous.json" 2> "$work/error"; then
+        report "## Release baseline check" "" \
+            "- **Result: FAIL** — artifact $artifact_id (run $artifact_run) has an unreadable $entry"
+        echo "artifact $artifact_id has an unreadable $entry:" >&2
+        cat "$work/error" >&2
+        exit 1
+    fi
     previous="$work/previous.json"
-    source="artifact $artifact_id from run $artifact_run"
+    source="artifact $artifact_id from run $artifact_run ($entry)"
 fi
 
 python3 - "$previous" "$tracked" "${GITHUB_STEP_SUMMARY:-}" "$source" <<'PY'
