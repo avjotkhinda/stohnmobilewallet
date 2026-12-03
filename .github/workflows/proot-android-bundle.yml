@@ -13,7 +13,8 @@ jobs:
       - name: Install bundle tooling
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq patchelf binutils python3
+          sudo apt-get install -y -qq binutils python3
+          bash scripts/install-patchelf.sh
       - name: Build PRoot Android bundle
         run: bash scripts/build-proot-android-bundle.sh .proot-build proot-bundle
       - name: Verify PRoot bundle artifacts

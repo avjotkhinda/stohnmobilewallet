@@ -50,7 +50,7 @@ The `android-build` GitHub Actions workflow runs on every push to `main` and eve
 
 3. **`release-smoke`** — pull requests only. Creates a throwaway signing key that dies with the runner, builds `assembleRelease`, verifies the payload with `scripts/verify-apk-artifact.sh` and generates the SBOM with `scripts/generate-sbom.sh`. This is how R8, the release manifest and packaging are exercised without the real keystore.
 
-4. **`release`** — pushes to `main` only, after `build`. It installs `patchelf binutils dpkg-dev`, runs the step "Build pinned PRoot Android bundle" (`scripts/build-proot-android-bundle.sh`), verifies it against `RuntimeManifest` (`scripts/integrate-proot-bundle.sh` in its read-only mode), runs `scripts/release-preflight.sh`, and checks that the previous release's baseline was committed (`scripts/verify-baseline-committed.sh`). It then decodes the keystore secret: when no keystore is set, the remaining steps are skipped and the job emits a notice instead of failing. With a keystore it builds `assembleRelease`, verifies the payload against `RuntimeManifest` (`scripts/verify-apk-artifact.sh`), checks the APK installs over the last release (`scripts/verify-upgrade-compatibility.sh`), generates the SBOM and `SHA256SUMS`, signs the checksums (`scripts/sign-release-checksums.sh`), verifies them the way a downloader would, and uploads the APK, SBOM, checksums and signature. The signing key is removed on every path.
+4. **`release`** — pushes to `main` only, after `build`. It installs `binutils dpkg-dev` and the patchelf pinned by `scripts/install-patchelf.sh`, runs the step "Build pinned PRoot Android bundle" (`scripts/build-proot-android-bundle.sh`), verifies it against `RuntimeManifest` (`scripts/integrate-proot-bundle.sh` in its read-only mode), runs `scripts/release-preflight.sh`, and checks that the previous release's baseline was committed (`scripts/verify-baseline-committed.sh`). It then decodes the keystore secret: when no keystore is set, the remaining steps are skipped and the job emits a notice instead of failing. With a keystore it builds `assembleRelease`, verifies the payload against `RuntimeManifest` (`scripts/verify-apk-artifact.sh`), checks the APK installs over the last release (`scripts/verify-upgrade-compatibility.sh`), generates the SBOM and `SHA256SUMS`, signs the checksums (`scripts/sign-release-checksums.sh`), verifies them the way a downloader would, and uploads the APK, SBOM, checksums and signature. The signing key is removed on every path.
 
 5. **`reproducibility`** — only when `release` actually published a signed APK. It rebuilds the same commit on a second clean runner, repeating the bundle, pin and keystore steps, and uploads the result as `reproducibility-rebuild`.
 
@@ -68,6 +68,9 @@ When a new PRoot version (or any of the four pinned `.so` packages) must be upda
    T=$(mktemp -d)
    bash scripts/build-proot-android-bundle.sh "$T/proot-build" "$T/proot-bundle"
    ```
+   The bundle's hashes are patchelf's output, so the build refuses any version but the pinned
+   0.18.0. Install that one with `bash scripts/install-patchelf.sh` (it downloads the pinned
+   release binary and checks its sha256) and put its `bin` on `PATH` first.
 3. **Re-integrate pins**:
    ```bash
    bash scripts/integrate-proot-bundle.sh "$T/proot-bundle" --write
@@ -82,6 +85,10 @@ When a new PRoot version (or any of the four pinned `.so` packages) must be upda
 ## Local verification checklist (run after any pin change)
 
 ```bash
+# 0. The pinned patchelf: the bundle's hashes are its output
+bash scripts/install-patchelf.sh
+export PATH="${RUNNER_TEMP:-/tmp}/patchelf-0.18.0/bin:$PATH"
+
 # 1. Bundle + integrate
 bash scripts/build-proot-android-bundle.sh "$T/proot-build" "$T/proot-bundle"
 bash scripts/integrate-proot-bundle.sh "$T/proot-bundle" --write

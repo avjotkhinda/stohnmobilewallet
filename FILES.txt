@@ -155,6 +155,7 @@
 ./scripts/build-proot-android-bundle.sh
 ./scripts/fetch-stohn-v3.2.sh
 ./scripts/generate-sbom.sh
+./scripts/install-patchelf.sh
 ./scripts/integrate-proot-bundle.sh
 ./scripts/integrate-runtime-manifest.sh
 ./scripts/notify-pin-liveness.sh
