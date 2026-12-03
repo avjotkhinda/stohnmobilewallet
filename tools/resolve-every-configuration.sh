@@ -7,6 +7,14 @@
 # configuration needs an artifact the committed file does not pin, or pins with the wrong checksum.
 # Gradle's own verification does the work while resolving, so a failure names the artifact.
 #
+# A note on the silent pass: a knocked-out repository that is only tried after the working ones
+# never raises here - every configuration still resolves from the live repos, so the task exits 0
+# and this wrapper never sees a failure to retry. That is not a network failure this script can
+# catch; it is a repository-liveness problem. tools/resolve-all-configurations.init.gradle guards
+# the other half: it collects unresolvedModuleDependencies (with their causes) in a lenient phase
+# and fails when any remain, and refuses to pass when zero configurations resolved. Strict
+# resolution still rethrows on a verification failure, so retries never turn a real pin drift green.
+#
 # --refresh-dependencies sends every request to the network, and CI deliberately has no setup-gradle
 # cache before this step, so a flaky Maven Central or Plugin Portal fetch fails a job whose commit
 # builds fine - which is how the step went red twice in three runs (a missing jar, then the Kotlin
