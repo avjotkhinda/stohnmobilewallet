@@ -402,10 +402,18 @@ if [[ -n "$delivered_route" ]]; then
   exit 0
 fi
 
-summarize "- Alert channel: **delivery failed** (${attempts:-no route answered}); the ${KIND} was rejected by every configured webhook."
+fix_repo="${GH_REPO:-${GITHUB_REPOSITORY:-}}"
+fix_origin="${GITHUB_SERVER_URL:-https://github.com}"
+if [[ -n "$fix_repo" ]]; then
+  fix_docs_url="${fix_origin}/${fix_repo}/blob/main/docs/ALERTS.md#red-or-warning-what-the-schedule-checks-actually-decide"
+else
+  fix_docs_url="docs/ALERTS.md#red-or-warning-what-the-schedule-checks-actually-decide"
+fi
+
+summarize "- Alert channel: **delivery failed** (${attempts:-no route answered}); the ${KIND} was rejected by every configured webhook. Setup and troubleshooting: [docs/ALERTS.md - Red or warning](${fix_docs_url})."
 if [[ "$STRICT" == "1" ]]; then
-  echo "::error title=Alert not delivered::No configured webhook accepted the message (${attempts:-no response}), so the channel did not receive it. Setup and troubleshooting: docs/ALERTS.md."
+  echo "::error title=Alert not delivered::No configured webhook accepted the message (${attempts:-no response}), so the channel did not receive it. Setup and troubleshooting: ${fix_docs_url}"
   exit 1
 fi
-echo "::warning title=Alert not delivered::No configured webhook accepted the message (${attempts:-no response}). This only means the chat message did not arrive; the run's result is decided by the check itself."
+echo "::warning title=Alert not delivered::No configured webhook accepted the message (${attempts:-no response}). This only means the chat message did not arrive; the run's result is decided by the check itself. Setup and troubleshooting: ${fix_docs_url}"
 exit 0
