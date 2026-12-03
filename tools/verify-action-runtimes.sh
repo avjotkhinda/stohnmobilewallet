@@ -60,7 +60,10 @@ def fetch(url):
     if token:
         request.add_header("Authorization", "Bearer " + token)
     text = None
-    for attempt in range(3):
+    # 404 is deterministic for a given commit, so it is not retried; everything else (5xx,
+    # timeouts, connection resets, 429) is transient and gets a few attempts with backoff,
+    # because a single blip must not fail the whole build, but "could not read" must not pass.
+    for attempt in range(5):
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
                 text = response.read().decode("utf-8", "replace")
@@ -69,14 +72,23 @@ def fetch(url):
             if error.code == 404:
                 text = None
                 break
-            if attempt == 2:
+            if error.code == 429:
+                retry_after = error.headers.get("Retry-After") if error.headers else None
+                delay = float(retry_after) if retry_after and retry_after.isdigit() else (2 ** attempt)
+                if attempt < 4:
+                    time.sleep(min(delay, 30))
+                    continue
+            if attempt == 4:
                 print(f"could not read {url}: HTTP {error.code}", file=sys.stderr)
                 text = None
+                break
+            time.sleep(min(2 ** attempt, 8))
         except (urllib.error.URLError, TimeoutError, OSError) as error:
-            if attempt == 2:
+            if attempt == 4:
                 print(f"could not read {url}: {error}", file=sys.stderr)
                 text = None
-        time.sleep(1.5)
+                break
+            time.sleep(min(2 ** attempt, 8))
     fetched[url] = text
     return text
 

@@ -43,6 +43,9 @@ jobs:
       # deprecated-runtime annotation on each job. This reads runs.using from each pinned
       # action.yml and fails on it, so the next such bump cannot land quietly.
       - name: Check pinned actions run on a current Node.js runtime
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: bash tools/verify-action-runtimes.sh
       # BUILD.md, ARCHITECTURE.md, ROADMAP.md and ALERTS.md name scripts, workflows, jobs
       # and steps by hand; a rename on either side leaves a page pointing at something that
