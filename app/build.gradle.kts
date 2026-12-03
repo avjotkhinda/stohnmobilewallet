@@ -19,6 +19,7 @@ val signingReady =
 android {
     namespace = "org.stohncoin.wallet"
     compileSdk = 37
+    compileSdkMinor = 1
 
     signingConfigs {
         create("release") {
@@ -119,7 +120,7 @@ val robolectricRuntime by configurations.creating {
 dependencies {
     // Must stay the runtime for sdk=35 in src/test/resources/robolectric.properties: Robolectric
     // maps API 35 to this exact artifact, and an offline run looks for its file name there.
-    robolectricRuntime("org.robolectric:android-all-instrumented:15-robolectric-13954326-i7")
+    robolectricRuntime("org.robolectric:android-all-instrumented:15-robolectric-14663667-2-i7")
 }
 
 val robolectricRuntimeDir = layout.buildDirectory.dir("robolectric-runtime")
