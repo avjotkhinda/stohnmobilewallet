@@ -59,12 +59,51 @@ gradle.rootProject { root ->
                     resolvedConfigurations++
                     def coordinates = "${project.path == ':' ? '' : project.path}:${configuration.name}".toString()
                     try {
+                        // Lenient phase: resolve without throwing so unresolved module dependencies
+                        // (with their causes) are collected instead of being dropped on the floor.
+                        // A partial resolution cannot read as a clean pass: if any dependency is
+                        // left unresolved, fail naming the artifact and its cause.
+                        def lenientUnresolved = []
+                        try {
+                            configuration.resolvedConfiguration.unresolvedModuleDependencies.each { dep ->
+                                lenientUnresolved << "${dep.selector} (${dep.problem})"
+                            }
+                        } catch (Throwable ignored) {
+                            // resolvedConfiguration may be unavailable; the strict pass below
+                            // still carries the answer.
+                        }
+                        if (!lenientUnresolved.isEmpty()) {
+                            lenientUnresolved.each { dep ->
+                                logger.error("resolveEveryConfiguration: ${coordinates} left unresolved: ${dep}")
+                            }
+                            throw new IllegalStateException(
+                                "resolveEveryConfiguration: ${coordinates} left unresolved dependencies: " +
+                                    lenientUnresolved)
+                        }
                         // Strict: throws rather than dropping what it could not resolve.
                         configuration.resolvedConfiguration.resolvedArtifacts.each {
                             resolvedArtifacts++
                             it.file.length()
                         }
                     } catch (Throwable failure) {
+                        // Lenient phase: collect the unresolved module dependencies (with their
+                        // causes) that strict resolution dropped, so a partial resolution cannot
+                        // read as a clean pass. These are what Gradle recorded as unresolved,
+                        // each carrying the artifact it could not resolve and the cause.
+                        def unresolved = []
+                        try {
+                            configuration.resolvedConfiguration.unresolvedModuleDependencies.each { dep ->
+                                unresolved << "${dep.selector} (${dep.problem})"
+                            }
+                        } catch (Throwable ignored) {
+                            // resolvedConfiguration may be unavailable after a hard failure;
+                            // the original failure below still carries the answer.
+                        }
+                        if (!unresolved.isEmpty()) {
+                            unresolved.each { dep ->
+                                logger.error("resolveEveryConfiguration: ${coordinates} left unresolved: ${dep}")
+                            }
+                        }
                         // Walk the cause chain instead of trusting the top message: the useful cause
                         // (variant selection, a verification failure, a 5xx) is nested, and matching
                         // on text is how a real one could be mistaken for noise.
@@ -95,6 +134,15 @@ gradle.rootProject { root ->
                         throw failure
                     }
                 }
+            }
+
+            // Floor: a run that resolved nothing cannot pass as a clean success, even if every
+            // configuration was empty or allowlisted. Zero resolved configurations means the
+            // resolution did not actually exercise dependency verification.
+            if (resolvedConfigurations == 0) {
+                throw new IllegalStateException(
+                    "resolveEveryConfiguration: no configuration resolved any artifact, " +
+                        "so dependency verification was not exercised")
             }
 
             println "resolved ${resolvedArtifacts} artifacts across ${resolvedConfigurations} configurations in ${resolvedProjects} projects"
