@@ -90,13 +90,10 @@ lock_shmem   = sys.argv[5]
 manifest_proot = sys.argv[6]
 delta_json  = pathlib.Path(sys.argv[7])
 
-# Merge existing runbook if present
-existing = {}
-if delta_json.exists():
-    existing = json.loads(delta_json.read_text())
-
-runbook = {
-    "generated_at": str(datetime.datetime.now(datetime.timezone.utc)),
+# The record's facts, without the time it was written. A preflight that finds them unchanged
+# leaves the file alone: rewriting only the timestamp made every run leave a dirty file that
+# had to be checked out by hand before the next commit.
+facts = {
     "package": "proot",
     "original_download": "5.1.107.101",
     "re_pinned_to": "5.1.107.104",
@@ -113,11 +110,19 @@ manifest_bytes   = bytes.fromhex(manifest_proot)
 delta_int        = int.from_bytes(integrated_bytes, 'big') ^ int.from_bytes(manifest_bytes, 'big')
 delta_hex        = hashlib.sha256(delta_int.to_bytes(32, 'big')).hexdigest()
 
-runbook["delta"] = delta_hex
-runbook["delta_hex"] = delta_hex
+facts["delta"] = delta_hex
+facts["delta_hex"] = delta_hex
 
-delta_json.write_text(json.dumps(runbook, indent=2) + "\n")
-print("Wrote", delta_json)
+previous = {}
+if delta_json.exists():
+    previous = json.loads(delta_json.read_text())
+if {key: value for key, value in previous.items() if key != "generated_at"} == facts:
+    print("Unchanged", delta_json)
+else:
+    # generated_at dates the facts above, not this run: it moves only when they do.
+    record = {"generated_at": str(datetime.datetime.now(datetime.timezone.utc)), **facts}
+    delta_json.write_text(json.dumps(record, indent=2) + "\n")
+    print("Wrote", delta_json)
 INNERPY
 
 # --- versionCode must move past the last published release, before anything is built ---
