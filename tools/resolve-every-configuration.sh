@@ -34,7 +34,7 @@ log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/resolve-every-configuration.log"
 # would spend three resolutions on an artifact that does not exist. This is the same distinction
 # Gradle's NetworkingIssueVerifier draws when deciding to retry in-process. Kept identical to the copy
 # in verify-metadata-minimal.sh, since both resolutions fail in the same ways.
-network_failure='Read timed out|connect timed out|Connection (reset|refused)|Remote host terminated|SSLException|unexpected end of stream|Received status code 5[0-9][0-9]|Temporary failure in name resolution|Network is unreachable|is disabled due to earlier error'
+network_failure='Read timed out|connect timed out|Connection (reset|refused)|Remote host terminated|SSLException|unexpected end of stream|Received status code 5[0-9][0-9]|Received status code 429|Temporary failure in name resolution|Network is unreachable|is disabled due to earlier error'
 
 for ((attempt = 1; attempt <= attempts; attempt++)); do
   echo "::group::resolveEveryConfiguration (attempt $attempt of $attempts)"

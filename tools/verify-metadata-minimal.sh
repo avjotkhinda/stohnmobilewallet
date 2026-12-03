@@ -71,7 +71,7 @@ fi
 # resolve-every-configuration.sh does.
 # Cause lines only: a genuine 404 also prints "Could not GET '...'", so matching the request would
 # retry an artifact that does not exist. Identical to the copy in resolve-every-configuration.sh.
-transient='Read timed out|connect timed out|Connection (reset|refused)|Remote host terminated|SSLException|unexpected end of stream|is disabled due to earlier error|Received status code 5[0-9][0-9]|Temporary failure in name resolution|Network is unreachable'
+transient='Read timed out|connect timed out|Connection (reset|refused)|Remote host terminated|SSLException|unexpected end of stream|is disabled due to earlier error|Received status code 5[0-9][0-9]|Received status code 429|Temporary failure in name resolution|Network is unreachable'
 resolution_log="$work/resolution.log"
 
 status=1
