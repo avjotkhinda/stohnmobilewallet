@@ -436,6 +436,37 @@ else:
                 f"a PIN_ALERT_* variable: {', '.join(sorted(steps))}"
             )
 
+# The alert-test workflow has two different outcomes for "no channel" and "wrong channel", and the
+# shared no-channel text is the only place a reader learns which is which. When that shared text
+# claims a missing channel warns and stays green, alert-test must set PIN_ALERT_MISSING_IS_NOTICE=1;
+# when it sets the variable, the shared text must make that claim. Either side drifting alone
+# recreates the same class of silent mismatch as the node20 warnings: the text promises one outcome
+# while the workflow delivers the other.
+report_script = "scripts/report-missing-alert-channel.sh"
+alert_test_path = ".github/workflows/alert-test.yml"
+alert_test_text = open(alert_test_path, encoding="utf-8").read() if os.path.isfile(alert_test_path) else ""
+report_text = open(report_script, encoding="utf-8").read() if os.path.isfile(report_script) else ""
+notice_claim = bool(
+    re.search(
+        r"warns,?\s+and\s+stays\s+green,?\s+when\s+no\s+channel\s+is\s+set",
+        report_text,
+        re.I,
+    )
+)
+notice_set = bool(re.search(r"PIN_ALERT_MISSING_IS_NOTICE\s*:\s*['\"]?1['\"]?", alert_test_text))
+if notice_claim and not notice_set:
+    fail(
+        f"{report_script} says alert-test warns and stays green when no channel is set, but "
+        f"{alert_test_path} does not set PIN_ALERT_MISSING_IS_NOTICE=1; the shared no-channel "
+        f"text and the workflow outcome must not drift apart"
+    )
+if notice_set and not notice_claim:
+    fail(
+        f"{alert_test_path} sets PIN_ALERT_MISSING_IS_NOTICE=1, but {report_script} no longer "
+        f"claims that alert-test warns and stays green when no channel is set; update the shared "
+        f"no-channel text or drop the variable so the two cannot drift apart"
+    )
+
 # A link carrying a #fragment names a heading, and GitHub resolves the fragment only while a
 # heading here still slugs to it. Renaming a section therefore breaks every link to it without
 # touching the link text or the path: the link is present, the path is right, and the reader lands
