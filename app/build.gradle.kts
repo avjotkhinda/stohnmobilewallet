@@ -35,8 +35,8 @@ android {
         applicationId = "org.stohncoin.wallet"
         minSdk = 26
         targetSdk = 36
-        versionCode = 28
-        versionName = "0.30"
+        versionCode = 29
+        versionName = "0.31"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
