@@ -402,8 +402,14 @@ jobs:
       # the comparison is over what ships: entry contents, plus the SBOM's component list.
       - name: Compare the two builds
         run: |
+          # upload-artifact keeps the paths it was given, so the APK is nested under
+          # app/build/outputs/apk/release rather than at the download root.
+          published_apk=$(find published -name 'app-release.apk' -print -quit)
+          rebuild_apk=$(find rebuild -name 'app-release.apk' -print -quit)
           published_sbom=$(find published -name '*.cdx.json' -print -quit)
           rebuild_sbom=$(find rebuild -name '*.cdx.json' -print -quit)
+          [ -n "$published_apk" ] || { echo "no published APK in the downloaded artifact" >&2; exit 1; }
+          [ -n "$rebuild_apk" ] || { echo "no rebuilt APK in the reproducibility artifact" >&2; exit 1; }
           bash scripts/verify-reproducible-build.sh \
-            published/app-release.apk rebuild/app-release.apk \
+            "$published_apk" "$rebuild_apk" \
             "$published_sbom" "$rebuild_sbom"
