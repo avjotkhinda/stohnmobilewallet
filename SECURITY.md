@@ -80,7 +80,6 @@ The controls above describe what the source does, not what has been proven. The 
 - No independent security review, and no on-device validation of the runtime, backup or app lock.
 - No instrumented or device tests, so unlock, send and restore are exercised only by unit tests
   against fakes.
-- Release signing secrets are unset, so the release job builds and then skips signing.
 - The runtime update path (`RuntimeManifestTransport` plus `SignedRuntimeManifest`) is live:
   `RELEASE_PUBLIC_KEY` is published and `MANIFEST_URL` points at a signed v2 manifest, so a newer
   document is fetched, verified and staged on first run. The pins in force are still the ones
