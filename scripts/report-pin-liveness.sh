@@ -66,6 +66,15 @@ open_issue_number() {
     --jq '[.[] | select(.title | startswith("[pin-liveness]"))][0].number // ""'
 }
 
+# gh prints the API's JSON body on stdout and its own one-line message on stderr; the status is the
+# useful part when a write is refused, exactly as for the lookups above.
+api_reason() {
+  local reason
+  reason="$(printf '%s\n' "$1" | grep -o 'HTTP [0-9]\{3\}' | head -n1 || true)"
+  [[ -n "$reason" ]] || reason="$(printf '%s' "${1%%$'\n'*}" | cut -c1-120)"
+  printf '%s' "$reason"
+}
+
 # The issue number is handed to later steps so an alert can link to it without searching again.
 emit_number() {
   if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
@@ -120,26 +129,56 @@ fi
 number="$listed"
 
 if [[ "$OUTCOME" == "failure" ]]; then
+  write_failed=""
   if [[ -n "$number" ]]; then
     render 'The check failed again: a pinned runtime URL still does not serve its bytes.' > "$BODY"
-    gh issue comment "$number" --body-file "$BODY"
-    echo "report: updated issue #$number"
+    # A comment that failed left the open incident as it was: the issue number is still handed on,
+    # so the alert links to the issue that records the failure, and the line says what did not
+    # happen rather than claiming an update.
+    if ! update_output="$(gh issue comment "$number" --body-file "$BODY" 2>&1)"; then
+      echo "report: the check failed again, but issue #$number could not be updated (the issues API answered $(api_reason "$update_output")); the run is still red" >&2
+      write_failed=1
+    else
+      echo "report: updated issue #$number"
+    fi
     emit_number "$number"
   else
     render 'A runtime artifact pinned in `RuntimeManifest.kt` no longer serves its bytes.' > "$BODY"
-    created="$(gh issue create --title "$TITLE" --body-file "$BODY")"
-    echo "report: opened an issue for the dead pin: $created"
-    emit_number "${created##*/}"
+    # An issue that was not opened is not one to link: a refusal, or an error body that arrived
+    # with a zero exit, is reported as what it is, and no issue number is handed on.
+    if ! created="$(gh issue create --title "$TITLE" --body-file "$BODY" 2>&1)"; then
+      echo "report: the check failed, but the tracking issue could not be opened (the issues API answered $(api_reason "$created")); the channel is told without an issue link" >&2
+      write_failed=1
+    elif [[ -n "$created" && ! "$created" =~ ^https?:// ]]; then
+      echo "report: the check failed, but GitHub answered '$(printf '%s' "$created" | cut -c1-120)', which is not an issue URL; the channel is told without an issue link" >&2
+      write_failed=1
+    else
+      echo "report: opened an issue for the dead pin: $created"
+      emit_number "${created##*/}"
+    fi
   fi
   emit_recovered false
+  # A write that failed is a reporting failure, not the outcome of the check: the outcome was
+  # already handed to the caller, so this ends with 2 instead of a clean exit that would claim
+  # the report was recorded.
+  [[ -z "$write_failed" ]] || exit 2
 else
   if [[ -z "$number" ]]; then
     echo "report: the check passes and no issue is open, nothing to do"
     exit 0
   fi
   render 'The check passes again.' > "$BODY"
-  gh issue comment "$number" --body-file "$BODY"
-  gh issue close "$number" --reason completed
+  # The same rule on the way out: a failed comment or close is not "the check failed". The check
+  # just passed, so the run ends with 2 - could not complete - and the issue stays open, which
+  # keeps the incident visible until the next run can close it.
+  if ! update_output="$(gh issue comment "$number" --body-file "$BODY" 2>&1)"; then
+    echo "report: the check passes, but issue #$number could not be commented on (the issues API answered $(api_reason "$update_output")); it is still open, so the channel has not been told" >&2
+    exit 2
+  fi
+  if ! close_output="$(gh issue close "$number" --reason completed 2>&1)"; then
+    echo "report: the check passes, but issue #$number could not be closed (the issues API answered $(api_reason "$close_output")); it is still open, so the channel has not been told" >&2
+    exit 2
+  fi
   echo "report: closed issue #$number"
   emit_number "$number"
   emit_recovered true

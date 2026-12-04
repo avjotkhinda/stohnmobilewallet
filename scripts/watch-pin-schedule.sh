@@ -300,6 +300,15 @@ open_issue() {
     --jq "[.[] | select(.title | startswith(\"$ISSUE_PREFIX\"))][0].number // \"\""
 }
 
+# gh prints the API's JSON body on stdout and its own one-line message on stderr; the status is the
+# useful part when a write is refused, exactly as for the lookups above.
+api_reason() {
+  local reason
+  reason="$(printf '%s\n' "$1" | grep -o 'HTTP [0-9]\{3\}' | head -n1 || true)"
+  [[ -n "$reason" ]] || reason="$(printf '%s' "${1%%$'\n'*}" | cut -c1-120)"
+  printf '%s' "$reason"
+}
+
 render() {
   local headline="$1"
   printf '%s\n\n' "$headline"
@@ -348,8 +357,17 @@ if [[ -n "$problem" ]]; then
     exit 1
   fi
   render "The ${TITLE_SUBJECT} is not running: ${problem}." > "$BODY"
-  created_url="$(gh issue create --title "$TITLE" --body-file "$BODY")"
-  echo "WATCH: opened $created_url"
+  # A write that failed, or answered with an error body, opened nothing: reading that body as
+  # the issue URL would claim an issue that does not exist and hand the channel a broken link. The
+  # outage is still the finding (exit 1), so the line says what did not happen instead.
+  if ! create_output="$(gh issue create --title "$TITLE" --body-file "$BODY" 2>&1)"; then
+    echo "WATCH: the ${TITLE_SUBJECT} is not running (${problem}), but the outage issue could not be opened (the issues API answered $(api_reason "$create_output")); the channel is told without an issue link" >&2
+  elif [[ -n "$create_output" && ! "$create_output" =~ ^https?:// ]]; then
+    echo "WATCH: the ${TITLE_SUBJECT} is not running (${problem}), but GitHub answered '$(printf '%s' "$create_output" | cut -c1-120)', which is not an issue URL; the channel is told without an issue link" >&2
+  else
+    created_url="$create_output"
+    echo "WATCH: opened $created_url"
+  fi
   # The cause and the repair the issue just recorded, handed over as they are: the channel then reads
   # the same reason the issue states, rather than a sentence this call site would have to keep in step
   # with the check. `repair` carries the issue's "To repair:" label, which the message words its own way.
@@ -368,7 +386,16 @@ if [[ -n "${GITHUB_REPOSITORY:-}" ]]; then
   issue_url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/issues/${number}"
 fi
 render "The ${TITLE_SUBJECT} is firing again." > "$BODY"
-gh issue comment "$number" --body-file "$BODY"
-gh issue close "$number" --reason completed
+# A failed write here is not a verdict: the schedule just fired, and "it stopped" is exactly what
+# this run disproved. Ending with 1 would report that error as that verdict, so it ends with 2 -
+# could not complete - and leaves the issue open, which keeps the next run's message honest.
+if ! update_output="$(gh issue comment "$number" --body-file "$BODY" 2>&1)"; then
+  echo "WATCH: the ${TITLE_SUBJECT} is firing again, but issue #$number could not be commented on (the issues API answered $(api_reason "$update_output")); it is still open and the channel has not been told" >&2
+  exit 2
+fi
+if ! close_output="$(gh issue close "$number" --reason completed 2>&1)"; then
+  echo "WATCH: the ${TITLE_SUBJECT} is firing again, but issue #$number could not be closed (the issues API answered $(api_reason "$close_output")); it is still open and the channel has not been told" >&2
+  exit 2
+fi
 echo "WATCH: closed issue #$number"
 bash "$ROOT/scripts/notify-pin-liveness.sh" "$OUTCOME_OK" "$LOG" "$RUN_URL" "$issue_url"

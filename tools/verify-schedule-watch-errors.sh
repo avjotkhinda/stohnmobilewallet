@@ -20,6 +20,12 @@ set -euo pipefail
 # answer "could not check" (2) and refuse to read an API error body as an issue number, so neither
 # touches an issue it could not find.
 #
+# The writes get the same treatment. An issue that `gh issue create` did not open - a refusal, or an
+# error body that arrived with a zero exit - is not an issue URL, so no issue number is handed on and
+# the channel gets no broken link. A failed comment or close is not a verdict on the schedule either:
+# on the recovery path it used to end the run with exit 1, the code for "the schedule stopped", right
+# after the run had proved the schedule fires.
+#
 # The same distinction has to hold one step earlier, in the workflow: a manual dry run of
 # pin-liveness reads the exit status of scripts/verify-pin-schedule.sh, whose 2 means "GitHub could
 # not be asked" rather than "the schedule is broken". That wording lives in YAML, so the step's run
@@ -106,9 +112,23 @@ case "$*" in
         exit 0
         ;;
     esac
-    printf '%s\n' ""
+    printf '%s\n' "${STUB_GH_OPEN_ISSUE:-}"
     ;;
   "issue create"*)
+    case "${STUB_GH_MODE:-}" in
+      fail-issue-create)
+        # The shape a missing `issues: write` or an expired token produces: the body on stdout,
+        # gh's message on stderr, non-zero exit, and no issue opened.
+        printf '%s\n' '{"message":"Resource not accessible by integration","documentation_url":"https://docs.github.com/rest"}'
+        echo "gh: Resource not accessible by integration (HTTP 403)" >&2
+        exit 1
+        ;;
+      body-issue-create)
+        # A zero exit that hands back an error body instead of an issue URL: not an issue to link.
+        printf '%s\n' '{"message":"Not Found","status":"404"}'
+        exit 0
+        ;;
+    esac
     printf '%s\n' "https://github.com/stub/repo/issues/7"
     # The issue's wording is part of what is being checked, so the body is kept when asked for.
     if [[ -n "${STUB_GH_BODY:-}" ]]; then
@@ -117,6 +137,22 @@ case "$*" in
         [[ "$previous" == "--body-file" ]] && cp -- "$arg" "$STUB_GH_BODY"
         previous="$arg"
       done
+    fi
+    ;;
+  "issue comment"*)
+    # Each write fails on its own mode: a mode that failed both would never reach the next call,
+    # so the close case would be untested.
+    if [[ "${STUB_GH_MODE:-}" == "fail-issue-comment" ]]; then
+      printf '%s\n' '{"message":"Resource not accessible by integration","documentation_url":"https://docs.github.com/rest"}'
+      echo "gh: Resource not accessible by integration (HTTP 403)" >&2
+      exit 1
+    fi
+    ;;
+  "issue close"*)
+    if [[ "${STUB_GH_MODE:-}" == "fail-issue-close" ]]; then
+      printf '%s\n' '{"message":"Not Found","documentation_url":"https://docs.github.com/rest"}'
+      echo "gh: Not Found (HTTP 404)" >&2
+      exit 1
     fi
     ;;
   *)
@@ -143,6 +179,7 @@ run() { # <script under scripts/> <mode> [state] [workflow file] [last scheduled
   local workflow="${4:-$root/.github/workflows/pin-liveness.yml}"
   local last="${5:-$recent}"
   local max_age="${6:-9}"
+  local open_issue="${7:-}"
   : > "$work/calls"
   : > "$work/body"
   status=0
@@ -152,13 +189,13 @@ run() { # <script under scripts/> <mode> [state] [workflow file] [last scheduled
     PIN_SCHEDULE_WORKFLOW="$workflow" PIN_SCHEDULE_MAX_AGE_DAYS="$max_age" \
     GH_TOKEN=stub-token GH_REPO=stub/repo \
     STUB_GH_MODE="$mode" STUB_GH_LOG="$work/calls" STUB_GH_STATE="$state" \
-    STUB_GH_BODY="$work/body" STUB_GH_LAST_RUN="$last" \
+    STUB_GH_BODY="$work/body" STUB_GH_LAST_RUN="$last" STUB_GH_OPEN_ISSUE="$open_issue" \
     bash "$root/scripts/$script" > "$work/out" 2>&1 || status=$?
 }
 
 # The report step takes the check's outcome and a log instead of the watch environment, so it gets its
 # own runner. What it shares is the stub, the issue lookups and the status/output convention.
-run_report() { # <failure|success> <mode>
+run_report() { # <failure|success> <mode> [open issue]
   : > "$work/calls"
   : > "$work/body"
   printf 'the check log line\n' > "$work/check.log"
@@ -167,6 +204,7 @@ run_report() { # <failure|success> <mode>
     PATH="$work/bin:$PATH" \
     GH_TOKEN=stub-token GH_REPO=stub/repo \
     STUB_GH_MODE="$2" STUB_GH_LOG="$work/calls" STUB_GH_BODY="$work/body" \
+    STUB_GH_OPEN_ISSUE="${3:-}" \
     bash "$root/scripts/report-pin-liveness.sh" "$1" "$work/check.log" https://github.com/stub/repo/actions/runs/1 \
     > "$work/out" 2>&1 || status=$?
 }
@@ -425,6 +463,60 @@ run_report success healthy
 check "exits 0" test "$status" = 0
 check "says there is nothing to do" grep -qF 'nothing to do' "$work/out"
 check_not "opens no issue" grep -q 'issue create' "$work/calls"
+
+echo "case: the outage issue cannot be opened (403, expired token)"
+run watch-pin-schedule.sh fail-issue-create disabled_manually
+check "still exits 1, because the outage is still the finding" test "$status" = 1
+check "names the status GitHub answered" grep -qF 'HTTP 403' "$work/out"
+check "says the issue could not be opened" grep -qF 'could not be opened' "$work/out"
+check_not "does not claim it opened an issue" grep -qF 'WATCH: opened' "$work/out"
+
+echo "case: opening the issue answers with an error body and a zero exit"
+run watch-pin-schedule.sh body-issue-create disabled_manually
+check "still exits 1" test "$status" = 1
+check "refuses to read the body as an issue URL" grep -qF 'which is not an issue URL' "$work/out"
+check_not "does not claim it opened an issue" grep -qF 'WATCH: opened' "$work/out"
+
+echo "case: the schedule fires again but the issue cannot be commented on"
+run watch-pin-schedule.sh fail-issue-comment "" "" "" 9 12
+check "exits 2, not 1: the schedule just proved it fires" test "$status" = 2
+check "names the status GitHub answered" grep -qF 'HTTP 403' "$work/out"
+check "says the issue could not be commented on" grep -qF 'could not be commented on' "$work/out"
+check_not "does not claim it closed the issue" grep -qF 'WATCH: closed issue' "$work/out"
+
+echo "case: the schedule fires again but the issue cannot be closed"
+run watch-pin-schedule.sh fail-issue-close "" "" "" 9 12
+check "exits 2, not 1" test "$status" = 2
+check "names the status GitHub answered" grep -qF 'HTTP 404' "$work/out"
+check "says the issue could not be closed" grep -qF 'could not be closed' "$work/out"
+check_not "does not claim it closed the issue" grep -qF 'WATCH: closed issue' "$work/out"
+
+echo "case: the report step cannot open the tracking issue"
+run_report failure fail-issue-create
+check "exits 2: the failure is in the reporting, not the check" test "$status" = 2
+check "names the status GitHub answered" grep -qF 'HTTP 403' "$work/out"
+check "says the issue could not be opened" grep -qF 'could not be opened' "$work/out"
+check_not "does not claim it opened an issue" grep -qF 'opened an issue' "$work/out"
+
+echo "case: the report step's issue create answers with an error body and a zero exit"
+run_report failure body-issue-create
+check "exits 2, not 1" test "$status" = 2
+check "refuses to read the body as an issue URL" grep -qF 'which is not an issue URL' "$work/out"
+check_not "does not claim it opened an issue" grep -qF 'opened an issue' "$work/out"
+
+echo "case: the open incident cannot be updated on a failing check"
+run_report failure fail-issue-comment 12
+check "exits 2, not 1" test "$status" = 2
+check "says the issue could not be updated" grep -qF 'could not be updated' "$work/out"
+check_not "does not claim it updated the issue" grep -qF 'updated issue #' "$work/out"
+
+echo "case: the check passes but the issue cannot be closed"
+run_report success fail-issue-close 12
+check "exits 2, not 1: the check just passed" test "$status" = 2
+check "names the status GitHub answered" grep -qF 'HTTP 404' "$work/out"
+check "says the issue could not be closed" grep -qF 'could not be closed' "$work/out"
+check_not "does not report a closed issue" grep -qF 'closed issue #' "$work/out"
+check_not "does not report a clean pass" grep -qF 'nothing to do' "$work/out"
 
 # --- what the channel reads -------------------------------------------------
 #
