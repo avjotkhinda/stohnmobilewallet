@@ -121,58 +121,6 @@ if [[ "$OUTCOME" == "success" && -z "$ISSUE_URL" ]]; then
   echo "notify: the check passes and no incident was closed, nothing to announce"
   exit 0
 fi
-
-# Reached only when all four names are empty, which is most often a name that is nearly right rather
-# than a missing channel. One best-effort probe: the repository's own secret list, for something one
-# character off. It reports only what it found. A token that cannot read the list - no gh CLI, no
-# token, a 401 or 403 - has no finding, and saying so on every run turns the message the reader came
-# for into a paragraph they learn to skip; docs/ALERTS.md names the local command for checking names.
-alert_name_hint() {
-  if ! command -v gh >/dev/null 2>&1; then
-    return 0
-  fi
-  if [[ -z "${GH_TOKEN:-}" || -z "${GH_REPO:-}" ]]; then
-    return 0
-  fi
-  local names
-  names="$(gh api "repos/$GH_REPO/actions/secrets?per_page=100" --jq '.secrets[].name' 2>/dev/null)" || return 0
-  printf '%s\n' "$names" | python3 -c '
-import difflib
-import sys
-
-WANTED = ["PIN_ALERT_WEBHOOK_URL", "PIN_ALERT_WEBHOOK_URL_FALLBACK"]
-
-
-def normalise(value):
-    return "".join(ch for ch in value.upper() if ch.isalnum())
-
-
-names = [line.strip() for line in sys.stdin if line.strip() and line.strip() != "null"]
-near = []
-for name in names:
-    if name.upper() in WANTED:
-        continue
-    flat = normalise(name)
-    best = 0.0
-    for wanted in WANTED:
-        flat_wanted = normalise(wanted)
-        best = max(best, difflib.SequenceMatcher(None, flat, flat_wanted).ratio())
-        if flat.startswith(flat_wanted) or flat_wanted.startswith(flat):
-            best = max(best, 0.95)
-        if "ALERT" in flat and ("WEBHOOK" in flat or "HOOK" in flat):
-            best = max(best, 0.8)
-    if best >= 0.75:
-        near.append(name)
-
-if near:
-    print("a similar secret name exists: " + ", ".join(sorted(set(near))) + " - the name has to match exactly")
-elif names:
-    print(str(len(names)) + " other Actions secret(s) exist here, none of them resembling the alert names")
-else:
-    print("no Actions secrets exist in this repository at all")
-'
-}
-
 # Every route that could carry this message, best first: the secret for each channel before the
 # variable holding the same name, so a proper secret wins when both exist and a variable in the wrong
 # tab still delivers. A missing route is not an error on its own: the fallback exists precisely so one
@@ -190,7 +138,6 @@ add_route "fallback" "$FALLBACK"
 add_route "fallback (repository variable)" "$FALLBACK_VAR"
 
 if [[ ${#ROUTE_NAMES[@]} -eq 0 ]]; then
-  HINT="$(alert_name_hint)"
   # Both settings pages are built here, next to each other and in the order
   # scripts/report-missing-alert-channel.sh states them, so the run that had an alert to send and the
   # run that merely notices a gap cannot point at different pages: the secret page first, the variable
@@ -225,21 +172,21 @@ if [[ ${#ROUTE_NAMES[@]} -eq 0 ]]; then
     fix_text="Set ${fix_settings}; optional second route PIN_ALERT_WEBHOOK_URL_FALLBACK, in either tab. It must not be an environment secret or variable: this workflow declares no \`environment:\`, so one scoped to an environment is invisible to it. To prove delivery first: Actions -> alert-test -> Run workflow posts one labelled test message; it warns, and stays green, when no channel is set, and goes red only when a configured channel refuses it. Setup and troubleshooting, starting at the red-versus-warning section: [docs/ALERTS.md - Red or warning](${fix_docs_url})."
   fi
   if [[ "$STRICT" == "1" && "$MISSING_NOTICE" != "1" ]]; then
-    summarize "- Alert channel: **not configured** (\`PIN_ALERT_WEBHOOK_URL\` and \`PIN_ALERT_WEBHOOK_URL_FALLBACK\` are empty as both a secret and a repository variable), so the ${KIND} could not be sent.${HINT:+ ${HINT}.}"
-    echo "::error title=No alert channel configured::Neither PIN_ALERT_WEBHOOK_URL nor PIN_ALERT_WEBHOOK_URL_FALLBACK is set, as a secret or a repository variable, so no alert could be delivered. ${fix_text}${HINT:+ ${HINT}.}"
+    summarize "- Alert channel: **not configured** (\`PIN_ALERT_WEBHOOK_URL\` and \`PIN_ALERT_WEBHOOK_URL_FALLBACK\` are empty as both a secret and a repository variable), so the ${KIND} could not be sent."
+    echo "::error title=No alert channel configured::Neither PIN_ALERT_WEBHOOK_URL nor PIN_ALERT_WEBHOOK_URL_FALLBACK is set, as a secret or a repository variable, so no alert could be delivered. ${fix_text}"
     exit 1
   fi
   if [[ "$MISSING_NOTICE" == "1" ]]; then
     # A hand-run test before any channel exists: the gap is the answer, not a failure. The warning
     # still carries the whole fix, and the annotation names this script's warning line so the checks
     # list opens where the message is written rather than on the workflow file.
-    summarize "- Alert channel: **not configured** (\`PIN_ALERT_WEBHOOK_URL\` and \`PIN_ALERT_WEBHOOK_URL_FALLBACK\` are empty as both a secret and a repository variable), so the ${KIND} was not sent. This run stays green because a missing channel is a setting to finish; a configured channel that refuses the message still fails it.${HINT:+ ${HINT}.}"
+    summarize "- Alert channel: **not configured** (\`PIN_ALERT_WEBHOOK_URL\` and \`PIN_ALERT_WEBHOOK_URL_FALLBACK\` are empty as both a secret and a repository variable), so the ${KIND} was not sent. This run stays green because a missing channel is a setting to finish; a configured channel that refuses the message still fails it."
     warning_line="$(awk '/^[[:space:]]*echo "::warning title=No alert channel configured,file=/ { print NR; exit }' "${BASH_SOURCE[0]}")"
-    echo "::warning title=No alert channel configured,file=scripts/notify-pin-liveness.sh,line=${warning_line:-1}::The ${KIND} was not sent because no alert channel is configured; this run stays green for that, and a configured channel that refuses the message still fails it. ${fix_text}${HINT:+ ${HINT}.}"
+    echo "::warning title=No alert channel configured,file=scripts/notify-pin-liveness.sh,line=${warning_line:-1}::The ${KIND} was not sent because no alert channel is configured; this run stays green for that, and a configured channel that refuses the message still fails it. ${fix_text}"
     exit 0
   fi
-  summarize "- Alert channel: **not configured** (\`PIN_ALERT_WEBHOOK_URL\` and \`PIN_ALERT_WEBHOOK_URL_FALLBACK\` are empty as both a secret and a repository variable), so the ${KIND} could not be sent.${HINT:+ ${HINT}.}"
-    echo "::notice title=No alert channel configured::The ${KIND} was not sent, so it is only on this run's page. ${fix_text}${HINT:+ ${HINT}.}"
+  summarize "- Alert channel: **not configured** (\`PIN_ALERT_WEBHOOK_URL\` and \`PIN_ALERT_WEBHOOK_URL_FALLBACK\` are empty as both a secret and a repository variable), so the ${KIND} could not be sent."
+    echo "::notice title=No alert channel configured::The ${KIND} was not sent, so it is only on this run's page. ${fix_text}"
   exit 0
 fi
 

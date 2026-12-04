@@ -84,7 +84,7 @@ fi
   echo
   echo "The missing channel is a gap, not a failure - this step runs even when a check above already failed, so its green says nothing about those checks: read them for their result, and fix this gap on its own."
   echo
-  echo 'Set **one** of these two, then re-run this workflow. Both are repository-level, and the name has to match exactly - a near-miss is not read:'
+  echo 'Set **one** of these two, then re-run this workflow. Both are repository-level, and the name has to match exactly:'
   echo
   echo "1. **Repository secret** \`PIN_ALERT_WEBHOOK_URL\` - ${new_secret_url}"
   echo '   Settings -> Secrets and variables -> Actions -> **Secrets** -> **New repository secret**, name `PIN_ALERT_WEBHOOK_URL`, value = the Slack incoming webhook URL.'

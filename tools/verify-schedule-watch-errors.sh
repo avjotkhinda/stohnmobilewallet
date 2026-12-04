@@ -95,8 +95,6 @@ case "$*" in
     fi
     ;;
   *" .created_at"*) printf '%s\n' "${STUB_GH_CREATED:-2026-01-05T06:23:00.000Z}" ;;
-  # The notifier's near-miss probe, reached because no channel is configured.
-  *"/actions/secrets"*) printf '%s\n' "" ;;
   "issue list"*)
     case "${STUB_GH_MODE:-}" in
       fail-issue-list)

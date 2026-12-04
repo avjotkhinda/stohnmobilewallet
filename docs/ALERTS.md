@@ -19,7 +19,7 @@ The quickest route is
 `https://github.com/<owner>/<repo>/settings/secrets/actions/new`, or in the UI:
 **Settings → Secrets and variables → Actions → Secrets → New repository secret**.
 
-1. **Name**: `PIN_ALERT_WEBHOOK_URL` — exactly this. A near-miss name is not read.
+1. **Name**: `PIN_ALERT_WEBHOOK_URL` — exactly this.
 2. **Secret**: the webhook URL, for example a Slack incoming webhook.
 3. **Add secret**, then re-run `alert-test` to prove delivery.
 
