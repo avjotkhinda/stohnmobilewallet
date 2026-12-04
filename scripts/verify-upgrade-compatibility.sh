@@ -95,8 +95,15 @@ try:
 except FileNotFoundError:
     sys.exit(f"FAIL: missing {path}; it is tracked, so this is a checkout problem")
 
-# Re-emitting the same APK replaces its entry instead of recording the release twice.
-releases = [release for release in history.get("releases", []) if release.get("versionCode") != code]
+# One entry per release: re-emitting the same APK, or building the same version again after a
+# later commit, replaces its entry instead of recording the version twice. The versionCode rises
+# with every commit while the versionName only changes when a release is cut, so matching the code
+# alone would leave two entries for one version, and tools/check-release-history.py refuses a
+# versionName that appears twice.
+releases = [
+    release for release in history.get("releases", [])
+    if release.get("versionCode") != code and release.get("versionName") != name
+]
 releases.append({"versionCode": code, "versionName": name, "signerSha256": signer})
 releases.sort(key=lambda release: release["versionCode"])
 history["releases"] = releases

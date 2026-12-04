@@ -271,11 +271,14 @@ config file, the user agent and backup manifests all follow a one-line bump. Bot
 copy is exactly what goes stale.
 
 The release step also writes `release-baseline.json` for the APK being released, appends the same
-release to `runtime/release-history.json`, and uploads both with the artifact. Forgetting to commit
-them is caught: before building anything, `scripts/verify-baseline-committed.sh` compares the
-committed baseline with the one inside the previous release's artifact, and fails when the tree still
-records an older release. That comparison is why the baseline must be committed after publishing —
-the artifact expires, and the record of the version goes with it. After publishing, run
+release to `runtime/release-history.json`, and uploads both with the artifact. The `release` job commits that record itself: its last step copies the emitted
+`release-baseline.json` into `runtime/`, commits it with `runtime/release-history.json`, and pushes
+with the runner's `GITHUB_TOKEN`, whose pushes do not start another workflow run — recording a
+release is not a manual step. Before building anything, `scripts/verify-baseline-committed.sh`
+compares the committed baseline with the one inside the previous release's artifact and fails when
+the tree records an older release, so the record has to be there for the next push; it also has to
+survive the artifact, which expires and takes the record of that version with it. When a release is
+built outside this pipeline, run
 `scripts/record-release-baseline.sh app-release.apk` on the APK that went out — the release download,
 or the copy inside that run's artifact — then commit the two files it rewrites; otherwise the next
 release is only checked for its package name. The artifact also carries the `release-baseline.json`

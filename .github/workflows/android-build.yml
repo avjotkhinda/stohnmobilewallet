@@ -212,8 +212,11 @@ jobs:
     # the token needs actions: read; without this it inherits the repository default and the check
     # fails on scope instead of on a missing commit. Artifact upload uses the runner's own runtime
     # token, so it does not need actions: write here.
+    # contents: write is for the last step only, which commits the release record back to main
+    # with the runner's GITHUB_TOKEN. Pushes made with that token do not trigger another workflow
+    # run, so that commit cannot loop back into this job.
     permissions:
-      contents: read
+      contents: write
       actions: read
     outputs:
       signed: ${{ steps.signing.outputs.configured }}
@@ -371,6 +374,45 @@ jobs:
             app/build/outputs/apk/release/release-baseline.json
             runtime/release-history.json
           if-no-files-found: error
+
+      # The emitted baseline is the only record of this release: the next push compares the committed
+      # runtime/release-baseline.json against this run's artifact, so a record left uncommitted fails
+      # the next run. Commit it here, on the runner, so recording a release is not a manual step.
+      - name: Commit the emitted release record
+        if: steps.signing.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          # --emit writes the record beside the APK; runtime/ is the committed copy the next push
+          # compares against this run's artifact, so copy it in before committing.
+          cp app/build/outputs/apk/release/release-baseline.json runtime/release-baseline.json
+          git add runtime/release-baseline.json runtime/release-history.json
+          if git diff --cached --quiet; then
+            echo "the committed record already describes this release; nothing to commit"
+            exit 0
+          fi
+          version_name=$(sed -n 's/.*"versionName": "\([^"]*\)".*/\1/p' runtime/release-baseline.json | head -1)
+          version_code=$(sed -n 's/.*"versionCode": \([0-9]*\).*/\1/p' runtime/release-baseline.json | head -1)
+          record="${version_name} (${version_code})"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit \
+            -m "Record the ${record} release baseline" \
+            -m "The release job emitted runtime/release-baseline.json and appended the same release to runtime/release-history.json, and the next push compares that committed copy against this run's artifact, so a record left uncommitted fails the next run." \
+            -m "🤖 Generated with Codebuff" \
+            -m "Co-Authored-By: Codebuff <noreply@codebuff.com>"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            git fetch origin main
+            if ! git rebase origin/main; then
+              git rebase --abort || true
+              echo "::error title=Release record not committed::main moved while this release ran and the record could not be rebased onto it; copy runtime/release-baseline.json out of this run's artifact and commit it by hand."
+              exit 1
+            fi
+          done
+          echo "::error title=Release record not committed::the emitted baseline could not be pushed to main after 3 attempts"
+          exit 1
 
       - name: Remove the release signing key
         if: always()
