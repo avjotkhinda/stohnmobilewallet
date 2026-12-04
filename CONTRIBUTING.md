@@ -250,9 +250,19 @@ before releasing. The history is not bookkeeping — the app-version guard rejec
 found there, so a copy of a release from three versions ago is caught, not just a copy of the current
 one. A release that only reaches the baseline leaves those copies undetected.
 
-The same rule runs earlier, in `scripts/release-preflight.sh`, which reads `applicationId`,
-`versionCode` and `versionName` straight out of `app/build.gradle.kts` and is part of the `build` job.
-Forgetting to bump `versionCode` therefore fails on the pull request, not after a release build.
+The same rule runs earlier, in `scripts/release-preflight.sh`, which reads `applicationId` and
+`versionName` straight out of `app/build.gradle.kts` and counts the commits for `versionCode`; it is
+part of the `build` job, so a release that could not install fails on the pull request rather than
+after a release build.
+
+`versionCode` is not hand-edited: it is the number of commits reachable from `HEAD`, the same
+`git rev-list --count HEAD` in `app/build.gradle.kts`, `scripts/release-preflight.sh` and
+`scripts/generate-sbom.sh`. It rises with every commit, so the release after a release is already
+higher, and two builds of the same commit get the same number. The preflight refuses a literal
+`versionCode` in the build file, so the derivation cannot quietly be replaced by a number that stops
+rising. A shallow checkout cannot count the commits — it would read 1 — so every job that runs
+Gradle in `android-build.yml` checks out with `fetch-depth: 0`, and the build itself refuses a
+shallow checkout with the same explanation.
 
 `versionName` is also the single source of the app version: `RuntimeManifest.APP_VERSION` reads
 `BuildConfig.VERSION_NAME` (which is why `buildConfig` is enabled in `app/build.gradle.kts`), so the

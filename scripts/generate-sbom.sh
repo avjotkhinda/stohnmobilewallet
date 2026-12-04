@@ -26,7 +26,9 @@ metadata="$root/gradle/verification-metadata.xml"
 [ -f "$metadata" ] || { echo "missing $metadata" >&2; exit 1; }
 
 version_name=$(sed -n 's/^[[:space:]]*versionName = "\(.*\)".*/\1/p' "$build_file" | head -1)
-version_code=$(sed -n 's/^[[:space:]]*versionCode = \([0-9]*\).*/\1/p' "$build_file" | head -1)
+# The versionCode is the commit count, the same derivation as app/build.gradle.kts and
+# scripts/release-preflight.sh: it is not a literal in the build file.
+version_code=$(git -C "$root" rev-list --count HEAD)
 application_id=$(sed -n 's/^[[:space:]]*applicationId = "\(.*\)".*/\1/p' "$build_file" | head -1)
 [ -n "$version_name" ] && [ -n "$version_code" ] && [ -n "$application_id" ] || {
     echo "could not read versionName/versionCode/applicationId from $build_file" >&2

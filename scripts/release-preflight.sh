@@ -172,19 +172,35 @@ INNERPY
 
 # --- versionCode must move past the last published release, before anything is built ---
 # The release job compares the built APK with the baseline, which is late: a release that cannot
-# install has already spent the build. The same numbers are in app/build.gradle.kts, so check them
-# here, on every pull request.
-python3 - "$BUILD" "$ROOT/runtime/release-baseline.json" << 'VERSIONPY'
+# install has already spent the build. app/build.gradle.kts derives the versionCode from the same
+# command, so check that number here, on every pull request.
+#
+# A shallow checkout cannot count the commits and would read the count as 1, below every release:
+# refuse it here rather than compare a number this checkout cannot compute.
+if [[ "$(git -C "$ROOT" rev-parse --is-shallow-repository 2>/dev/null || echo unknown)" != "false" ]]; then
+    echo 'FAIL: this checkout is shallow, so the commit count is not the versionCode: check out with fetch-depth: 0, or run `git fetch --unshallow`' >&2
+    exit 1
+fi
+VERSION_CODE="$(git -C "$ROOT" rev-list --count HEAD)"
+python3 - "$BUILD" "$ROOT/runtime/release-baseline.json" "$VERSION_CODE" << 'VERSIONPY'
 import json, os, re, sys
 
-build_file, baseline_file = sys.argv[1], sys.argv[2]
+build_file, baseline_file, git_version_code = sys.argv[1], sys.argv[2], sys.argv[3]
 build = open(build_file, encoding="utf-8").read()
 application_id = re.search(r'^\s*applicationId = "([^"]+)"', build, re.M)
-version_code = re.search(r'^\s*versionCode = (\d+)', build, re.M)
 version_name = re.search(r'^\s*versionName = "([^"]+)"', build, re.M)
-if not (application_id and version_code and version_name):
-    sys.exit(f"FAIL: cannot read applicationId/versionCode/versionName from {build_file}")
-package, code, name = application_id.group(1), int(version_code.group(1)), version_name.group(1)
+# The versionCode is the commit count, derived in app/build.gradle.kts: a literal here would be a
+# second copy that stops rising with the history, and nothing would notice before a release build.
+literal_version_code = re.search(r'^\s*versionCode\s*=\s*(\d+)', build, re.M)
+if literal_version_code:
+    sys.exit(
+        f"FAIL: {build_file} sets versionCode = {literal_version_code.group(1)} by hand; it is the "
+        "commit count, so a release cannot be built from a number that does not rise with the history."
+    )
+if not (application_id and version_name):
+    sys.exit(f"FAIL: cannot read applicationId/versionName from {build_file}")
+package, name = application_id.group(1), version_name.group(1)
+code = int(git_version_code)
 
 try:
     baseline = json.load(open(baseline_file, encoding="utf-8"))
@@ -204,7 +220,8 @@ if code < 1:
 if code <= base_code:
     sys.exit(
         f"FAIL: versionCode {code} ({name}) is not greater than the released {base_code} ({base_name}). "
-        "Android refuses this update, so the release would reach nobody. Raise versionCode in app/build.gradle.kts."
+        "Android refuses this update, so the release would reach nobody. The versionCode is the commit "
+        "count, so it only rises: this checkout's history does not reach past the recorded release."
     )
 
 if base_code == 0:

@@ -16,6 +16,25 @@ val signingReady =
         !releaseKeyAlias.isNullOrBlank() &&
         !releaseKeyPassword.isNullOrBlank()
 
+// The versionCode is how many commits are reachable from HEAD: it rises with every commit, so a
+// release needs no hand-edited bump, and two builds of the same commit get the same number.
+// scripts/release-preflight.sh and scripts/generate-sbom.sh read it the same way, and the preflight
+// refuses a literal versionCode here, so this stays the only copy.
+val shallowCheckout =
+    providers.exec {
+        commandLine("git", "rev-parse", "--is-shallow-repository")
+    }.standardOutput.asText.get().trim()
+
+check(shallowCheckout == "false") {
+    "This checkout is shallow, so the commit count is not the versionCode: check out with " +
+        "actions/checkout's fetch-depth: 0, or run `git fetch --unshallow`."
+}
+
+val gitVersionCode =
+    providers.exec {
+        commandLine("git", "rev-list", "--count", "HEAD")
+    }.standardOutput.asText.get().trim().toInt()
+
 android {
     namespace = "org.stohncoin.wallet"
     compileSdk = 37
@@ -35,8 +54,8 @@ android {
         applicationId = "org.stohncoin.wallet"
         minSdk = 26
         targetSdk = 36
-        versionCode = 30
-        versionName = "0.32"
+        versionCode = gitVersionCode
+        versionName = "0.33"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

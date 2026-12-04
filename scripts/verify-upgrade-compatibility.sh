@@ -130,7 +130,7 @@ if [ "$package" != "$base_package" ]; then
     failed=1
 fi
 if [ "$version_code" -le "$base_code" ]; then
-    echo "versionCode ${version_code} is not greater than the released ${base_code} (${base_name}): the store and the device both refuse this update. Raise versionCode in app/build.gradle.kts." >&2
+    echo "versionCode ${version_code} is not greater than the released ${base_code} (${base_name}): the store and the device both refuse this update. The versionCode is the commit count, so this history does not reach past the release that was recorded." >&2
     failed=1
 fi
 if [ -n "$base_signer" ] && [ "$signer" != "$base_signer" ]; then
