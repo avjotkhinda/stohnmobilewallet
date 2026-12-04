@@ -59,28 +59,11 @@ gradle.rootProject { root ->
                     resolvedConfigurations++
                     def coordinates = "${project.path == ':' ? '' : project.path}:${configuration.name}".toString()
                     try {
-                        // Lenient phase: resolve without throwing so unresolved module dependencies
-                        // (with their causes) are collected instead of being dropped on the floor.
-                        // A partial resolution cannot read as a clean pass: if any dependency is
-                        // left unresolved, fail naming the artifact and its cause.
-                        def lenientUnresolved = []
-                        try {
-                            configuration.resolvedConfiguration.unresolvedModuleDependencies.each { dep ->
-                                lenientUnresolved << "${dep.selector} (${dep.problem})"
-                            }
-                        } catch (Throwable ignored) {
-                            // resolvedConfiguration may be unavailable; the strict pass below
-                            // still carries the answer.
-                        }
-                        if (!lenientUnresolved.isEmpty()) {
-                            lenientUnresolved.each { dep ->
-                                logger.error("resolveEveryConfiguration: ${coordinates} left unresolved: ${dep}")
-                            }
-                            throw new IllegalStateException(
-                                "resolveEveryConfiguration: ${coordinates} left unresolved dependencies: " +
-                                    lenientUnresolved)
-                        }
-                        // Strict: throws rather than dropping what it could not resolve.
+                        // Strict resolution is the only resolution pass: a configuration that
+                        // cannot resolve every artifact fails here, with Gradle's own failure
+                        // (the verification error, the 5xx, the disabled repository) as the
+                        // cause the caller classifies. A lenient probe first would throw
+                        // before this and replace those causes with a synthetic exception.
                         configuration.resolvedConfiguration.resolvedArtifacts.each {
                             resolvedArtifacts++
                             it.file.length()
