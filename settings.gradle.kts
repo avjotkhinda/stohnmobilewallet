@@ -1,14 +1,16 @@
 pluginManagement {
     repositories {
         google()
-        // The metadata job resolves the plugins from an empty cache over the network, and Kotlin's
-        // plugin markers come only from Central and the Gradle Plugin Portal: once the portal's own
-        // retries gave up, the compose plugin marker was reported "not found" (the 0.33 release
-        // run). Ask Google's mirror of Central for those markers first; Central and the portal stay
-        // behind it for the markers only they publish.
+        // The metadata job resolves the plugins from an empty cache over the network, and every
+        // plugin marker of this build that Google does not serve comes from Central and the Gradle
+        // Plugin Portal: the compose marker was reported "not found" once the portal's own retries
+        // gave up, and the detekt marker the same way on the next run. Ask Google's mirror of
+        // Central for both, so no declared plugin needs the portal; it stays behind Central for any
+        // plugin added later that only it publishes.
         maven("https://maven-central.storage-download.googleapis.com/maven2") {
             content {
                 includeGroupByRegex("org\\.jetbrains\\.kotlin.*")
+                includeGroup("io.gitlab.arturbosch.detekt")
             }
         }
         mavenCentral()
