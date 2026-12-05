@@ -236,7 +236,39 @@ class SeedConnectionSelfTestTest {
     }
 
     @Test
-    fun summaryCountsReachableBundledSeedsWhenNoCustomPeerIsSet() = runBlocking {
+    fun mainnetTargetsAddTheFixedPeerWhenNoCustomPeerIsSaved() {
+        val targets = SeedConnectionSelfTest.targets(RuntimeBackend.Network.MAINNET, null)
+
+        assertEquals(SeedConnectionSelfTest.MAINNET_FIXED_SEEDS.size + 1, targets.size)
+        val fixed = targets.last()
+        assertEquals("fixed peer", fixed.label)
+        assertEquals("38.183.46.128", fixed.host)
+        assertEquals(SeedConnectionSelfTest.MAINNET_PORT, fixed.port)
+    }
+
+    @Test
+    fun aSavedCustomPeerKeepsTheFixedPeerOutOfTheProbe() {
+        val targets = SeedConnectionSelfTest.targets(RuntimeBackend.Network.MAINNET, "203.0.113.7:37218")
+
+        assertTrue(targets.none { it.label == "fixed peer" })
+        assertEquals("custom peer", targets.last().label)
+    }
+
+    @Test
+    fun reportNamesTheFixedPeerCoreDialsWithoutACustomPeer() = runBlocking {
+        val report = SeedConnectionSelfTest.run(
+            network = RuntimeBackend.Network.MAINNET,
+            customPeer = null,
+            resolver = { host -> Result.success(listOf(host)) },
+            connector = { _, _, _ -> Result.success(Unit) },
+        )
+
+        assertTrue(report.contains("Fixed peer: 38.183.46.128:${SeedConnectionSelfTest.MAINNET_PORT}"))
+        assertTrue(report.contains("fixed peer: 38.183.46.128:${SeedConnectionSelfTest.MAINNET_PORT}"))
+    }
+
+    @Test
+    fun summaryReportsAReachableFixedPeer() = runBlocking {
         val result = SeedConnectionSelfTest.probe(
             network = RuntimeBackend.Network.MAINNET,
             customPeer = null,
@@ -244,9 +276,29 @@ class SeedConnectionSelfTestTest {
             connector = { _, _, _ -> Result.success(Unit) },
         )
 
+        val address = "38.183.46.128:${SeedConnectionSelfTest.MAINNET_PORT}"
+        val summary = SeedConnectionSelfTest.summary(result)
+        assertTrue(summary.contains("Fixed peer $address is reachable"))
+        assertTrue(summary.contains("restart the node"))
+    }
+
+    @Test
+    fun summaryExplainsAnUnreachableFixedPeerAndStillCountsSeeds() = runBlocking {
+        val result = SeedConnectionSelfTest.probe(
+            network = RuntimeBackend.Network.MAINNET,
+            customPeer = null,
+            resolver = { host -> Result.success(listOf(host)) },
+            connector = { host, _, _ ->
+                if (host == "38.183.46.128") Result.failure(java.net.ConnectException("Connection refused"))
+                else Result.success(Unit)
+            },
+        )
+
         val seeds = SeedConnectionSelfTest.MAINNET_FIXED_SEEDS.size
         val summary = SeedConnectionSelfTest.summary(result)
-        assertTrue(summary.contains("$seeds of $seeds bundled seeds responded"))
+        assertTrue(summary.contains("Fixed peer 38.183.46.128:${SeedConnectionSelfTest.MAINNET_PORT} refused the connection"))
+        assertTrue(summary.contains("Bundled seeds: $seeds of $seeds responded"))
+        assertTrue(summary.contains("Set a custom peer"))
     }
 
     @Test

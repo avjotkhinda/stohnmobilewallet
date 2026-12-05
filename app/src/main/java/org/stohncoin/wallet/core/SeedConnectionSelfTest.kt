@@ -24,6 +24,7 @@ object SeedConnectionSelfTest {
     const val CONNECT_TIMEOUT_MILLIS = 4000
 
     private const val CUSTOM_PEER_LABEL = "custom peer"
+    private const val FIXED_PEER_LABEL = "fixed peer"
 
     /**
      * Mainnet bundled fixed seed IPs from Stohn Core v26.x `chainparamsseeds.h`. Mainnet has no
@@ -72,7 +73,15 @@ object SeedConnectionSelfTest {
         if (network == RuntimeBackend.Network.MAINNET) {
             MAINNET_FIXED_SEEDS.forEach { list += Target(it, port, "bundled fixed seed") }
         }
-        parsePeer(customPeer, port)?.let { (host, peerPort) ->
+        val custom = parsePeer(customPeer, port)
+        // Core dials the app's fixed peer unless a saved custom peer replaces it, so a node stuck
+        // at 0 peers has to test that address too; a saved peer already took its place.
+        if (custom == null) {
+            RuntimeBackend.fixedPeer(network)?.let { fixed ->
+                parsePeer(fixed, port)?.let { (host, peerPort) -> list += Target(host, peerPort, FIXED_PEER_LABEL) }
+            }
+        }
+        custom?.let { (host, peerPort) ->
             list += Target(host, peerPort, CUSTOM_PEER_LABEL)
         }
         return list
@@ -175,7 +184,7 @@ object SeedConnectionSelfTest {
         appendLine("Default port: ${defaultPort(result.network)}")
         when (result.network) {
             RuntimeBackend.Network.MAINNET ->
-                appendLine("Mainnet has no DNS seed domains; testing bundled fixed seeds (Stohn Core v26.x).")
+                appendLine("Mainnet has no DNS seed domains; testing the app's fixed peer and bundled fixed seeds (Stohn Core v26.x).")
             RuntimeBackend.Network.TESTNET ->
                 appendLine("Testnet has no DNS or fixed seeds configured in Stohn Core; it stays at 0 peers unless a custom peer is reachable.")
         }
@@ -184,6 +193,9 @@ object SeedConnectionSelfTest {
             appendLine("Custom peer: none")
         } else {
             appendLine("Custom peer: $custom")
+        }
+        result.targets.firstOrNull { it.target.label == FIXED_PEER_LABEL }?.let { fixed ->
+            appendLine("Fixed peer: ${fixed.target.host}:${fixed.target.port} (dialled by Core when no custom peer is saved)")
         }
         if (result.targets.isEmpty()) {
             appendLine("No seed or peer targets to probe for this network.")
@@ -224,7 +236,8 @@ object SeedConnectionSelfTest {
             return "${result.network.label} has no bundled seeds to test. Set a custom peer, then run the test again."
         }
         val custom = result.targets.firstOrNull { it.target.label == CUSTOM_PEER_LABEL }
-        val seeds = result.targets.filter { it.target.label != CUSTOM_PEER_LABEL }
+        val fixed = result.targets.firstOrNull { it.target.label == FIXED_PEER_LABEL }
+        val seeds = result.targets.filter { it.target.label != CUSTOM_PEER_LABEL && it.target.label != FIXED_PEER_LABEL }
         if (custom != null) {
             val address = "${custom.target.host}:${custom.target.port}"
             val message = when (custom.outcome()) {
@@ -241,6 +254,24 @@ object SeedConnectionSelfTest {
             }
             if (custom.outcome() == Outcome.REACHABLE || seeds.isEmpty()) return message
             return "$message Bundled seeds: ${seeds.count { it.outcome() == Outcome.REACHABLE }} of ${seeds.size} responded."
+        }
+        if (fixed != null) {
+            val address = "${fixed.target.host}:${fixed.target.port}"
+            val message = when (fixed.outcome()) {
+                Outcome.REACHABLE ->
+                    "Fixed peer $address is reachable. Stohn Core connects on its next retry; restart the node if it stays at 0 peers."
+                Outcome.DNS_FAILED ->
+                    "Could not resolve ${fixed.target.host} (DNS lookup failed). Check the name or use an IP address."
+                Outcome.TIMEOUT ->
+                    "Fixed peer $address timed out. It may be offline, or this network blocks the port."
+                Outcome.REFUSED ->
+                    "Fixed peer $address refused the connection. Check the port (default ${defaultPort(result.network)})."
+                Outcome.UNREACHABLE ->
+                    "Fixed peer $address is unreachable${fixed.firstError()?.let { ": $it" }.orEmpty()}."
+            }
+            if (fixed.outcome() == Outcome.REACHABLE || seeds.isEmpty()) return message
+            val seedsLine = "Bundled seeds: ${seeds.count { it.outcome() == Outcome.REACHABLE }} of ${seeds.size} responded."
+            return "$message $seedsLine Set a custom peer if the node stays at 0 peers."
         }
         val reachable = seeds.count { it.outcome() == Outcome.REACHABLE }
         if (reachable > 0) {
@@ -282,7 +313,7 @@ object SeedConnectionSelfTest {
         if (result.targets.isEmpty()) return
         out.appendLine("Summary: review DNS and TCP results above.")
         if (result.network == RuntimeBackend.Network.MAINNET) {
-            out.appendLine("If all bundled fixed seeds fail by TCP, the seeds may be stale or unreachable from this network; set a reachable custom mainnet peer.")
+            out.appendLine("If the fixed peer and all bundled fixed seeds fail by TCP, the addresses may be stale or unreachable from this network; set a reachable custom mainnet peer.")
         } else {
             out.appendLine("If the custom peer fails, verify the host/port is a reachable Stohn testnet node from this network.")
         }
