@@ -42,7 +42,16 @@ log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/resolve-every-configuration.log"
 # would spend three resolutions on an artifact that does not exist. This is the same distinction
 # Gradle's NetworkingIssueVerifier draws when deciding to retry in-process. Kept identical to the copy
 # in verify-metadata-minimal.sh, since both resolutions fail in the same ways.
-network_failure='Read timed out|connect timed out|Connection (reset|refused)|Remote host terminated|SSLException|unexpected end of stream|Received status code 5[0-9][0-9]|Received status code 429|Temporary failure in name resolution|Network is unreachable|is disabled due to earlier error'
+#
+# The plugin-marker cause is the one artifact-shaped line in the list, and it is here because at default
+# logging it is the only failure that does not say which kind of failure it was: a Gradle Plugin Portal
+# 429, a repository Gradle disabled and a mirror blip all print the same "could not resolve plugin
+# artifact" as an unpublished marker, with no status code anywhere in the log. That is how three
+# metadata runs went red on a marker the live repositories do serve (a missing jar, then the Kotlin
+# Compose marker, then detekt's). A marker that really is unpublished fails all three attempts, and this
+# exits with the last attempt's status, so the retry can only turn a blip green: it never skips the pin
+# check above and can never make a missing marker resolve.
+network_failure='Read timed out|connect timed out|Connection (reset|refused)|Remote host terminated|SSLException|unexpected end of stream|Received status code 5[0-9][0-9]|Received status code 429|Temporary failure in name resolution|Network is unreachable|is disabled due to earlier error|could not resolve plugin artifact'
 
 for ((attempt = 1; attempt <= attempts; attempt++)); do
   echo "::group::resolveEveryConfiguration (attempt $attempt of $attempts)"

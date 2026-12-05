@@ -70,8 +70,12 @@ fi
 # so the disabled state does not carry over, and it matches the same network causes
 # resolve-every-configuration.sh does.
 # Cause lines only: a genuine 404 also prints "Could not GET '...'", so matching the request would
-# retry an artifact that does not exist. Identical to the copy in resolve-every-configuration.sh.
-transient='Read timed out|connect timed out|Connection (reset|refused)|Remote host terminated|SSLException|unexpected end of stream|is disabled due to earlier error|Received status code 5[0-9][0-9]|Received status code 429|Temporary failure in name resolution|Network is unreachable'
+# retry an artifact that does not exist. The one artifact-shaped cause is the plugin marker below: at
+# default logging a Portal blip, a disabled repository and an unpublished marker all read as "could
+# not resolve plugin artifact" with no status code in the log, so it is worth the fresh attempt, and one
+# that is really unpublished fails all three and is still reported red. Identical to the copy in
+# resolve-every-configuration.sh.
+transient='Read timed out|connect timed out|Connection (reset|refused)|Remote host terminated|SSLException|unexpected end of stream|is disabled due to earlier error|Received status code 5[0-9][0-9]|Received status code 429|Temporary failure in name resolution|Network is unreachable|could not resolve plugin artifact'
 resolution_log="$work/resolution.log"
 
 status=1
