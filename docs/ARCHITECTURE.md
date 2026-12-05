@@ -46,8 +46,8 @@ New artifacts require a **new pin**; there is no silent swap path. The runtime-u
 
 Stohn Core's testnet chain parameters clear both its DNS seeds and fixed seeds, so a fresh testnet node has no bootstrap peer and normally shows **0 peers**. That is a property of the Stohn network, not an app fault.
 
-- **Mainnet** uses DNS discovery only (`dnsseed=1`, `discover=1`) with no peer IPs bundled in the app. If it stays at 0 peers, Core's seeds may be stale; supply a reachable peer manually.
-- **Optional peer**: open **Node Status**, tap **Set custom peer**, and enter `host` or `host:port` (bracket literal IPv6 addresses, e.g. `[2001:db8::1]:37218`). Save with a blank field to clear it. The value is stored per network for the active chain, passed to Core as `-addnode=<peer>`, and a running node restarts to apply the change.
+- **Mainnet** has no DNS seed domains, so Core bootstraps from its bundled fixed seeds plus the app's own fixed peer `38.183.46.128`, passed as `-addnode` on every start (Core applies the default mainnet port). That peer is always offered, never instead of the others: Core's seeds stay enabled and a saved custom peer is passed as a second `-addnode`, so a fixed node that is unreachable still leaves other peers to connect to. Core dials them concurrently and retries, so there is no strict attempt order to configure. If the node stays at 0 peers, those seeds may be stale; supply a reachable peer manually.
+- **Optional peer**: open **Node Status**, tap **Set custom peer**, and enter `host` or `host:port` (bracket literal IPv6 addresses, e.g. `[2001:db8::1]:37218`). Save with a blank field to clear a saved peer; the fixed mainnet peer keeps being passed either way. The value is stored per network for the active chain, passed to Core as `-addnode=<peer>`, and a running node restarts to apply the change.
 - **Testnet** remains at 0 peers until a reachable testnet peer is entered this way.
 
 Connection and DNS failures are captured in **Settings → Node diagnostics** under the Core output section (`core_output.log`).

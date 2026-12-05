@@ -121,10 +121,26 @@ interface RuntimeBackend {
         /** The node data directory, shared with the controller so both sides measure the same tree. */
         fun dataDirectory(context: Context): File = File(File(context.filesDir, "fullmode"), "stohn-data")
 
+        /**
+         * The operator's own mainnet node, dialled as `-addnode` whenever no custom peer is saved.
+         * The address is fixed on purpose: this build is meant to talk to that node.
+         */
+        const val FIXED_MAINNET_PEER = "38.183.46.128"
+
+        /** The bundled fixed peer for [network], or null on a network that bundles none. */
+        fun fixedPeer(network: Network): String? =
+            if (network == Network.MAINNET) FIXED_MAINNET_PEER else null
+
         /** Network selection plus the optional user-supplied peer. */
         fun networkArguments(network: Network, peer: String? = null): List<String> = buildList {
             network.cliFlag()?.let(::add)
-            TestnetPeer.normalizedOrNull(peer)?.let { add("-addnode=$it") }
+            val saved = TestnetPeer.normalizedOrNull(peer)
+            val fixed = fixedPeer(network)
+            // The fixed node is offered on every start. It does not replace Core's bundled seeds
+            // or a saved peer, so a fixed node that is down still leaves the run with other peers
+            // to connect to; Core dials all of them and keeps retrying.
+            fixed?.let { add("-addnode=$it") }
+            saved?.takeIf { it != fixed }?.let { add("-addnode=$it") }
         }
 
         /**

@@ -22,10 +22,9 @@ class RuntimeBackendNetworkTest {
     }
 
     @Test
-    fun mainnetArgumentsAddNoPeers() {
+    fun mainnetArgumentsAddTheFixedPeer() {
         val args = RuntimeBackend.networkArguments(RuntimeBackend.Network.MAINNET)
-        assertTrue(args.isEmpty())
-        assertTrue(args.none { it.startsWith("-addnode=") })
+        assertEquals(listOf("-addnode=38.183.46.128"), args)
     }
 
     @Test

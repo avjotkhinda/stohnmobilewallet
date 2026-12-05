@@ -94,6 +94,23 @@ class NodeStatusPageTest {
     }
 
     @Test
+    fun theFixedMainnetPeerIsNamedWhenNoCustomPeerIsSaved() {
+        render(peers = { 1 }, network = RuntimeBackend.Network.MAINNET)
+
+        compose.onNodeWithText("Fixed peer").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("38.183.46.128").assertExists()
+    }
+
+    @Test
+    fun aSavedCustomPeerIsListedBeneathTheFixedPeer() {
+        render(peers = { 1 }, network = RuntimeBackend.Network.MAINNET, savedPeer = "node.example.org:37218")
+
+        // Both are passed to Core, so both stay on the screen.
+        compose.onNodeWithText("Fixed peer").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("node.example.org:37218").assertExists()
+    }
+
+    @Test
     fun peersCardExplainsAnEmptyPeerList() {
         render(peers = { 0 })
 

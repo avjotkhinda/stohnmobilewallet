@@ -233,6 +233,11 @@ fun NodeStatusPage(
                         else -> activeCustomPeer
                     }
                 )
+                // Dialled on every mainnet start, with or without a saved peer, so it is named
+                // here rather than showing up as an unexplained extra connection.
+                RuntimeBackend.fixedPeer(network)?.let { fixed ->
+                    NodeFact("Fixed peer", fixed)
+                }
                 // The one control for setting or replacing the peer; the label says which. A second
                 // button in the warning below would open this same dialog and split the user's choice.
                 TextButton(onClick = { dialogs.openPeer(activeCustomPeer) }) {
@@ -390,7 +395,7 @@ internal fun CustomPeerDialogBody(network: RuntimeBackend.Network, state: Custom
             if (network == RuntimeBackend.Network.TESTNET) {
                 "Stohn Core's testnet has no DNS or fixed seeds, so it stays at 0 peers unless you supply one. Enter a reachable testnet node as host or host:port. Leave blank to clear it."
             } else {
-                "Stohn mainnet has no DNS seeds and its bundled fixed seeds may be stale. If the node stays at 0 peers, enter a reachable mainnet node as host or host:port. Leave blank to clear it."
+                "Stohn mainnet has no DNS seeds: Core dials this build's fixed peer ${RuntimeBackend.FIXED_MAINNET_PEER} plus its bundled seeds. If the node stays at 0 peers, enter a reachable mainnet node as host or host:port. Leave blank to fall back to the fixed peer."
             },
             color = DarkMuted,
             fontSize = 11.sp

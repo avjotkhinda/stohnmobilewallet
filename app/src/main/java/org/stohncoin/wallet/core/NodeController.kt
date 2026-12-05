@@ -478,6 +478,7 @@ class NodeController private constructor(context: Context) : SendGateway {
     /** The custom peer for the currently selected network, if any. */
     fun peer(): String? = if (activeNetwork == RuntimeBackend.Network.TESTNET) testnetPeer() else mainnetPeer()
 
+
     /**
      * Records the peer a run starts without. Called from [startCoreFromService] before Core is
      * launched, so every call belongs to one run and replaces the last record, including with null
