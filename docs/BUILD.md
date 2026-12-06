@@ -35,6 +35,7 @@ The `android-build` GitHub Actions workflow runs on every push to `main` and eve
    - Pinned actions on a supported Node.js runtime (`tools/verify-action-runtimes.sh`)
    - Docs name scripts, workflows and steps that exist (`tools/verify-doc-names.sh`)
    - The two transient-failure retry lists still agree (`tools/verify-transient-regex.sh`)
+   - Both retry lists still match the plugin-marker wording Gradle prints, and the wrapper's Gradle version is the one that wording was captured on (`tools/verify-plugin-marker-retry.sh`)
    - Both schedule scripts against a stub `gh` (`tools/verify-schedule-watch-errors.sh`)
    - Restore path cross-check against the wallet-migration script (`scripts/verify-restore-path.sh`)
    - APK sidecar check (`tools/verify-apk-sidecars.sh`, which passes with no sidecars present because `artifacts/` is untracked)

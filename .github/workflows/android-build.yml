@@ -64,6 +64,12 @@ jobs:
       # the copies equal, so a cause added to one side would retry differently in each.
       - name: Check the two transient-failure retry lists agree
         run: bash tools/verify-transient-regex.sh
+      # Agreeing is not enough: both lists match a cause line, so a Gradle upgrade that rewords
+      # the plugin-marker failure would leave the new retry matching nothing. This compares them
+      # with the wording recorded from the runs that reddened this job, and with the wrapper's
+      # Gradle version, so an upgrade has to re-capture it.
+      - name: Check the plugin-marker retry still matches Gradle's wording
+        run: bash tools/verify-plugin-marker-retry.sh
       # Both schedule scripts are exercised against a stub gh: an API error has to read as "could not
       # check", not as a disabled schedule or a traceback.
       - name: Check a failed API call is reported as unchecked, not as a disabled schedule
