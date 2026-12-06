@@ -83,6 +83,7 @@
 ./app/src/test/java/org/stohncoin/wallet/core/SeedConnectionSelfTestTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/SyncProgressTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/AppVersionSingleSourceTest.kt
+./app/src/test/java/org/stohncoin/wallet/runtime/CoreConfigTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/KeyExportGuardTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/NativeLaunchTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/RuntimeBackendNetworkTest.kt

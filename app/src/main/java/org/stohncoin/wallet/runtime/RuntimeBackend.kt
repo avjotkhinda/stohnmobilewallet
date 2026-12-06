@@ -154,7 +154,15 @@ interface RuntimeBackend {
             return "Skipping saved ${network.label} peer that is no longer valid: $peer"
         }
 
-        /** Core's configuration: loopback-only RPC, single instance, no daemon fork. */
+        /**
+         * Core's configuration: loopback-only RPC, single instance, no daemon fork.
+         *
+         * `rpcbind` is one of Core's network-only options. Left at the top level it applies to
+         * mainnet alone, and Core refuses to start on `-testnet` with "Config setting for
+         * -rpcbind only applied on test network when in [test] section." — which is what broke
+         * every testnet start. Each network's section carries the bind instead, so RPC stays
+         * loopback-only on both chains.
+         */
         fun coreConfig() = """
             server=1
             daemon=0
@@ -162,9 +170,15 @@ interface RuntimeBackend {
             dnsseed=1
             discover=1
             txindex=1
-            rpcbind=127.0.0.1
             rpcallowip=127.0.0.1
             # RPC port is chosen randomly per start and passed with -rpcport on the CLI.
+            # rpcbind is network-only, so it belongs under each network, never at the top.
+
+            [main]
+            rpcbind=127.0.0.1
+
+            [test]
+            rpcbind=127.0.0.1
         """.trimIndent()
 
         /** Binds loopback port 0 so the kernel picks a free private port, then releases it for Core. */

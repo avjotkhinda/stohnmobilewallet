@@ -1,0 +1,47 @@
+package org.stohncoin.wallet.runtime
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The generated stohn.conf.
+ *
+ * Core treats `rpcbind` — with addnode, connect, port, bind, rpcport and wallet — as a
+ * network-only option: a value at the top level belongs to mainnet, and a `-testnet` start then
+ * dies with
+ *
+ *     Error: Config setting for -rpcbind only applied on test network when in [test] section.
+ *
+ * That is the line the node screen showed, and it is why every testnet start failed, so the file
+ * is pinned here instead of being left to whatever a future edit does to it.
+ */
+class CoreConfigTest {
+    private val config = RuntimeBackend.coreConfig()
+    private val networkOnly = setOf("addnode", "connect", "port", "bind", "rpcport", "rpcbind", "wallet")
+
+    @Test
+    fun noNetworkOnlyOptionSitsAboveTheSections() {
+        val aboveSections = config.substringBefore("[main]").lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .map { it.substringBefore('=').trim() }
+        val offenders = aboveSections.filter { it in networkOnly }
+
+        assertEquals("network-only options must sit under a network section: $offenders", emptyList<String>(), offenders)
+    }
+
+    @Test
+    fun eachNetworkBindsRpcToLoopback() {
+        assertTrue(config.contains("[main]\nrpcbind=127.0.0.1"))
+        assertTrue(config.contains("[test]\nrpcbind=127.0.0.1"))
+    }
+
+    @Test
+    fun sharedSettingsStayAboveTheSections() {
+        val shared = config.substringBefore("[main]").lines().map { it.trim() }
+
+        listOf("server=1", "daemon=0", "listen=1", "dnsseed=1", "discover=1", "txindex=1", "rpcallowip=127.0.0.1")
+            .forEach { setting -> assertTrue("$setting must stay shared", setting in shared) }
+    }
+}

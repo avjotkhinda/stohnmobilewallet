@@ -104,14 +104,27 @@ class EmbeddedLinuxRuntime(private val context: Context, private val pruneMiB: I
         }.start()
     }
 
+    /**
+     * Stops the Core this backend launched.
+     *
+     * PRoot runs Core as a traced child, and killing the launcher does not take Core with it: an
+     * orphan keeps the data directory lock, so the next start dies with "Cannot obtain a lock on
+     * data directory /home/stohn/.stohn. Stohn Core is probably already running." — which is what
+     * a network switch used to leave behind. Core is asked to shut down on its own while its RPC
+     * still answers, and the launcher is only destroyed when it will not. A run cancelled before
+     * RPC opened has nothing to ask and falls straight through to the destroy.
+     */
     override suspend fun stop() = withContext(Dispatchers.IO) {
         val p = process
         process = null
         if (p != null) {
-            p.destroy()
-            if (!p.waitFor(3, TimeUnit.SECONDS)) {
-                p.destroyForcibly()
-                p.waitFor(2, TimeUnit.SECONDS)
+            runCatching { LocalRpc(dataDir, rpcPort).voidResult("stop") }
+            if (!p.waitFor(5, TimeUnit.SECONDS)) {
+                p.destroy()
+                if (!p.waitFor(3, TimeUnit.SECONDS)) {
+                    p.destroyForcibly()
+                    p.waitFor(2, TimeUnit.SECONDS)
+                }
             }
         }
     }
