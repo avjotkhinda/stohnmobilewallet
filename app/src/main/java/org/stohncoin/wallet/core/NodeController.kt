@@ -26,6 +26,7 @@ import org.stohncoin.wallet.runtime.RuntimeBackend
 import org.stohncoin.wallet.runtime.RuntimeBackendFactory
 import org.stohncoin.wallet.runtime.RuntimeInstaller
 import org.stohncoin.wallet.runtime.RuntimeManifest
+import org.stohncoin.wallet.runtime.StaleCore
 import org.stohncoin.wallet.runtime.TestnetPeer
 import org.stohncoin.wallet.wallet.BackupManifest
 import org.stohncoin.wallet.wallet.CoreWalletMigration
@@ -65,6 +66,9 @@ class NodeController private constructor(context: Context) : SendGateway {
 
     /** The peer one Core run was launched without, and the network that run belongs to. */
     private data class SkippedPeer(val network: Network, val peer: String)
+
+    /** Core exited because another Core still holds the data directory lock. */
+    private class DataDirectoryLocked(message: String) : IllegalStateException(message)
 
     data class State(
         val status: Status = Status.STOPPED,
@@ -124,7 +128,7 @@ class NodeController private constructor(context: Context) : SendGateway {
                     started.start()
                     backend = started
                     logDiagnostic("startCoreFromService", "backend created on ${activeNetwork.name}")
-                    waitForRpc(started)
+                    waitForRpcWithLockRecovery(started)
                     restoreWallet(started)
                     poll(started)
                 } catch (c: CancellationException) {
@@ -158,8 +162,9 @@ class NodeController private constructor(context: Context) : SendGateway {
      * start and longer still on a slow device, so a fixed 30 seconds used to kill a node that was
      * still starting. The wait now follows the process instead of only the clock: a Core that exited
      * is reported at once, and a Core that is still running is given [RPC_READY_TIMEOUT_MILLIS].
-     * The failure names Core's own last output, because "RPC did not become ready" alone says
-     * nothing about why.
+     * The failure names what this run's Core printed, because "RPC did not become ready" alone
+     * says nothing about why. Earlier runs share the same log file, and quoting its tail used to
+     * bury the cause under a previous run's wallet loading, so only this run's lines are quoted.
      */
     private suspend fun waitForRpc(b: RuntimeBackend) {
         val deadline = System.currentTimeMillis() + RPC_READY_TIMEOUT_MILLIS
@@ -175,10 +180,42 @@ class NodeController private constructor(context: Context) : SendGateway {
             delay(RPC_READY_POLL_MILLIS)
         }
         val alive = b.isAlive
-        val output = CoreLog.tail(appContext, RPC_FAILURE_OUTPUT_BYTES)
+        val output = CoreLog.tailSinceRunStart(appContext, RPC_FAILURE_OUTPUT_BYTES)
         val message = rpcNotReadyMessage(alive, output)
         logDiagnostic("waitForRpc", message)
+        if (isDataDirectoryLockFailure(alive, output)) throw DataDirectoryLocked(message)
         error(message)
+    }
+
+    /** The spellings of this app's data directory a Core of this runtime is started with. */
+    private fun staleCoreDataDirectories(b: RuntimeBackend): Set<String> =
+        setOf(b.dataDir.absolutePath, b.coreDataDir())
+
+    /**
+     * Waits for [b]'s RPC, clearing a data directory lock and retrying the start once.
+     *
+     * A lock failure means a Core from an earlier run is still alive: it owns the lock, no launcher
+     * tracks it any more, and left alone it keeps the node in ERROR until the app is force-stopped.
+     * The stale Core is stopped first, because retrying while it lives would only fail again.
+     * Anything else about the failure is reported exactly as it was.
+     */
+    internal suspend fun waitForRpcWithLockRecovery(
+        b: RuntimeBackend,
+        stopStaleCores: suspend (Set<String>) -> StaleCore.Outcome = { StaleCore.stopStaleCores(it) }
+    ) {
+        try {
+            waitForRpc(b)
+        } catch (locked: DataDirectoryLocked) {
+            logDiagnostic(
+                "startCoreFromService",
+                "core reports the data directory is locked; stopping the stale Core and retrying once"
+            )
+            val outcome = stopStaleCores(staleCoreDataDirectories(b))
+            logDiagnostic("startCoreFromService", staleCoreRecoveryMessage(outcome))
+            if (!outcome.exited) throw locked
+            b.start()
+            waitForRpc(b)
+        }
     }
 
     internal suspend fun restoreWallet(b: RuntimeBackend) {
@@ -654,6 +691,9 @@ class NodeController private constructor(context: Context) : SendGateway {
         private const val DIAGNOSTICS_FILE = "node_diagnostics.log"
         // Long enough for a cold start that has to load and verify its chain index on a slow device.
         private const val RPC_READY_TIMEOUT_MILLIS = 120_000L
+        // Core's own line when another Core still owns the data directory: the one start failure
+        // the app can clear by itself.
+        private const val DATADIR_LOCK_FAILURE = "Cannot obtain a lock on data directory"
         private const val RPC_READY_POLL_MILLIS = 500L
         private const val RPC_FAILURE_OUTPUT_BYTES = 4096
         private const val RPC_FAILURE_OUTPUT_CHARS = 1500
@@ -691,6 +731,37 @@ class NodeController private constructor(context: Context) : SendGateway {
          * exited or was still initializing, then quotes what Core itself printed, which is the only
          * description of the cause that exists.
          */
+        /**
+         * True when Core exited because another Core still holds the data directory lock, which is
+         * the one start failure the app can clear without the user force-stopping it.
+         */
+        internal fun isDataDirectoryLockFailure(alive: Boolean, output: String): Boolean =
+            !alive && output.contains(DATADIR_LOCK_FAILURE)
+
+        /**
+         * What the lock recovery did, for the node diagnostics: the pids it signalled, the ones
+         * that needed SIGKILL, and whether any of them was still alive afterwards. The recovery
+         * fires rarely, so the log has to say what it actually did on the run it fired.
+         */
+        internal fun staleCoreRecoveryMessage(outcome: StaleCore.Outcome): String = buildString {
+            if (!outcome.found) {
+                append("data directory lock recovery: no stale Core process was found")
+                return@buildString
+            }
+            append("data directory lock recovery: SIGTERM to pids ")
+            append(outcome.pids.joinToString(", "))
+            if (outcome.forced.isNotEmpty()) {
+                append("; SIGKILL to pids ")
+                append(outcome.forced.joinToString(", "))
+            }
+            if (outcome.exited) {
+                append("; all exited, so the lock is free")
+            } else {
+                append("; still alive: ")
+                append(outcome.survivors.joinToString(", "))
+            }
+        }
+
         internal fun rpcNotReadyMessage(alive: Boolean, output: String): String = buildString {
             append("Stohn Core RPC did not become ready")
             append(if (alive) " while Core was still starting" else "; Core exited")

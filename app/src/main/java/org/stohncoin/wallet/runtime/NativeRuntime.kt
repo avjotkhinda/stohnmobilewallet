@@ -35,6 +35,7 @@ class NativeRuntime(
     override val dataDir: File = RuntimeBackend.dataDirectory(context)
     private val conf = File(dataDir, "stohn.conf")
     private var process: Process? = null
+    private var reader: Thread? = null
     override val isAlive: Boolean get() = process?.isAlive == true
 
     @Volatile
@@ -62,19 +63,24 @@ class NativeRuntime(
             network = network,
             testnetPeer = testnetPeer
         )
-        process = ProcessBuilder(command).apply {
+        // Only this run's output may be quoted if RPC never opens, so the shared log is marked.
+        CoreLog.beginRun(context)
+        val launched = ProcessBuilder(command).apply {
             // The daemon links the shared libraries shipped beside it in nativeLibraryDir.
             environment()["LD_LIBRARY_PATH"] = nativeDir.absolutePath
         }.redirectErrorStream(true).start()
-        // Drain Core output so a full pipe can never stall the node.
-        Thread {
+        process = launched
+        // Drain Core output so a full pipe can never stall the node. The stream is taken from the
+        // process this start launched rather than from [process], so a stop that clears the field
+        // cannot leave the pipe undrained.
+        reader = Thread {
             try {
-                process?.inputStream?.bufferedReader()?.use { reader ->
-                    reader.forEachLine { CoreLog.append(context, it) }
+                launched.inputStream.bufferedReader().use { lines ->
+                    lines.forEachLine { CoreLog.append(context, it) }
                 }
             } catch (_: Throwable) {
             }
-        }.start()
+        }.apply { start() }
     }
 
     override suspend fun stop() = withContext(Dispatchers.IO) {
@@ -87,6 +93,10 @@ class NativeRuntime(
                 p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
             }
         }
+        // Core's last lines are written by the drain thread. Waiting for it here keeps them with
+        // this run: a line appended after the next run's marker would be quoted as that run's.
+        reader?.let { thread -> runCatching { thread.join(READER_JOIN_MILLIS) } }
+        reader = null
     }
 
     override fun runWalletTool(
@@ -199,3 +209,6 @@ object NativeLaunch {
     fun coreArguments(conf: String, dataDir: String, rpcPort: Int, pruneMiB: Int, testnet: Boolean): List<String> =
         coreArguments(conf, dataDir, rpcPort, pruneMiB, if (testnet) RuntimeBackend.Network.TESTNET else RuntimeBackend.Network.MAINNET)
 }
+
+/** How long a stop waits for the drain thread to write Core's last lines. */
+private const val READER_JOIN_MILLIS = 1_000L

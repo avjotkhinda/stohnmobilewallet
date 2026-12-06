@@ -13,7 +13,19 @@ object CoreLog {
     const val FILE_NAME = "core_output.log"
     const val ROTATED_FILE_NAME = "core_output.log.1"
     const val MAX_BYTES = 256L * 1024L
+
+    /** Marks where a run began in the shared log, so a failure can quote only that run. */
+    private const val RUN_MARKER = "=== Stohn Core run started ==="
+
     private val lock = Any()
+
+    /**
+     * Marks the start of a Core run.
+     *
+     * Every run appends to one file, so a failed start that quoted the log's tail reported the
+     * previous run's wallet loading instead of whatever stopped this one.
+     */
+    fun beginRun(context: Context) = append(context, RUN_MARKER)
 
     /**
      * The most recent [maxBytes] of Core's own output, including the rotated file.
@@ -36,6 +48,18 @@ object CoreLog {
         } catch (_: Throwable) {
             ""
         }
+    }
+
+    /**
+     * The most recent [maxBytes] of the current run's output: what Core printed after the last
+     * [beginRun] marker. A run that wrote more than [maxBytes] has already pushed its marker out of
+     * the window, and then the whole tail belongs to this run, so it is returned as it is.
+     */
+    fun tailSinceRunStart(context: Context, maxBytes: Int = 4096): String {
+        val tail = tail(context, maxBytes)
+        val marker = tail.lastIndexOf(RUN_MARKER)
+        if (marker < 0) return tail
+        return tail.substring(marker + RUN_MARKER.length).trimStart('\r', '\n')
     }
 
     private fun readTail(file: File, maxBytes: Long): ByteArray {

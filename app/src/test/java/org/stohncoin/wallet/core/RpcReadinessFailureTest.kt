@@ -80,6 +80,36 @@ class RpcReadinessFailureTest {
     }
 
     @Test
+    fun currentRunTailQuotesOnlyTheRunThatStartedLast() {
+        coreFile().writeText("2026-12-06 20:48:37 [stohn-wallet] Wallet completed loading in 1553ms\n")
+        CoreLog.beginRun(context)
+        CoreLog.append(context, "Error: Config setting for -rpcbind only applied on test network when in [test] section.")
+
+        val tail = CoreLog.tailSinceRunStart(context, 4096)
+
+        assertFalse("an earlier run's wallet loading stays out", tail.contains("Wallet completed loading"))
+        assertTrue(tail.contains("Config setting for -rpcbind"))
+    }
+
+    @Test
+    fun currentRunTailIsEmptyWhenTheRunPrintedNothing() {
+        CoreLog.beginRun(context)
+
+        assertEquals("", CoreLog.tailSinceRunStart(context, 4096))
+    }
+
+    @Test
+    fun currentRunTailKeepsTheNewestBytesWhenTheMarkerScrolledAway() {
+        CoreLog.beginRun(context)
+        CoreLog.append(context, "b".repeat(100) + "the end")
+
+        val tail = CoreLog.tailSinceRunStart(context, 16)
+
+        assertEquals(16, tail.length)
+        assertTrue(tail.contains("the end"))
+    }
+
+    @Test
     fun tailIsEmptyWhenCoreNeverRan() {
         assertEquals("", CoreLog.tail(context, 4096))
     }

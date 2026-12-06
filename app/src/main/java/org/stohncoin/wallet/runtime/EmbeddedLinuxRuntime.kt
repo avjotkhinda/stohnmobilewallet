@@ -24,6 +24,7 @@ class EmbeddedLinuxRuntime(private val context: Context, private val pruneMiB: I
     override val dataDir: File = RuntimeBackend.dataDirectory(context)
     private val conf = File(dataDir, "stohn.conf")
     private var process: Process? = null
+    private var reader: Thread? = null
     override val isAlive: Boolean get() = process?.isAlive == true
     // RPC listens on a fresh random loopback port for every start so another app on the
     // device cannot pre-bind a fixed, publicly known port. A caller (or attacker) that wins
@@ -39,7 +40,9 @@ class EmbeddedLinuxRuntime(private val context: Context, private val pruneMiB: I
     private val dnsConfig = File(dataDir, "resolv.conf")
 
     /** The data directory is bound into the chroot at a fixed path, so that is the path Core sees. */
-    override fun corePath(file: File): String = "/home/stohn/.stohn/${file.name}"
+    override fun corePath(file: File): String = "$CHROOT_DATA_DIR/${file.name}"
+
+    override fun coreDataDir(): String = CHROOT_DATA_DIR
 
     override suspend fun start() = withContext(Dispatchers.IO) {
         root.mkdirs(); runtime.mkdirs(); dataDir.mkdirs()
@@ -65,7 +68,9 @@ class EmbeddedLinuxRuntime(private val context: Context, private val pruneMiB: I
         // PRoot unpacks its loader into PROOT_TMP_DIR on every run, so it gets a directory of its
         // own and leftover copies can be deleted without touching other cache entries.
         val tmp = RuntimeTemp.prepare(context.cacheDir)
-                process = try {
+        // Only this run's output may be quoted if RPC never opens, so the shared log is marked.
+        CoreLog.beginRun(context)
+        val launched = try {
             ProcessBuilder(
                 listOf(
                     proot.absolutePath,
@@ -92,16 +97,19 @@ class EmbeddedLinuxRuntime(private val context: Context, private val pruneMiB: I
             RuntimeTemp.purge(context.cacheDir)
             throw failure
         }
-                // Drain Core output so a full pipe can never stall the node. Closing the process
-        // interrupts this read, which must not surface as an uncaught exception.
-        Thread {
+        process = launched
+        // Drain Core output so a full pipe can never stall the node. The stream is taken from the
+        // process this start launched rather than from [process], so a stop that clears the field
+        // cannot leave the pipe undrained. Closing the process interrupts this read, which must
+        // not surface as an uncaught exception.
+        reader = Thread {
             try {
-                process?.inputStream?.bufferedReader()?.use { reader ->
-                    reader.forEachLine { CoreLog.append(context, it) }
+                launched.inputStream.bufferedReader().use { lines ->
+                    lines.forEachLine { CoreLog.append(context, it) }
                 }
             } catch (_: Throwable) {
             }
-        }.start()
+        }.apply { start() }
     }
 
     /**
@@ -127,6 +135,10 @@ class EmbeddedLinuxRuntime(private val context: Context, private val pruneMiB: I
                 }
             }
         }
+        // Core's last lines are written by the drain thread. Waiting for it here keeps them with
+        // this run: a line appended after the next run's marker would be quoted as that run's.
+        reader?.let { thread -> runCatching { thread.join(READER_JOIN_MILLIS) } }
+        reader = null
     }
 
     override fun runWalletTool(
@@ -183,3 +195,9 @@ class EmbeddedLinuxRuntime(private val context: Context, private val pruneMiB: I
         dnsConfig.writeText(dnsServers.joinToString("\n") { "nameserver $it" } + "\n")
     }
 }
+
+/** How long a stop waits for the drain thread to write Core's last lines. */
+private const val READER_JOIN_MILLIS = 1_000L
+
+/** Where the glibc runtime binds this app's data directory inside PRoot's chroot. */
+private const val CHROOT_DATA_DIR = "/home/stohn/.stohn"

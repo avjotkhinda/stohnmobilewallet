@@ -48,6 +48,13 @@ interface RuntimeBackend {
      */
     fun corePath(file: File): String
 
+    /**
+     * How Core spells [dataDir] on its side of the runtime, which is what its `-datadir` argument
+     * carries. The glibc backend binds the directory into its chroot at a fixed path; a native
+     * runtime has no boundary to cross and answers with the real path.
+     */
+    fun coreDataDir(): String = dataDir.absolutePath
+
     suspend fun start()
     suspend fun stop()
 
