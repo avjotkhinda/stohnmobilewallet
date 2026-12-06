@@ -2,6 +2,7 @@ package org.stohncoin.wallet.runtime
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.util.Log
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -118,27 +119,52 @@ class EmbeddedLinuxRuntime(private val context: Context, private val pruneMiB: I
      * PRoot runs Core as a traced child, and killing the launcher does not take Core with it: an
      * orphan keeps the data directory lock, so the next start dies with "Cannot obtain a lock on
      * data directory /home/stohn/.stohn. Stohn Core is probably already running." — which is what
-     * a network switch used to leave behind. Core is asked to shut down on its own while its RPC
-     * still answers, and the launcher is only destroyed when it will not. A run cancelled before
-     * RPC opened has nothing to ask and falls straight through to the destroy.
+     * a network switch used to leave behind.
+     *
+     * The launcher is therefore only destroyed once Core has taken a shutdown request over RPC.
+     * A stop or a network switch during STARTING arrives before that port is open, so the request
+     * is retried for a bounded time; when it is never answered, Core is stopped by signal while
+     * the launcher still runs, because tearing the launcher down first is exactly how Core is
+     * orphaned. Nothing in this path leaves a Core holding the lock.
      */
     override suspend fun stop() = withContext(Dispatchers.IO) {
         val p = process
         process = null
         if (p != null) {
-            runCatching { LocalRpc(dataDir, rpcPort).voidResult("stop") }
+            val asked = CoreShutdown.requestStop(
+                stillRunning = { p.isAlive },
+                requestStop = { LocalRpc(dataDir, rpcPort).voidResult("stop") }
+            )
+            // No RPC to ask: stop Core itself, by signal, while the launcher still runs.
+            if (!asked) stopLaunchedCores()
             if (!p.waitFor(5, TimeUnit.SECONDS)) {
                 p.destroy()
                 if (!p.waitFor(3, TimeUnit.SECONDS)) {
                     p.destroyForcibly()
                     p.waitFor(2, TimeUnit.SECONDS)
                 }
+                // The launcher being gone says nothing about Core: it only traced it, so whatever
+                // it left behind is stopped here instead of being left to hold the lock.
+                if (asked) stopLaunchedCores()
             }
         }
         // Core's last lines are written by the drain thread. Waiting for it here keeps them with
         // this run: a line appended after the next run's marker would be quoted as that run's.
         reader?.let { thread -> runCatching { thread.join(READER_JOIN_MILLIS) } }
         reader = null
+    }
+
+    /**
+     * Stops the Cores this runtime started for this app's data directory, matched by [StaleCore].
+     *
+     * Used where there is no RPC to ask. A Core outliving its launcher keeps the data directory
+     * lock, so the one thing this path must not do is finish with Core still running.
+     */
+    private suspend fun stopLaunchedCores() {
+        val outcome = StaleCore.stopStaleCores(setOf(dataDir.absolutePath, coreDataDir()))
+        if (outcome.survivors.isNotEmpty()) {
+            Log.w("EmbeddedLinuxRuntime", "Core survived the stop: pids " + outcome.survivors.joinToString(", "))
+        }
     }
 
     override fun runWalletTool(

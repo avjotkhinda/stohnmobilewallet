@@ -29,6 +29,7 @@
 ./app/src/main/java/org/stohncoin/wallet/core/SendGateway.kt
 ./app/src/main/java/org/stohncoin/wallet/core/SyncProgress.kt
 ./app/src/main/java/org/stohncoin/wallet/runtime/CoreLog.kt
+./app/src/main/java/org/stohncoin/wallet/runtime/CoreShutdown.kt
 ./app/src/main/java/org/stohncoin/wallet/runtime/EmbeddedLinuxRuntime.kt
 ./app/src/main/java/org/stohncoin/wallet/runtime/KeyExportGuard.kt
 ./app/src/main/java/org/stohncoin/wallet/runtime/LocalRpc.kt
@@ -86,6 +87,7 @@
 ./app/src/test/java/org/stohncoin/wallet/core/SyncProgressTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/AppVersionSingleSourceTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/CoreConfigTest.kt
+./app/src/test/java/org/stohncoin/wallet/runtime/CoreShutdownTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/KeyExportGuardTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/NativeLaunchTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/RuntimeBackendNetworkTest.kt
