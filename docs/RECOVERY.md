@@ -64,6 +64,43 @@ The wallet backup is an encrypted container stored at `filesDir/backup/`. Two ve
 4. **Never** restore directly into the wallet directory from untrusted sources — the verified path always uses the cache or the node‑assisted migration.
 5. After restoration, the wallet service restarts with the recovered wallet. The `NodeController` may need to be restarted to pick up the new chain state.
 
+## Recovering from a locked data directory
+
+A start can fail with `Stohn Core RPC did not become ready; Core exited` while Core's own output ends with
+
+```
+Error: Cannot obtain a lock on data directory /home/stohn/.stohn. Stohn Core is probably already running.
+```
+
+Nothing is broken in that case: an earlier Core is still running and owns the data directory lock. PRoot runs Core as a child process, so a Core can outlive the launcher that started it — the app process being killed, or a start abandoned before Core opened its RPC port, is enough. Waiting does not clear it, because that Core is not shutting down: it keeps running and keeps the lock.
+
+`NodeController` handles this one failure automatically and leaves every other start failure alone.
+
+### What it stops
+
+- It scans `/proc`, because the process that launched the stale Core is long gone. A process matches only when its arguments name Core's binary (`stohncoind`, or the native `libstohncoind.so`) **and** it was started with `-datadir=` naming this app's data directory, in the spelling the running runtime uses: the real app path for the native backend, `/home/stohn/.stohn` for the PRoot backend.
+- Another wallet's Core, the `stohncoin-wallet` tool and the app's own process never match, so no unrelated instance is ever signalled.
+- Each match is sent `SIGTERM` first, which is Core's ordinary shutdown: it flushes and releases the lock as it exits. A process still alive after 5 seconds is sent `SIGKILL`, and up to 2 more seconds are spent waiting for it to go.
+
+### When it retries once
+
+Only once every matched process has disappeared from `/proc`, which is the point at which the lock is free. The start is then repeated exactly once. The failed attempt's output is not reused: the retry marks the log again, so a second failure quotes only the retry's own lines.
+
+### When it gives up
+
+- No process matched, so the lock belongs to something this app did not start. It is reported as it was rather than killed.
+- A matched process outlived `SIGKILL`, so the lock is still held and a retry would fail the same way.
+
+In both cases the original message stands, the node stays in **Error**, and nothing is retried again until the user starts the node. To clear that state, restart the device: force-stopping the app may not help, because the Core it left behind is no longer one of its tracked processes.
+
+### What the diagnostics record
+
+The recovery writes its outcome as one line in the node diagnostics log (**Settings → Node diagnostics**):
+
+- `data directory lock recovery: SIGTERM to pids 41, 57; all exited, so the lock is free`
+- `data directory lock recovery: SIGTERM to pids 41, 57; SIGKILL to pids 41; still alive: 41`
+- `data directory lock recovery: no stale Core process was found`
+
 ## Known limitations
 
 - Pre‑v2 backups (v1) still restore, but they lack the chunked‑AEAD authenticity of `STOHN-BACKUP-2`.
