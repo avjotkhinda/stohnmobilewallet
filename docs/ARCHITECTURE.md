@@ -42,6 +42,49 @@ New artifacts require a **new pin**; there is no silent swap path. The runtime-u
 - User controls (Start/Stop) go through `LockGate` — a PIN is required to start unless `startUnlessStopped` is set.
 - Stopping the node clears `blocks`, `chainstate`, and `indexes` (never `wallets` or config) via the tested `NodeStorage` allowlist.
 
+## Core start-up and shutdown
+
+### The config each start writes
+
+`RuntimeBackend.coreConfig()` rewrites `stohn.conf` on every start, so a config fix applies on the next run without the user clearing anything. RPC stays loopback-only, and `rpcbind` sits under each network's section:
+
+```ini
+[main]
+rpcbind=127.0.0.1
+
+[test]
+rpcbind=127.0.0.1
+```
+
+`rpcbind` is a network-only option. At the top level Core applies it to mainnet alone and refuses a `-testnet` start with "Config setting for -rpcbind only applied on test network when in [test] section.", which is what made every testnet start fail. The port is deliberately not in the file: each start reserves a fresh random loopback port and passes it as `-rpcport`, so no other app on the device can pre-bind a known port.
+
+### Stopping a run
+
+PRoot only traces Core; it is not a parent the system kills together with it. Destroying the launcher while Core runs leaves Core behind, and a Core left behind keeps the data directory lock, so every later start dies on `Cannot obtain a lock on data directory …`. A stop therefore never destroys the launcher first:
+
+- It asks Core to shut down over RPC (`stop`), retrying for up to ten seconds. A stop or a network switch that arrives while Core is starting finds no port yet — Core opens RPC only after loading its chain index — and that early stop is exactly what the retry exists for.
+- If the port never opens, Core is stopped by signal (SIGTERM first, SIGKILL only for a survivor) while the launcher is still alive, using the same matching rule as the lock recovery below.
+- Only then is the launcher waited for and, if it still has to go, destroyed; any Core left after that is stopped too.
+- The output drain thread is joined after Core is gone, so this run's last lines are written before the next run's marker rather than after it.
+
+The node screen shows **Stopping** for the whole of that sequence, and a network switch waits for it before starting the other network, because both runs share one data directory lock.
+
+### When RPC never becomes ready
+
+Core writes its RPC cookie and opens its port only when it is ready, which on a cold start takes longer than a user expects. `waitForRpc` follows the process rather than a fixed deadline: a Core that exited is reported at once, and a Core that is still initializing is given 120 seconds.
+
+The message says which of the two happened ("while Core was still starting" or "; Core exited") and quotes what this run's Core printed rather than the shared log's tail. `CoreLog.beginRun` writes a `=== Stohn Core run started ===` marker before every launch, and `tailSinceRunStart` reads only what follows the last marker, so an earlier run's wallet loading or shutdown chatter can never be quoted as the cause of this run's failure. The quote is the last 1500 characters of this run's output.
+
+### The `data directory lock recovery` line
+
+One start failure is distinguishable from the rest: `isDataDirectoryLockFailure` matches Core's own `Cannot obtain a lock on data directory` line after Core has exited. That means an earlier Core is still alive and owns the lock, so `NodeController` stops it and retries the start once. The outcome is recorded in the node diagnostics log as one line:
+
+- `data directory lock recovery: SIGTERM to pids 41, 57; all exited, so the lock is free` — the Cores found for this app's data directory all exited on SIGTERM, so the lock is free and the start was retried.
+- `data directory lock recovery: SIGTERM to pids 41, 57; SIGKILL to pids 41; still alive: 41` — one process ignored SIGTERM and needed SIGKILL, and one was still alive afterwards. The original failure is reported instead of a retry, because a retry would meet the same lock.
+- `data directory lock recovery: no stale Core process was found` — nothing matched this app's data directory, so the lock belongs to something this app did not start and is left alone.
+
+A process matches only when its arguments name Core's binary (`stohncoind`, or `libstohncoind.so` natively) **and** carry `-datadir=` in one of the two spellings this app launches with: the real path natively, `/home/stohn/.stohn` under PRoot. Another wallet's Core, the `stohncoin-wallet` tool and the app's own process never match. The line appearing at all means a Core outlived the app's control of it; with the stop described above that should be rare, and it is the last resort, not a routine step.
+
 ## Network and peers
 
 Stohn Core's testnet chain parameters clear both its DNS seeds and fixed seeds, so a fresh testnet node has no bootstrap peer and normally shows **0 peers**. That is a property of the Stohn network, not an app fault.
