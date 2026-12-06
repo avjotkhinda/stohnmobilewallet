@@ -28,6 +28,15 @@ object StaleCore {
     private const val GRACEFUL_WAIT_MILLIS = 5_000L
     private const val KILL_WAIT_MILLIS = 2_000L
 
+    /** Part of Core's command line on both runtimes; `libstohncoind.so` contains it too. */
+    private const val CORE_NAME = "stohncoind"
+
+    /** How many candidate processes a dry run describes before it stops listing them. */
+    private const val MAX_REPORTED_CANDIDATES = 12
+
+    /** How much of one command line a dry run keeps, so one long argv cannot flood the log. */
+    private const val MAX_ARGV_CHARS = 400
+
     /**
      * True when [entry] is a Core this app launched for one of [dataDirectories].
      *
@@ -59,6 +68,71 @@ object StaleCore {
             return@mapNotNull null
         }
         ProcessEntry(pid, commandLine)
+    }
+
+    /** One process a dry run saw, and whether the stop rule would signal it. */
+    data class Candidate(val pid: Int, val commandLine: List<String>, val matched: Boolean)
+
+    /**
+     * The processes that could matter to a recovery: matched by [isOurCore], or only close to it.
+     *
+     * A near miss is listed too, because that is what a wrong answer to "does the rule work on this
+     * device" looks like. Only processes whose command line mentions Core's binary or one of this
+     * app's data directories are considered, so an unrelated process is never numbered here.
+     */
+    fun candidates(
+        dataDirectories: Set<String>,
+        ownPid: Int,
+        processes: List<ProcessEntry> = readProcesses()
+    ): List<Candidate> {
+        val accepted = dataDirectories.map(::normalized).toSet()
+        return processes.mapNotNull { entry ->
+            if (entry.pid == ownPid) return@mapNotNull null
+            val mentionsCore = entry.commandLine.any { it.contains(CORE_NAME) }
+            val mentionsDirectory = entry.commandLine.any { token -> accepted.any { token.contains(it) } }
+            if (!mentionsCore && !mentionsDirectory) return@mapNotNull null
+            Candidate(entry.pid, entry.commandLine, isOurCore(entry, ownPid, accepted))
+        }
+    }
+
+    /**
+     * What a recovery would do, written for the node diagnostics, with nothing signalled.
+     *
+     * The match rule reads Core's command line, and under PRoot the launcher's own command line
+     * names the binary as well, so the only proof that the rule recognises a real orphan is to read
+     * /proc back from the device. This lists every candidate with its pids and argv and says
+     * whether it would be signalled, and never sends a signal, so it is safe to log before the
+     * recovery acts and safe to read afterwards.
+     */
+    fun dryRun(
+        dataDirectories: Set<String>,
+        ownPid: Int = android.os.Process.myPid(),
+        processes: List<ProcessEntry> = readProcesses()
+    ): String = report(candidates(dataDirectories, ownPid, processes), dataDirectories)
+
+    /** [dryRun]'s text over an already-read /proc listing, so the report itself is a unit test. */
+    fun report(candidates: List<Candidate>, dataDirectories: Set<String>): String = buildString {
+        appendLine("stale Core dry run: nothing is signalled")
+        appendLine("Data directories: " + dataDirectories.joinToString(", "))
+        appendLine("Candidates: ${candidates.size}; would be signalled: ${candidates.count { it.matched }}")
+        if (candidates.isEmpty()) {
+            appendLine("No process /proc shows mentions Core's binary or this app's data directory.")
+        }
+        candidates.take(MAX_REPORTED_CANDIDATES).forEach { candidate ->
+            append("  pid ")
+            append(candidate.pid)
+            append(if (candidate.matched) " MATCH " else " no match ")
+            append(commandLineText(candidate.commandLine))
+            appendLine()
+        }
+        if (candidates.size > MAX_REPORTED_CANDIDATES) {
+            appendLine("  … ${candidates.size - MAX_REPORTED_CANDIDATES} more not shown")
+        }
+    }.trimEnd()
+
+    private fun commandLineText(commandLine: List<String>): String {
+        val joined = commandLine.joinToString(" ")
+        return if (joined.length <= MAX_ARGV_CHARS) joined else joined.take(MAX_ARGV_CHARS) + "…"
     }
 
     /**

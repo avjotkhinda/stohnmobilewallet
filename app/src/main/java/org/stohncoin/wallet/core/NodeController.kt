@@ -210,7 +210,12 @@ class NodeController private constructor(context: Context) : SendGateway {
                 "startCoreFromService",
                 "core reports the data directory is locked; stopping the stale Core and retrying once"
             )
-            val outcome = stopStaleCores(staleCoreDataDirectories(b))
+            val directories = staleCoreDataDirectories(b)
+            // Written before anything is signalled: the pids and argv the match rule found are the
+            // only proof a device can give that the rule still recognises Core under PRoot, where
+            // the launcher's own command line names the binary too.
+            logDiagnostic("staleCoreDryRun", StaleCore.dryRun(directories))
+            val outcome = stopStaleCores(directories)
             logDiagnostic("startCoreFromService", staleCoreRecoveryMessage(outcome))
             if (!outcome.exited) throw locked
             b.start()
