@@ -174,6 +174,65 @@ class SignedRuntimeManifestTest {
         )
     }
 
+    @Test fun peerListsRoundTripThroughTheCanonicalFormAndTheSignature() {
+        val staged = pins().copy(
+            mainnetPeers = listOf("38.183.46.128", "198.51.100.7"),
+            testnetPeers = listOf("node.example.org:47218")
+        )
+        val payload = String(SignedRuntimeManifest.canonical(staged), Charsets.US_ASCII)
+        assertTrue(payload.contains("mainnet-peer 38.183.46.128\nmainnet-peer 198.51.100.7\n"))
+        assertTrue(payload.contains("testnet-peer node.example.org:47218\n"))
+        assertEquals(staged, SignedRuntimeManifest.verifyDocument(document(staged), publicKeyOf(keyPair)))
+    }
+
+    @Test fun theBuiltInPinsNameNoPeersAndTheFormatKeepsPeerLinesOptional() {
+        assertTrue(SignedRuntimeManifest.builtin().mainnetPeers.isEmpty())
+        assertTrue(SignedRuntimeManifest.builtin().testnetPeers.isEmpty())
+        val payload = String(SignedRuntimeManifest.canonical(pins()), Charsets.US_ASCII)
+        assertTrue("no peer line unless one is pinned", !payload.contains("-peer "))
+    }
+
+    @Test fun eachNetworkReadsOnlyItsOwnPinnedPeers() {
+        val pinned = pins().copy(
+            mainnetPeers = listOf("38.183.46.128"),
+            testnetPeers = listOf("node.example.org:47218")
+        )
+        assertEquals(listOf("38.183.46.128"), pinned.peersFor(RuntimeBackend.Network.MAINNET))
+        assertEquals(listOf("node.example.org:47218"), pinned.peersFor(RuntimeBackend.Network.TESTNET))
+    }
+
+    @Test fun aSignedPeerThatIsNotAUsableAddressIsStillRefused() {
+        val staged = pins().copy(mainnetPeers = listOf("bad peer"))
+        assertEquals(
+            "Runtime manifest mainnet-peer is not a usable peer address",
+            refusal { SignedRuntimeManifest.verifyDocument(document(staged), publicKeyOf(keyPair)) }
+        )
+
+        val flag = pins().copy(testnetPeers = listOf("-addnode=1.2.3.4"))
+        assertEquals(
+            "Runtime manifest testnet-peer is not a usable peer address",
+            refusal { SignedRuntimeManifest.verifyDocument(document(flag), publicKeyOf(keyPair)) }
+        )
+    }
+
+    @Test fun aManifestCannotPinMorePeersThanTheCommandLineShouldCarry() {
+        val tooMany = pins().copy(
+            mainnetPeers = (0 until SignedRuntimeManifest.MAX_PINNED_PEERS + 1).map { "198.51.100.$it" }
+        )
+        assertEquals(
+            "Runtime manifest pins more than ${SignedRuntimeManifest.MAX_PINNED_PEERS} mainnet-peer entries",
+            refusal { SignedRuntimeManifest.verifyDocument(document(tooMany), publicKeyOf(keyPair)) }
+        )
+    }
+
+    @Test fun theSamePeerTwiceIsRefusedRatherThanDialledTwice() {
+        val repeated = pins().copy(mainnetPeers = listOf("198.51.100.7", "198.51.100.7"))
+        assertEquals(
+            "Duplicate runtime manifest field 'mainnet-peer'",
+            refusal { SignedRuntimeManifest.verifyDocument(document(repeated), publicKeyOf(keyPair)) }
+        )
+    }
+
     @Test fun withoutAStagedDocumentTheBuiltInPinsAreUsed() {
         assertEquals(SignedRuntimeManifest.builtin(), SignedRuntimeManifest.effective(updateDir()))
     }

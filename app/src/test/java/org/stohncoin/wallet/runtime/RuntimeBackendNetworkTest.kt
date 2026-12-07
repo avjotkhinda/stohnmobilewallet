@@ -35,6 +35,37 @@ class RuntimeBackendNetworkTest {
     }
 
     @Test
+    fun peersPinnedByTheManifestAreDialledNextToTheFixedPeer() {
+        val args = RuntimeBackend.networkArguments(
+            RuntimeBackend.Network.MAINNET,
+            pinnedPeers = listOf("198.51.100.7", "node.example.org:37218")
+        )
+        assertEquals(
+            listOf("-addnode=38.183.46.128", "-addnode=198.51.100.7", "-addnode=node.example.org:37218"),
+            args
+        )
+    }
+
+    @Test
+    fun testnetGetsItsOwnPinnedPeersAfterTheTestnetFlag() {
+        val args = RuntimeBackend.networkArguments(
+            RuntimeBackend.Network.TESTNET,
+            pinnedPeers = listOf("node.example.org:47218")
+        )
+        assertEquals(listOf("-testnet", "-addnode=node.example.org:47218"), args)
+    }
+
+    @Test
+    fun pinnedPeersAreDeduplicatedAndUnusableOnesAreSkipped() {
+        val args = RuntimeBackend.networkArguments(
+            RuntimeBackend.Network.MAINNET,
+            peer = "38.183.46.128",
+            pinnedPeers = listOf("38.183.46.128", "198.51.100.7", "bad peer", "-node.example")
+        )
+        assertEquals(listOf("-addnode=38.183.46.128", "-addnode=198.51.100.7"), args)
+    }
+
+    @Test
     fun runtimeBackendFactoryAcceptsNetworkParameter() {
         // Compile-time/shape check: the factory's create signature accepts a network argument.
         // RuntimeBackendFactory.create(context, pruneMiB, network) is the propagation seam.

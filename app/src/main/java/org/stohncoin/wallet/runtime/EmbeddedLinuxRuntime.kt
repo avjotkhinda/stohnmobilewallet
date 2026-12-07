@@ -16,7 +16,13 @@ import kotlinx.coroutines.withContext
  * pinned bionic build is published; the interface is identical, so the app cannot tell the two
  * apart — only [RuntimeBackendFactory] decides which one starts.
  */
-class EmbeddedLinuxRuntime(private val context: Context, private val pruneMiB: Int = 0, private val network: RuntimeBackend.Network = RuntimeBackend.Network.MAINNET, private val testnetPeer: String? = null) : RuntimeBackend {
+class EmbeddedLinuxRuntime(
+    private val context: Context,
+    private val pruneMiB: Int = 0,
+    private val network: RuntimeBackend.Network = RuntimeBackend.Network.MAINNET,
+    private val testnetPeer: String? = null,
+    private val pinnedPeers: List<String> = emptyList()
+) : RuntimeBackend {
     private val root = File(context.filesDir, "fullmode")
     private val runtime = File(root, "runtime")
     private val rootfs = File(runtime, "rootfs")
@@ -87,7 +93,7 @@ class EmbeddedLinuxRuntime(private val context: Context, private val pruneMiB: I
                     // Prune depth is fixed for the life of a chain database; NodeStorage clears the chain
                     // when the mode changes, because Core refuses to reuse one built under another mode.
                     "-prune=$pruneMiB"
-                ) + RuntimeBackend.networkArguments(network, testnetPeer)
+                ) + RuntimeBackend.networkArguments(network, testnetPeer, pinnedPeers)
             ).apply {
                 environment()["PROOT_LOADER"] = loader.absolutePath
                 environment()["PROOT_TMP_DIR"] = tmp.absolutePath

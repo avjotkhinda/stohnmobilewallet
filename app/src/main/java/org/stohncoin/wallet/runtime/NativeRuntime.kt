@@ -61,7 +61,8 @@ class NativeRuntime(
             rpcPort = rpcPort,
             pruneMiB = pruneMiB,
             network = network,
-            testnetPeer = testnetPeer
+            testnetPeer = testnetPeer,
+            pinnedPeers = pins.peersFor(network)
         )
         // Only this run's output may be quoted if RPC never opens, so the shared log is marked.
         CoreLog.beginRun(context)
@@ -196,14 +197,22 @@ object NativeLaunch {
      * the same `-prune` rule as the glibc backend — the depth is fixed for the life of a chain
      * database, because Core refuses to reuse one built under another mode.
      */
-    fun coreArguments(conf: String, dataDir: String, rpcPort: Int, pruneMiB: Int, network: RuntimeBackend.Network = RuntimeBackend.Network.MAINNET, testnetPeer: String? = null): List<String> =
+    fun coreArguments(
+        conf: String,
+        dataDir: String,
+        rpcPort: Int,
+        pruneMiB: Int,
+        network: RuntimeBackend.Network = RuntimeBackend.Network.MAINNET,
+        testnetPeer: String? = null,
+        pinnedPeers: List<String> = emptyList()
+    ): List<String> =
         listOf(
             "-conf=$conf",
             "-datadir=$dataDir",
             "-rpcport=$rpcPort",
             "-daemon=0",
             "-prune=$pruneMiB"
-        ) + RuntimeBackend.networkArguments(network, testnetPeer)
+        ) + RuntimeBackend.networkArguments(network, testnetPeer, pinnedPeers)
 
     /** Convenience overload for callers that only know whether testnet is requested. */
     fun coreArguments(conf: String, dataDir: String, rpcPort: Int, pruneMiB: Int, testnet: Boolean): List<String> =

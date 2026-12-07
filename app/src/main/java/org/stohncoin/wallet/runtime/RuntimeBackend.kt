@@ -138,16 +138,28 @@ interface RuntimeBackend {
         fun fixedPeer(network: Network): String? =
             if (network == Network.MAINNET) FIXED_MAINNET_PEER else null
 
-        /** Network selection plus the optional user-supplied peer. */
-        fun networkArguments(network: Network, peer: String? = null): List<String> = buildList {
+        /**
+         * Network selection plus every peer Core is told to dial: the compiled-in fixed peer, the
+         * saved one, and whatever the signed manifest pins for this network.
+         *
+         * All of them are offered on every start and none replaces another, because a single dead
+         * address must not be the whole bootstrap: Core dials every `-addnode` and keeps retrying,
+         * so one that answers is enough. The manifest entries are the only ones a release can add
+         * without an APK, and they are verified with the same signature as the runtime pins.
+         */
+        fun networkArguments(
+            network: Network,
+            peer: String? = null,
+            pinnedPeers: List<String> = emptyList()
+        ): List<String> = buildList {
             network.cliFlag()?.let(::add)
-            val saved = TestnetPeer.normalizedOrNull(peer)
-            val fixed = fixedPeer(network)
-            // The fixed node is offered on every start. It does not replace Core's bundled seeds
-            // or a saved peer, so a fixed node that is down still leaves the run with other peers
-            // to connect to; Core dials all of them and keeps retrying.
-            fixed?.let { add("-addnode=$it") }
-            saved?.takeIf { it != fixed }?.let { add("-addnode=$it") }
+            val dialled = LinkedHashSet<String>()
+            fixedPeer(network)?.let(dialled::add)
+            TestnetPeer.normalizedOrNull(peer)?.let(dialled::add)
+            // A manifest entry that no longer validates is skipped, never fatal: the rest of the
+            // list still starts the node, exactly like a saved peer from older rules.
+            pinnedPeers.mapNotNull(TestnetPeer::normalizedOrNull).forEach(dialled::add)
+            dialled.forEach { add("-addnode=$it") }
         }
 
         /**
@@ -174,7 +186,8 @@ interface RuntimeBackend {
             server=1
             daemon=0
             listen=1
-            dnsseed=1
+            # No dnsseed: Stohn mainnet names no DNS seeds and testnet ships none at all, so the
+            # option has nothing to resolve. Every peer this app dials comes from -addnode.
             discover=1
             txindex=1
             rpcallowip=127.0.0.1
@@ -232,7 +245,8 @@ object RuntimeBackendFactory {
         )
         return when (decision) {
             is NativeLaunch.Ready -> NativeRuntime(context, pruneMiB, pins, network, testnetPeer)
-            NativeLaunch.NoNativeBuild -> EmbeddedLinuxRuntime(context, pruneMiB, network, testnetPeer)
+            NativeLaunch.NoNativeBuild ->
+                EmbeddedLinuxRuntime(context, pruneMiB, network, testnetPeer, pins.peersFor(network))
             else -> error(decision.refusal)
         }
     }

@@ -41,7 +41,17 @@ class CoreConfigTest {
     fun sharedSettingsStayAboveTheSections() {
         val shared = config.substringBefore("[main]").lines().map { it.trim() }
 
-        listOf("server=1", "daemon=0", "listen=1", "dnsseed=1", "discover=1", "txindex=1", "rpcallowip=127.0.0.1")
+        listOf("server=1", "daemon=0", "listen=1", "discover=1", "txindex=1", "rpcallowip=127.0.0.1")
             .forEach { setting -> assertTrue("$setting must stay shared", setting in shared) }
+    }
+
+    /**
+     * Stohn mainnet names no DNS seeds and testnet ships none at all, so `dnsseed=1` resolved
+     * nothing and only made the config look like it had a bootstrap it does not have. Every peer
+     * the node dials comes from `-addnode`.
+     */
+    @Test
+    fun noDnsSeedOptionIsSetBecauseStohnPublishesNoDnsSeeds() {
+        assertTrue("dnsseed must not be set", config.lines().none { it.trim().startsWith("dnsseed") })
     }
 }
