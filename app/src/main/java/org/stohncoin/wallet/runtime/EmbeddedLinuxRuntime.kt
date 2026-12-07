@@ -158,6 +158,7 @@ class EmbeddedLinuxRuntime(
         val p = process
         process = null
         if (p != null) {
+            val stopStart = System.nanoTime()
             val asked = try {
                 CoreShutdown.requestStop(
                     stillRunning = { p.isAlive },
@@ -172,6 +173,11 @@ class EmbeddedLinuxRuntime(
                     stopCoreBySignal(p)
                     joinReader()
                 }
+                Log.i(
+                    "EmbeddedLinuxRuntime",
+                    "Stop (signalled, cancelled): total " +
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stopStart) + " ms"
+                )
                 throw cancelled
             }
             if (asked) {
@@ -194,20 +200,28 @@ class EmbeddedLinuxRuntime(
                         TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - acceptedAt)
                     Log.i(
                         "EmbeddedLinuxRuntime",
-                        "Core exited $exitedInMillis ms after accepting the stop; " +
-                            "the wait was $waitMillis ms"
+                        "Stop (accepted): total " +
+                            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stopStart) +
+                            " ms; Core exited $exitedInMillis ms after accepting; " +
+                            "wait was $waitMillis ms"
                     )
                     recordAcceptedStop(evidence.withExit(exitedInMillis))
                 } else {
                     Log.w(
                         "EmbeddedLinuxRuntime",
-                        "Core accepted the stop and is still exiting after " +
-                            "$waitMillis ms; left to finish"
+                        "Stop (accepted): total " +
+                            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stopStart) +
+                            " ms; Core still exiting after $waitMillis ms; left to finish"
                     )
                     recordAcceptedStop(evidence.withOverrun())
                 }
             } else {
                 stopCoreBySignal(p)
+                Log.i(
+                    "EmbeddedLinuxRuntime",
+                    "Stop (signalled): total " +
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stopStart) + " ms"
+                )
             }
         }
         joinReader()
