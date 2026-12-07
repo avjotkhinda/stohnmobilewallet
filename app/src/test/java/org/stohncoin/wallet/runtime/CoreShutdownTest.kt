@@ -78,6 +78,16 @@ class CoreShutdownTest {
     }
 
     @Test
+    fun theWaitIsShortEnoughToBeAJerkinessNotAStall() {
+        // A stop cannot outwait Core's index load: when the port is not open yet, what is left of the
+        // load is seconds to tens of seconds, and the signal path stops Core in the meantime. The
+        // grace only has to cover a port that opens just after the stop begins, so it stays within
+        // a couple of seconds rather than holding Stopping for a start nobody can wait out.
+        assertTrue(CoreShutdown.RPC_READY_WAIT_MILLIS <= 2_000L)
+        assertTrue(CoreShutdown.RPC_READY_WAIT_MILLIS >= 1_000L)
+    }
+
+    @Test
     fun aCoreThatAlreadyExitedIsNotAsked() {
         var calls = 0
 

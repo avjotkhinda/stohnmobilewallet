@@ -48,6 +48,44 @@ class StaleCoreTest {
     }
 
     @Test
+    fun theLauncherIsNotCoreItselfEvenThoughTheRuleAcceptsIt() {
+        // The stop that has no RPC to ask must signal Core without touching the launcher, so the two
+        // have to be told apart: argv[0] is the only difference /proc shows.
+        val launcher = entry(
+            pid = 101,
+            "/data/app/~~hash/org.stohncoin.wallet-hash/lib/arm64/libproot.so",
+            "-r",
+            "/data/user/0/org.stohncoin.wallet/files/fullmode/runtime/rootfs",
+            "-b",
+            "$appNativeDataDir:/home/stohn/.stohn",
+            "/opt/stohn/bin/stohncoind",
+            "-datadir=/home/stohn/.stohn"
+        )
+        val core = entry(pid = 104, "/opt/stohn/bin/stohncoind", "-datadir=/home/stohn/.stohn")
+
+        assertTrue(StaleCore.isOurCore(launcher, ownPid, embeddedDirectories))
+        assertFalse(StaleCore.isCoreProcess(launcher, ownPid, embeddedDirectories))
+        assertTrue(StaleCore.isCoreProcess(core, ownPid, embeddedDirectories))
+    }
+
+    @Test
+    fun aNativeCoreIsCoreItselfButAnotherAppsIsNot() {
+        val core = entry(
+            pid = 105,
+            "/data/app/~~hash/org.stohncoin.wallet-hash/lib/arm64/libstohncoind.so",
+            "-datadir=$appNativeDataDir"
+        )
+        val other = entry(
+            pid = 106,
+            "/data/app/~~other/org.other.wallet-hash/lib/arm64/libstohncoind.so",
+            "-datadir=/data/user/0/org.other.wallet/files/stohn-data"
+        )
+
+        assertTrue(StaleCore.isCoreProcess(core, ownPid, nativeDirectories))
+        assertFalse(StaleCore.isCoreProcess(other, ownPid, nativeDirectories))
+    }
+
+    @Test
     fun aNativeCoreIsOurs() {
         val core = entry(
             pid = 102,

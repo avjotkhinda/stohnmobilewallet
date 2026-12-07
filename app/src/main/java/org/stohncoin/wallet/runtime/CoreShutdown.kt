@@ -13,8 +13,17 @@ package org.stohncoin.wallet.runtime
  * The clock and the sleep are parameters, so the wait is a unit test rather than a timing test.
  */
 object CoreShutdown {
-    /** How long a stop waits for a starting Core's RPC before it goes around Core instead. */
-    const val RPC_READY_WAIT_MILLIS = 10_000L
+    /**
+     * How long a stop waits for a starting Core's RPC before it goes around Core instead.
+     *
+     * Short on purpose. Core binds its RPC port in one step once its chain index is loaded, so a
+     * stop that arrives during STARTING meets either a port that answers on the first attempt or an
+     * index load with seconds to tens of seconds left, and no bounded wait covers the second. Ten
+     * seconds therefore bought nothing but ten more seconds of *Stopping* on every early stop,
+     * while the signal path below is what stops Core either way. Eight polls at [POLL_MILLIS] are
+     * still enough for a port that opens just after the stop begins.
+     */
+    const val RPC_READY_WAIT_MILLIS = 2_000L
 
     private const val POLL_MILLIS = 250L
 

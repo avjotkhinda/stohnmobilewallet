@@ -125,7 +125,11 @@ class EmbeddedLinuxRuntime(private val context: Context, private val pruneMiB: I
      * A stop or a network switch during STARTING arrives before that port is open, so the request
      * is retried for a bounded time; when it is never answered, Core is stopped by signal while
      * the launcher still runs, because tearing the launcher down first is exactly how Core is
-     * orphaned. Nothing in this path leaves a Core holding the lock.
+     * orphaned. That signal pass stops Core's own process only — the rule below matches the
+     * launcher too, and signalling it would kill the thing that is still tracing Core — leaving
+     * the launcher to the wait-and-destroy sequence here, which is the only way it ever goes.
+     * One sweep runs after both, so nothing is signalled twice and nothing is left holding the
+     * lock.
      */
     override suspend fun stop() = withContext(Dispatchers.IO) {
         val p = process
@@ -135,18 +139,22 @@ class EmbeddedLinuxRuntime(private val context: Context, private val pruneMiB: I
                 stillRunning = { p.isAlive },
                 requestStop = { LocalRpc(dataDir, rpcPort).voidResult("stop") }
             )
-            // No RPC to ask: stop Core itself, by signal, while the launcher still runs.
-            if (!asked) stopLaunchedCores()
+            // No RPC to ask: stop Core itself, by signal. Only Core is matched here, because the
+            // launcher's command line names Core's binary too and killing it is what orphans the
+            // process this pass is trying to stop.
+            if (!asked) stopCoreProcess()
+            // The launcher is waited for and, only if it will not go, destroyed: signals never
+            // reach it, so the one process that still traces Core is stopped here or not at all.
             if (!p.waitFor(5, TimeUnit.SECONDS)) {
                 p.destroy()
                 if (!p.waitFor(3, TimeUnit.SECONDS)) {
                     p.destroyForcibly()
                     p.waitFor(2, TimeUnit.SECONDS)
                 }
-                // The launcher being gone says nothing about Core: it only traced it, so whatever
-                // it left behind is stopped here instead of being left to hold the lock.
-                if (asked) stopLaunchedCores()
             }
+            // The one sweep, after the launcher is gone: whatever either step above left behind
+            // is stopped here, and nothing before this point signals a process twice.
+            stopLaunchedCores()
         }
         // Core's last lines are written by the drain thread. Waiting for it here keeps them with
         // this run: a line appended after the next run's marker would be quoted as that run's.
@@ -155,10 +163,22 @@ class EmbeddedLinuxRuntime(private val context: Context, private val pruneMiB: I
     }
 
     /**
-     * Stops the Cores this runtime started for this app's data directory, matched by [StaleCore].
+     * Stops Core's own process for this app's data directory, leaving the PRoot launcher running.
      *
-     * Used where there is no RPC to ask. A Core outliving its launcher keeps the data directory
-     * lock, so the one thing this path must not do is finish with Core still running.
+     * Used when there is no RPC to ask. The launcher is deliberately not a target: it is the only
+     * process that knows Core is alive, and [stop] waits for or destroys it itself.
+     */
+    private suspend fun stopCoreProcess() {
+        val outcome = StaleCore.stopCoreOnly(setOf(dataDir.absolutePath, coreDataDir()))
+        if (outcome.survivors.isNotEmpty()) {
+            Log.w("EmbeddedLinuxRuntime", "Core survived the stop: pids " + outcome.survivors.joinToString(", "))
+        }
+    }
+
+    /**
+     * The stop's single sweep, run once the launcher is gone: every process the lock-recovery rule
+     * accepts for this app's data directory, launcher included, so nothing outlives the stop to
+     * hold the data directory lock.
      */
     private suspend fun stopLaunchedCores() {
         val outcome = StaleCore.stopStaleCores(setOf(dataDir.absolutePath, coreDataDir()))

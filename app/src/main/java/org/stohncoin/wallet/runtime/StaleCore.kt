@@ -54,6 +54,19 @@ object StaleCore {
         }
     }
 
+    /**
+     * True when [entry] is Core itself, not something whose command line merely names it.
+     *
+     * Under PRoot the launcher's own command line carries Core's path as an argument, so
+     * [isOurCore] deliberately accepts it as well — a launcher outliving the app is exactly what
+     * keeps tracing Core. A stop that means "stop Core, keep its launcher running" has to tell the
+     * two apart, and argv[0] is the only difference /proc shows: the launcher's own executable is
+     * proot, Core's is Core.
+     */
+    fun isCoreProcess(entry: ProcessEntry, ownPid: Int, dataDirectories: Set<String>): Boolean =
+        isOurCore(entry, ownPid, dataDirectories) &&
+            entry.commandLine.firstOrNull()?.let { File(it).name in CORE_BINARIES } == true
+
     /** A directory as Core spells it, minus the trailing separator it may be started with. */
     private fun normalized(path: String): String = path.trimEnd('/').ifEmpty { "/" }
 
@@ -162,10 +175,27 @@ object StaleCore {
      * [Outcome.pids] empty, so a lock held by something else is reported as it was instead of
      * being retried against.
      */
-    suspend fun stopStaleCores(dataDirectories: Set<String>): Outcome = withContext(Dispatchers.IO) {
+    suspend fun stopStaleCores(dataDirectories: Set<String>): Outcome =
+        stopMatching(dataDirectories, ::isOurCore)
+
+    /**
+     * Stops Core's own processes for [dataDirectories] and leaves the PRoot launcher alone.
+     *
+     * The launcher is signalling-visible to [stopStaleCores] because its command line names Core's
+     * binary, and killing it while it still traces Core is the orphaning this path exists to avoid.
+     * A stop that wants Core gone while the launcher keeps running matches on [isCoreProcess], so
+     * the launcher is left to exit on its own once Core has.
+     */
+    suspend fun stopCoreOnly(dataDirectories: Set<String>): Outcome =
+        stopMatching(dataDirectories, ::isCoreProcess)
+
+    private suspend fun stopMatching(
+        dataDirectories: Set<String>,
+        matches: (ProcessEntry, Int, Set<String>) -> Boolean
+    ): Outcome = withContext(Dispatchers.IO) {
         val accepted = dataDirectories.map(::normalized).toSet()
         val ownPid = android.os.Process.myPid()
-        val stale = readProcesses().filter { isOurCore(it, ownPid, accepted) }.map { it.pid }
+        val stale = readProcesses().filter { matches(it, ownPid, accepted) }.map { it.pid }
         if (stale.isEmpty()) return@withContext Outcome()
         signal(stale, android.system.OsConstants.SIGTERM)
         val afterTerm = survivors(stale, GRACEFUL_WAIT_MILLIS)
