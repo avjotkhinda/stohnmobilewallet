@@ -32,6 +32,41 @@ class NodeControllerNetworkTest {
 
     private fun node(): NodeController = NodeController.get(context)
 
+    @Test
+    fun applyNetworkPropagatesCancellationFromStop() {
+        val node = node()
+        val fakeBackend = object : RuntimeBackend {
+            override val dataDir: java.io.File get() = java.io.File("/tmp/fake")
+            override val rpcPort: Int get() = 0
+            override fun corePath(file: java.io.File): String = file.absolutePath
+            override suspend fun start() {}
+            override suspend fun stop() { throw kotlinx.coroutines.CancellationException("cancelled") }
+            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
+                RuntimeBackend.ToolResult(0, "", "")
+        }
+        val backendField = NodeController::class.java.getDeclaredField("backend")
+        backendField.isAccessible = true
+        val stateField = NodeController::class.java.getDeclaredField("_state")
+        stateField.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        val stateFlow = stateField.get(node) as kotlinx.coroutines.flow.MutableStateFlow<NodeController.State>
+        val previousBackend = backendField.get(node)
+        val previousState = stateFlow.value
+        backendField.set(node, fakeBackend)
+        stateFlow.value = NodeController.State(status = NodeController.Status.READY)
+        try {
+            kotlinx.coroutines.runBlocking {
+                node.applyNetwork(RuntimeBackend.Network.TESTNET)
+            }
+            org.junit.Assert.fail("expected CancellationException to propagate")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // expected: cancellation must not be swallowed as a stop failure
+        } finally {
+            backendField.set(node, previousBackend)
+            stateFlow.value = NodeController.State(status = NodeController.Status.STOPPED)
+        }
+    }
+
     private fun prefs(node: NodeController): android.content.SharedPreferences {
         val field = NodeController::class.java.getDeclaredField("prefs")
         field.isAccessible = true

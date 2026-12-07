@@ -687,6 +687,7 @@ class NodeController private constructor(context: Context) : SendGateway {
         try {
             oldBackend?.stop()
         } catch (t: Throwable) {
+            if (t is CancellationException) throw t
             Log.e("NodeController", "Failed to stop Core", t)
         }
         delay(500)
