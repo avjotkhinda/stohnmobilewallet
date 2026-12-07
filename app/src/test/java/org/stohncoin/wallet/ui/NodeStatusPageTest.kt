@@ -69,6 +69,8 @@ class NodeStatusPageTest {
         testnetPeer: String? = if (network == RuntimeBackend.Network.TESTNET) savedPeer else null,
         mainnetPeer: String? = if (network == RuntimeBackend.Network.MAINNET) savedPeer else null,
         skippedPeer: String? = null,
+        // Already resolved for [network] by the wallet, the same way a start resolves them.
+        pinnedPeers: List<String> = emptyList(),
         running: Boolean = true,
         peerProbe: String? = null,
         message: String = "Synchronizing Stohn blockchain…",
@@ -90,7 +92,8 @@ class NodeStatusPageTest {
                     pruneMode = NodeStorage.Mode.FULL,
                     testnetPeer = testnetPeer,
                     mainnetPeer = mainnetPeer,
-                    skippedPeer = skippedPeer
+                    skippedPeer = skippedPeer,
+                    pinnedPeers = pinnedPeers
                 ),
                 storage = NodeStatusStorage(),
                 dialogs = dialogs,
@@ -112,6 +115,43 @@ class NodeStatusPageTest {
 
         compose.onNodeWithText("Fixed peer").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("38.183.46.128").assertExists()
+    }
+
+    @Test
+    fun theManifestPeersThisRunWasStartedWithAreNamed() {
+        // The manifest is how a release adds a peer without an APK, and the wallet hands over the
+        // peers this run was launched with, so one fact names that bootstrap: an address that goes
+        // stale is then visible without opening diagnostics for the launcher's argument list.
+        render(
+            peers = { 1 },
+            network = RuntimeBackend.Network.MAINNET,
+            pinnedPeers = listOf("198.51.100.7", "node.example.org:37218")
+        )
+
+        compose.onNodeWithText("Manifest peers").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("198.51.100.7, node.example.org:37218").assertIsDisplayed()
+        // The compiled-in peer is still named separately, so the pins read as additions to it.
+        compose.onNodeWithText("Fixed peer").assertExists()
+    }
+
+    @Test
+    fun noPinnedPeersAddsNoFact() {
+        render(peers = { 1 }, network = RuntimeBackend.Network.TESTNET)
+
+        compose.onAllNodesWithText("Manifest peers").assertCountEquals(0)
+    }
+
+    @Test
+    fun aPinnedPeerThatNoLongerValidatesIsMarkedIgnored() {
+        // The launcher skips such an entry rather than refusing to start, so the screen must not
+        // present it as an address Core is dialling.
+        render(
+            peers = { 1 },
+            network = RuntimeBackend.Network.MAINNET,
+            pinnedPeers = listOf("node_bad.example:47218")
+        )
+
+        compose.onNodeWithText("node_bad.example:47218 (ignored)").performScrollTo().assertIsDisplayed()
     }
 
     @Test

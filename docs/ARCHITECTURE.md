@@ -35,6 +35,73 @@ The release pipeline (`build-proot-android-bundle.sh` → `integrate-proot-bundl
 
 New artifacts require a **new pin**; there is no silent swap path. The runtime-update path (M3 #4) adds signed manifest verification on top of this discipline.
 
+### Publishing a peer in the signed manifest
+
+A peer that works can be published without shipping an APK: `mainnet-peer` and `testnet-peer` lines
+in the signed runtime manifest are dialled as `-addnode` on every start. They ride inside the
+payload of the same document and under the same signature as the pins, so the release side reaches
+them the same way:
+
+```
+stohn-runtime-manifest/1
+version 3
+core-version 3.2
+core-url https://…
+core-sha256 <64 hex>
+debian-version …
+debian-url https://…
+debian-sha256 <64 hex>
+native-core-sha256 -
+native-wallet-tool-sha256 -
+mainnet-peer 38.183.46.128
+mainnet-peer node.example.org:37218
+testnet-peer [2001:db8::1]:47218
+signature <base64 ECDSA P-256 over every byte above>
+```
+
+The rules a release has to meet are the ones `SignedRuntimeManifest.parse` enforces; a document
+that breaks one is refused whole, not corrected:
+
+- Both fields are optional and may repeat. Each line adds one peer for that network, and the order
+  is kept when Core is told what to dial.
+- At most `SignedRuntimeManifest.MAX_PINNED_PEERS` (8) lines per field, and the same value cannot
+  appear twice in one field.
+- A value must already be in the form `TestnetPeer.normalize` returns: `host`, `host:port`, or a
+  bracketed literal IPv6 address with an optional port. Host and port follow the same rules as the
+  **Set custom peer** field — port 1–65535, 255 characters at most, no whitespace and none of
+  `/ \ @ =`. This is deliberate: a value such as `-addnode=…`, a stray key=value pair or an
+  unbracketed IPv6 address is refused rather than rewritten, because the line is handed to Core's
+  own `-addnode` parser unchanged.
+- Peer lines go after the fixed fields and before the `signature` line, which is where
+  `SignedRuntimeManifest.canonical()` puts them. Every byte above the signature is signed, so
+  adding, removing or correcting a peer always means a new signature.
+- `version` must be strictly above both the built-in version and the highest version the install
+  has already accepted. A peer-only update still bumps it: a changed peer list under an unchanged
+  version is not applied. The document published today is version 2 and the built-in version is 1,
+  so the next peer-only document is version 3.
+
+The release-side step is therefore:
+
+1. Write the peer lines into the canonical payload, in the order they should be dialled. Keep them
+   in their normalised form; the release side should not rely on the app tidying them up.
+2. Sign the payload with the release key, which never enters the repository, using
+   `tools/sign-runtime-manifest.sh` — it emits the payload followed by the `signature` line.
+3. Publish the result as `runtime/manifest.txt` on `main`. That is the path
+   `RuntimeManifest.MANIFEST_URL` serves, so committing the signed document is the publish step;
+   the next start's `RuntimeManifestTransport` fetches, verifies and stages it.
+
+On the device the pinned peers are dialled beside the compiled-in peer and any saved custom peer,
+de-duplicated in that order (fixed peer, saved peer, then manifest entries). An entry that no longer
+validates is skipped rather than fatal, so one bad line cannot keep the node from starting, but it
+also cannot help it: removing a peer means publishing a new version without that line.
+
+**Node Status** names that bootstrap: a **Manifest peers** fact lists the pinned addresses, comma
+separated, next to **Fixed peer** and **Custom peer** — an entry that no longer validates is marked
+`(ignored)` there. `NodeController` records the list where Core's arguments are decided, so the row
+describes the run in front of the user; a document staged while that run is up belongs to the next
+start and does not rewrite it. With no run it falls back to the document's pins, so the addresses a
+start would dial are visible before anything has been probed.
+
 ## Node lifecycle
 
 - `NodeController` foreground service owns the `stohncoind` process.
@@ -95,7 +162,8 @@ Stohn Core's testnet chain parameters clear both its DNS seeds and fixed seeds, 
 
 - **Mainnet** has no DNS seed domains, so Core bootstraps from its bundled fixed seeds plus the app's own fixed peer `38.183.46.128`, passed as `-addnode` on every start (Core applies the default mainnet port). That peer is always offered, never instead of the others: Core's seeds stay enabled and a saved custom peer is passed as a second `-addnode`, so a fixed node that is unreachable still leaves other peers to connect to. Core dials them concurrently and retries, so there is no strict attempt order to configure. If the node stays at 0 peers, those seeds may be stale; supply a reachable peer manually.
 - **Optional peer**: open **Node Status**, tap **Set custom peer**, and enter `host` or `host:port` (bracket literal IPv6 addresses, e.g. `[2001:db8::1]:37218`). Save with a blank field to clear a saved peer; the fixed mainnet peer keeps being passed either way. The value is stored per network for the active chain, passed to Core as `-addnode=<peer>`, and a running node restarts to apply the change.
-- **Testnet** remains at 0 peers until a reachable testnet peer is entered this way.
+- **Testnet** remains at 0 peers until a reachable testnet peer is entered this way, unless the
+  signed manifest pins one (`testnet-peer`) — see **Publishing a peer in the signed manifest** above.
 
 A run that reports 0 peers is described as such rather than as progress: the node's message says it cannot download the chain until a peer connects. Half a minute into that state the controller runs the seed self-test by itself — the same probe **Test connection** runs — and shows its one-sentence answer inline on **Node Status**, so the screen explains DNS failures, refused ports and stale seeds without the user having to ask. The answer is dropped when a peer connects or the run ends.
 

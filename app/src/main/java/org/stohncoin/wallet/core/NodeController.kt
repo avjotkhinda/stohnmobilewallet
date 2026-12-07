@@ -26,6 +26,8 @@ import org.stohncoin.wallet.runtime.RuntimeBackend
 import org.stohncoin.wallet.runtime.RuntimeBackendFactory
 import org.stohncoin.wallet.runtime.RuntimeInstaller
 import org.stohncoin.wallet.runtime.RuntimeManifest
+import org.stohncoin.wallet.runtime.RuntimePins
+import org.stohncoin.wallet.runtime.SignedRuntimeManifest
 import org.stohncoin.wallet.runtime.StaleCore
 import org.stohncoin.wallet.runtime.TestnetPeer
 import org.stohncoin.wallet.wallet.BackupManifest
@@ -68,9 +70,14 @@ class NodeController private constructor(context: Context) : SendGateway {
     @Volatile private var zeroPeerProbe: String? = null
     // The peer the current Core run started without, recorded where Core's arguments are decided.
     @Volatile private var skippedInRun: SkippedPeer? = null
+    // The manifest peers that same run was launched with, recorded at the same point.
+    @Volatile private var manifestPeersInRun: ManifestPeers? = null
 
     /** The peer one Core run was launched without, and the network that run belongs to. */
     private data class SkippedPeer(val network: Network, val peer: String)
+
+    /** The manifest peers one Core run was launched with, and the network that run belongs to. */
+    private data class ManifestPeers(val network: Network, val peers: List<String>)
 
     /** Core exited because another Core still holds the data directory lock. */
     private class DataDirectoryLocked(message: String) : IllegalStateException(message)
@@ -133,6 +140,10 @@ class NodeController private constructor(context: Context) : SendGateway {
                     // can be replaced while this run keeps going, and the screen must not describe
                     // a skip this run never made.
                     recordRunPeer(activeNetwork, storedPeer)
+                    // The bootstrap this run is given. The backend resolves the same staged document
+                    // a moment later, so a refresh that stages a new one while this run is up
+                    // belongs to the next run and must not rewrite what Core was told to dial.
+                    recordRunPinnedPeers(activeNetwork, pinnedPeersFor(activeNetwork))
                     RuntimeBackend.peerArgumentWarning(activeNetwork, storedPeer)?.let { warning ->
                         // A saved peer from an older, looser rule set is skipped, never fatal.
                         Log.w("NodeController", warning)
@@ -150,8 +161,8 @@ class NodeController private constructor(context: Context) : SendGateway {
                     // the switch install the new backend instead of reporting an ERROR state.
                     logDiagnostic("startCoreFromService", "cancelled", c)
                     runningSinceMillis = null
-                    // Core never got going, so this run skipped nothing.
-                    skippedInRun = null
+                    // Core never got going, so this run skipped nothing and dialled no pins.
+                    forgetRunPeers()
                     withContext(NonCancellable) { runCatching { started?.stop() } }
                     if (backend === started) backend = null
                     throw c
@@ -160,7 +171,7 @@ class NodeController private constructor(context: Context) : SendGateway {
                     logDiagnostic("startCoreFromService", "failed", t)
                     runningSinceMillis = null
                     // A run that failed to start skipped nothing the screen should name.
-                    skippedInRun = null
+                    forgetRunPeers()
                     runCatching { started?.stop() }
                     if (backend === started) backend = null
                     _state.value = State(status = Status.ERROR, message = t.message ?: "Unable to start Core")
@@ -431,8 +442,8 @@ class NodeController private constructor(context: Context) : SendGateway {
         startJob?.cancel()
         startJob = null
         backend = null
-        // This run is being replaced; the next start records what it does with the saved peer.
-        skippedInRun = null
+        // This run is being replaced; the next start records its own peers.
+        forgetRunPeers()
         _state.value = State(status = Status.STARTING, message = message)
         runCatching { b.stop() }
         delay(1200)
@@ -567,6 +578,38 @@ class NodeController private constructor(context: Context) : SendGateway {
     /** The custom peer for the currently selected network, if any. */
     fun peer(): String? = if (activeNetwork == RuntimeBackend.Network.TESTNET) testnetPeer() else mainnetPeer()
 
+    /**
+     * The peers the signed runtime manifest pins for the active network, in dial order.
+     *
+     * Once a run is up this is the list that run was launched with, for the same reason
+     * [skippedPeer] reads its own record: a refresh can stage a new document while Core keeps
+     * running on the old peers, and the screen has to describe the run in front of it. Before any
+     * run it falls back to what the document says now, so a pin is visible before a probe has
+     * anything to report. An unreadable staged document yields no peers here because the start path
+     * is where such a document is fatal — this must not take the screen down with it.
+     */
+    fun pinnedPeers(): List<String> = pinnedPeers { SignedRuntimeManifest.effective(it) }
+
+    /** [pinnedPeers] with the pin resolution replaced, so a test need not sign a document. */
+    internal fun pinnedPeers(resolve: (Context) -> RuntimePins): List<String> {
+        manifestPeersInRun?.takeIf { it.network == activeNetwork }?.let { return it.peers }
+        return runCatching { resolve(appContext).peersFor(activeNetwork) }.getOrDefault(emptyList())
+    }
+
+    /** Records the manifest peers a run is launched with; [forgetRunPeers] ends the record. */
+    internal fun recordRunPinnedPeers(network: Network, peers: List<String>) {
+        manifestPeersInRun = ManifestPeers(network, peers)
+    }
+
+    /** The document's pins as they stand, which is what the next start will dial. */
+    private fun pinnedPeersFor(network: Network): List<String> =
+        runCatching { SignedRuntimeManifest.effective(appContext).peersFor(network) }.getOrDefault(emptyList())
+
+    /** Both records describe one run, so they are dropped together. */
+    private fun forgetRunPeers() {
+        skippedInRun = null
+        manifestPeersInRun = null
+    }
 
     /**
      * Records the peer a run starts without. Called from [startCoreFromService] before Core is
@@ -636,8 +679,8 @@ class NodeController private constructor(context: Context) : SendGateway {
     private suspend fun stopCoreInPlace(message: String) {
         val oldBackend = backend
         backend = null
-        // The run is over before the next one starts; a skip belongs to the run that made it.
-        skippedInRun = null
+        // The run is over before the next one starts; a record belongs to the run that made it.
+        forgetRunPeers()
         _state.value = State(status = Status.STOPPING, message = message)
         startJob?.cancelAndJoin()
         startJob = null
@@ -701,7 +744,7 @@ class NodeController private constructor(context: Context) : SendGateway {
         if (!_state.value.isRunning) return
         userStopped = true
         // Core is on its way out, so it is not running without a peer any more.
-        skippedInRun = null
+        forgetRunPeers()
         _state.value = _state.value.copy(status = Status.STOPPING, message = "Stopping the local node…")
         val stopped = runCatching { appContext.stopService(Intent(appContext, NodeService::class.java)) }
             .getOrDefault(false)
@@ -724,7 +767,7 @@ class NodeController private constructor(context: Context) : SendGateway {
         startJob?.cancel()
         startJob = null
         runningSinceMillis = null
-        skippedInRun = null
+        forgetRunPeers()
         val b = backend
         backend = null
         scope.launch { runCatching { b?.stop() } }

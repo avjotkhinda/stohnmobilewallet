@@ -72,7 +72,13 @@ data class NodeStatusTarget(
      * The peer the current Core run started without, as NodeController recorded it when Core was
      * launched. Null before a run has dropped one; this screen never re-derives it from the config.
      */
-    val skippedPeer: String? = null
+    val skippedPeer: String? = null,
+    /**
+     * The peers the signed runtime manifest pinned for the run in front of the user, in the order
+     * Core dials them, resolved by the wallet for [network] — the other chain's pins never show
+     * here, and a pin staged after the run started does not claim to be part of it.
+     */
+    val pinnedPeers: List<String> = emptyList()
 ) {
     /** The peer Core would dial on [network]; the other network's saved value never applies. */
     val activePeer: String? get() = if (network == RuntimeBackend.Network.TESTNET) testnetPeer else mainnetPeer
@@ -237,6 +243,19 @@ fun NodeStatusPage(
                 // here rather than showing up as an unexplained extra connection.
                 RuntimeBackend.fixedPeer(network)?.let { fixed ->
                     NodeFact("Fixed peer", fixed)
+                }
+                // The bootstrap this run was given: a signed manifest can add peers without an
+                // APK, and those are dialled beside the fixed one. Naming them here is what makes
+                // a stale or dead pin visible without opening diagnostics; a pin that no longer
+                // validates is marked, because the launcher skips it rather than refusing to
+                // start, so it must not read as an address Core is dialling.
+                if (target.pinnedPeers.isNotEmpty()) {
+                    NodeFact(
+                        "Manifest peers",
+                        target.pinnedPeers.joinToString(", ") { pinned ->
+                            if (TestnetPeer.normalizedOrNull(pinned) == pinned) pinned else "$pinned (ignored)"
+                        }
+                    )
                 }
                 // The one control for setting or replacing the peer; the label says which. A second
                 // button in the warning below would open this same dialog and split the user's choice.

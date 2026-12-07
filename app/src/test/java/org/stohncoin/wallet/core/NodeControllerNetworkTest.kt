@@ -12,6 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.stohncoin.wallet.runtime.RuntimeBackend
+import org.stohncoin.wallet.runtime.SignedRuntimeManifest
 
 @RunWith(RobolectricTestRunner::class)
 class NodeControllerNetworkTest {
@@ -249,6 +250,68 @@ class NodeControllerNetworkTest {
 
         node.recordRunPeer(RuntimeBackend.Network.TESTNET, "other_bad.example:47218")
         assertEquals("other_bad.example:47218", node.skippedPeer())
+    }
+
+    @Test
+    fun pinnedPeersFollowTheSelectedNetwork() {
+        // The screen names what a release pinned for the chain in use; carrying the other chain's
+        // addresses over would describe peers Core is not dialling.
+        val pins = SignedRuntimeManifest.builtin().copy(
+            mainnetPeers = listOf("198.51.100.7"),
+            testnetPeers = listOf("node.example.org:47218")
+        )
+        val node = node()
+
+        assertEquals(listOf("198.51.100.7"), node.pinnedPeers { pins })
+
+        kotlinx.coroutines.runBlocking { node.applyNetwork(RuntimeBackend.Network.TESTNET) }
+
+        assertEquals(listOf("node.example.org:47218"), node.pinnedPeers { pins })
+    }
+
+    @Test
+    fun aRunReportsTheManifestPeersItWasStartedWith() {
+        // A refresh can stage a new document while Core keeps running, so the screen names the list
+        // this run was launched with rather than whatever the manifest says by the time it renders.
+        val node = node()
+        val current = SignedRuntimeManifest.builtin().copy(mainnetPeers = listOf("203.0.113.9"))
+
+        node.recordRunPinnedPeers(RuntimeBackend.Network.MAINNET, listOf("198.51.100.7"))
+
+        assertEquals(listOf("198.51.100.7"), node.pinnedPeers { current })
+    }
+
+    @Test
+    fun aRecordFromAnotherNetworkNeverDescribesThisRun() {
+        val node = node()
+        val pins = SignedRuntimeManifest.builtin().copy(testnetPeers = listOf("node.example.org:47218"))
+
+        node.recordRunPinnedPeers(RuntimeBackend.Network.MAINNET, listOf("198.51.100.7"))
+        kotlinx.coroutines.runBlocking { node.applyNetwork(RuntimeBackend.Network.TESTNET) }
+
+        assertEquals(listOf("node.example.org:47218"), node.pinnedPeers { pins })
+    }
+
+    @Test
+    fun aStoppedRunHandsTheScreenBackToTheManifest() {
+        // The record belongs to the run that made it: a stopped node is not dialling anything, and
+        // leaving the list up would read as news about a bootstrap that does not exist.
+        val node = node()
+        val current = SignedRuntimeManifest.builtin().copy(mainnetPeers = listOf("203.0.113.9"))
+
+        node.recordRunPinnedPeers(RuntimeBackend.Network.MAINNET, listOf("198.51.100.7"))
+        node.stopCoreFromService()
+
+        assertEquals(listOf("203.0.113.9"), node.pinnedPeers { current })
+    }
+
+    @Test
+    fun anUnreadableStagedManifestLeavesTheScreenWithNoPins() {
+        // A staged document that does not verify is fatal where a start resolves it; the screen
+        // must still render, so the list is simply empty rather than taking the screen down.
+        val node = node()
+
+        assertEquals(emptyList<String>(), node.pinnedPeers { error("invalid staged manifest") })
     }
 
     @Test
