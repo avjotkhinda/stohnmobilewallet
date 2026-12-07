@@ -72,6 +72,10 @@ class NodeController private constructor(context: Context) : SendGateway {
     @Volatile private var skippedInRun: SkippedPeer? = null
     // The manifest peers that same run was launched with, recorded at the same point.
     @Volatile private var manifestPeersInRun: ManifestPeers? = null
+    // Cached document pins for the active network, so the Node Status screen does not re-verify
+    // the signed manifest (and fsync its version file) on every recomposition/poll. Invalidated
+    // on network change and refreshed when a run starts.
+    @Volatile private var cachedPinnedPeers: Pair<Network, List<String>>? = null
 
     /** The peer one Core run was launched without, and the network that run belongs to. */
     private data class SkippedPeer(val network: Network, val peer: String)
@@ -588,7 +592,14 @@ class NodeController private constructor(context: Context) : SendGateway {
      * anything to report. An unreadable staged document yields no peers here because the start path
      * is where such a document is fatal — this must not take the screen down with it.
      */
-    fun pinnedPeers(): List<String> = pinnedPeers { SignedRuntimeManifest.effective(it) }
+    fun pinnedPeers(): List<String> {
+        manifestPeersInRun?.takeIf { it.network == activeNetwork }?.let { return it.peers }
+        val cached = cachedPinnedPeers
+        if (cached != null && cached.first == activeNetwork) return cached.second
+        val peers = runCatching { SignedRuntimeManifest.effective(appContext).peersFor(activeNetwork) }.getOrDefault(emptyList())
+        cachedPinnedPeers = activeNetwork to peers
+        return peers
+    }
 
     /** [pinnedPeers] with the pin resolution replaced, so a test need not sign a document. */
     internal fun pinnedPeers(resolve: (Context) -> RuntimePins): List<String> {
@@ -602,8 +613,16 @@ class NodeController private constructor(context: Context) : SendGateway {
     }
 
     /** The document's pins as they stand, which is what the next start will dial. */
-    private fun pinnedPeersFor(network: Network): List<String> =
-        runCatching { SignedRuntimeManifest.effective(appContext).peersFor(network) }.getOrDefault(emptyList())
+    private fun pinnedPeersFor(network: Network): List<String> {
+        val peers = runCatching { SignedRuntimeManifest.effective(appContext).peersFor(network) }.getOrDefault(emptyList())
+        if (network == activeNetwork) cachedPinnedPeers = network to peers
+        return peers
+    }
+
+    /** Drop the cached document pins so a freshly staged manifest is picked up. */
+    fun invalidatePinnedPeersCache() {
+        cachedPinnedPeers = null
+    }
 
     /** Both records describe one run, so they are dropped together. */
     private fun forgetRunPeers() {
@@ -658,6 +677,7 @@ class NodeController private constructor(context: Context) : SendGateway {
         if (wasRunning) stopCoreInPlace("Switching network…")
         prefs.edit(commit = true) { putString(KEY_NETWORK, network.name) }
         activeNetwork = network
+        cachedPinnedPeers = null
         // Each network has its own wallet namespace; do not carry a mainnet wallet name onto testnet.
         activeWalletName = prefs.getString(walletNameKey(activeNetwork), null)
         if (wasRunning) {

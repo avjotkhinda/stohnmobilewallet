@@ -52,9 +52,12 @@ class MainActivity : FragmentActivity() {
         // makes no request at all; a failed fetch only declines, leaving the pins in force untouched.
         Thread {
             runCatching {
-                RuntimeManifestTransport.refresh(
+                val outcome = RuntimeManifestTransport.refresh(
                     SignedRuntimeManifest.updateDirectory(applicationContext)
                 )
+                if (outcome is RuntimeManifestTransport.Outcome.Updated) {
+                    NodeController.get(applicationContext).invalidatePinnedPeersCache()
+                }
             }
         }.start()
         // Default to secure; StohnWalletScreen clears this on non-sensitive screens so users can
