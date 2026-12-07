@@ -5,7 +5,9 @@ import android.net.ConnectivityManager
 import android.util.Log
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 /**
@@ -131,39 +133,89 @@ class EmbeddedLinuxRuntime(
      * A stop or a network switch during STARTING arrives before that port is open, so the request
      * is retried for a bounded time; when it is never answered, Core is stopped by signal while
      * the launcher still runs, because tearing the launcher down first is exactly how Core is
-     * orphaned. That signal pass stops Core's own process only — the rule below matches the
+     * orphaned. That path belongs to a stop which was never accepted: a Core that took the
+     * request is flushing its chainstate and is only waited for, because a signal would cut the
+     * flush off mid-write and destroying its launcher abandons the Core it traces.
+     *
+     * A stop that was never accepted stops Core's own process only — the rule below matches the
      * launcher too, and signalling it would kill the thing that is still tracing Core — leaving
-     * the launcher to the wait-and-destroy sequence here, which is the only way it ever goes.
-     * One sweep runs after both, so nothing is signalled twice and nothing is left holding the
+     * the launcher to the wait-and-destroy sequence here, which is the only way it ever goes. One
+     * sweep follows that path alone, so nothing is signalled twice and nothing is left holding the
      * lock.
+     *
+     * Both waits end with their caller. The RPC retry is a coroutine delay, so a stop that a
+     * network switch or a closed screen cancels returns at once instead of sitting out the
+     * bound, and the teardown the stop still owes runs un-cancelled before the cancellation
+     * continues.
      */
     override suspend fun stop() = withContext(Dispatchers.IO) {
         val p = process
         process = null
         if (p != null) {
-            val asked = CoreShutdown.requestStop(
-                stillRunning = { p.isAlive },
-                requestStop = { LocalRpc(dataDir, rpcPort).voidResult("stop") }
-            )
-            // No RPC to ask: stop Core itself, by signal. Only Core is matched here, because the
-            // launcher's command line names Core's binary too and killing it is what orphans the
-            // process this pass is trying to stop.
-            if (!asked) stopCoreProcess()
-            // The launcher is waited for and, only if it will not go, destroyed: signals never
-            // reach it, so the one process that still traces Core is stopped here or not at all.
-            if (!p.waitFor(5, TimeUnit.SECONDS)) {
-                p.destroy()
-                if (!p.waitFor(3, TimeUnit.SECONDS)) {
-                    p.destroyForcibly()
-                    p.waitFor(2, TimeUnit.SECONDS)
+            val asked = try {
+                CoreShutdown.requestStop(
+                    stillRunning = { p.isAlive },
+                    requestStop = { LocalRpc(dataDir, rpcPort).voidResult("stop") }
+                )
+            } catch (cancelled: CancellationException) {
+                // The wait ends with the caller, and a caller that is gone is usually a network
+                // switch or a screen the user left. Core is still running and has to go now rather
+                // than when the next run begins, so the signal teardown runs where cancellation
+                // cannot reach it, and the cancellation then continues on its way.
+                withContext(NonCancellable) {
+                    stopCoreBySignal(p)
+                    joinReader()
                 }
+                throw cancelled
             }
-            // The one sweep, after the launcher is gone: whatever either step above left behind
-            // is stopped here, and nothing before this point signals a process twice.
-            stopLaunchedCores()
+            if (asked) {
+                // Core took the request, so it is shutting down and flushing its chainstate by
+                // itself. Nothing may be destroyed or signalled while that runs: destroying the
+                // launcher abandons the Core it traces, and a sweep would SIGTERM — then SIGKILL —
+                // a Core that is mid-write. The launcher exits when Core does, so this waits for
+                // that and nothing more; a wait that runs out leaves Core to finish rather than
+                // cutting its flush short.
+                if (!p.waitFor(CoreShutdown.ACCEPTED_STOP_WAIT_MILLIS, TimeUnit.MILLISECONDS)) {
+                    Log.w(
+                        "EmbeddedLinuxRuntime",
+                        "Core accepted the stop and is still exiting after " +
+                            "${CoreShutdown.ACCEPTED_STOP_WAIT_MILLIS} ms; left to finish"
+                    )
+                }
+            } else {
+                stopCoreBySignal(p)
+            }
         }
-        // Core's last lines are written by the drain thread. Waiting for it here keeps them with
-        // this run: a line appended after the next run's marker would be quoted as that run's.
+        joinReader()
+    }
+
+    /**
+     * Stops a Core that never accepted the shutdown request.
+     *
+     * Core's own process is signalled first — only Core, because the launcher's command line names
+     * Core's binary too and killing it is what orphans the process this pass is trying to stop. The
+     * launcher is then waited for and, only if it will not go, destroyed: signals never reach it,
+     * so the one process that still traces Core is stopped there or not at all. One sweep follows,
+     * for whatever the signal pass left behind, and nothing before this point signals a process
+     * twice.
+     */
+    private suspend fun stopCoreBySignal(p: Process) {
+        stopCoreProcess()
+        if (!p.waitFor(5, TimeUnit.SECONDS)) {
+            p.destroy()
+            if (!p.waitFor(3, TimeUnit.SECONDS)) {
+                p.destroyForcibly()
+                p.waitFor(2, TimeUnit.SECONDS)
+            }
+        }
+        stopLaunchedCores()
+    }
+
+    /**
+     * Waits for Core's last lines to be written, keeping them with this run: a line appended after
+     * the next run's marker would otherwise be quoted as that run's.
+     */
+    private fun joinReader() {
         reader?.let { thread -> runCatching { thread.join(READER_JOIN_MILLIS) } }
         reader = null
     }
@@ -182,9 +234,9 @@ class EmbeddedLinuxRuntime(
     }
 
     /**
-     * The stop's single sweep, run once the launcher is gone: every process the lock-recovery rule
-     * accepts for this app's data directory, launcher included, so nothing outlives the stop to
-     * hold the data directory lock.
+     * The sweep a stop that was never accepted runs once the launcher is gone: every process the
+     * lock-recovery rule accepts for this app's data directory, launcher included, so nothing
+     * outlives that stop to hold the data directory lock. An accepted stop never reaches here.
      */
     private suspend fun stopLaunchedCores() {
         val outcome = StaleCore.stopStaleCores(setOf(dataDir.absolutePath, coreDataDir()))

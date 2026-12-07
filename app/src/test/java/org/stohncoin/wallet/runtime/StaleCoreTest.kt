@@ -159,9 +159,11 @@ class StaleCoreTest {
     }
 
     @Test
-    fun theDryRunNamesThePidsAndArgvItWouldSignal() {
+    fun theDryRunSaysWhichRuleClaimedEachCandidate() {
         // The PRoot launcher and the Core it traces both name the binary, which is the case the
-        // dry run exists to prove on a device.
+        // dry run exists to prove on a device: the lock recovery would stop both, but a stop that
+        // has no RPC to ask signals only the Core and leaves the launcher to exit on its own. The
+        // report has to say which of the two each pid is, or one look at it cannot settle that.
         val launcher = entry(
             pid = 301,
             "/data/app/~~hash/org.stohncoin.wallet-hash/lib/arm64/libproot.so",
@@ -180,9 +182,36 @@ class StaleCoreTest {
         )
 
         assertTrue(report.startsWith("stale Core dry run: nothing is signalled"))
-        assertTrue("pid 301 MATCH /data/app" in report)
-        assertTrue("pid 302 MATCH /opt/stohn/bin/stohncoind -datadir=/home/stohn/.stohn" in report)
-        assertTrue("Candidates: 2; would be signalled: 2" in report)
+        assertTrue("pid 301 launcher only (argv[0] libproot.so)" in report)
+        assertTrue("pid 302 Core (argv[0] stohncoind)" in report)
+        assertTrue("signal pass would stop 1 as Core, 1 launcher only, 0 no match" in report)
+        // A Core of its own was found, so the report has no reason to warn.
+        assertFalse("Nothing would be signalled as Core" in report)
+    }
+
+    @Test
+    fun aListingOfLaunchersOnlySaysTheSignalPassWouldStopNothing() {
+        // What a wrong argv[0] answer looks like on a device: every candidate is a launcher, so the
+        // signal pass would stop nothing and destroy the launcher first — the orphaning the narrower
+        // rule exists to avoid. One run has to be enough to notice that, so the report says it.
+        val launcher = entry(
+            pid = 305,
+            "/data/app/~~hash/org.stohncoin.wallet-hash/lib/arm64/libproot.so",
+            "-r", "/data/user/0/org.stohncoin.wallet/files/fullmode/runtime/rootfs",
+            "-b", "$appNativeDataDir:/home/stohn/.stohn",
+            "/opt/stohn/bin/stohncoind",
+            "-datadir=/home/stohn/.stohn"
+        )
+
+        val report = StaleCore.report(
+            StaleCore.candidates(embeddedDirectories, ownPid, listOf(launcher)),
+            embeddedDirectories
+        )
+
+        assertTrue("pid 305 launcher only (argv[0] libproot.so)" in report)
+        assertTrue("signal pass would stop 0 as Core, 1 launcher only, 0 no match" in report)
+        assertTrue("Nothing would be signalled as Core" in report)
+        assertTrue("the launcher would be destroyed first" in report)
     }
 
     @Test
@@ -196,7 +225,7 @@ class StaleCoreTest {
 
         // Listed, because a rule that finds nothing has to be told apart from one that is blind.
         assertTrue("pid 303 no match" in report)
-        assertTrue("would be signalled: 0" in report)
+        assertTrue("signal pass would stop 0 as Core" in report)
     }
 
     @Test
@@ -213,7 +242,7 @@ class StaleCoreTest {
             embeddedDirectories
         )
 
-        assertTrue("Candidates: 0; would be signalled: 0" in report)
+        assertTrue("Candidates: 0; signal pass would stop 0 as Core, 0 launcher only, 0 no match" in report)
         assertTrue("No process /proc shows mentions Core's binary" in report)
     }
 

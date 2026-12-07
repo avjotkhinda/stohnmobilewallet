@@ -64,8 +64,16 @@ object StaleCore {
      * proot, Core's is Core.
      */
     fun isCoreProcess(entry: ProcessEntry, ownPid: Int, dataDirectories: Set<String>): Boolean =
-        isOurCore(entry, ownPid, dataDirectories) &&
-            entry.commandLine.firstOrNull()?.let { File(it).name in CORE_BINARIES } == true
+        isOurCore(entry, ownPid, dataDirectories) && executableName(entry.commandLine) in CORE_BINARIES
+
+    /**
+     * The executable name /proc shows as argv[0]; empty when the entry has no readable one.
+     *
+     * This is the whole of the difference [isCoreProcess] reads, so it is one helper rather than a
+     * predicate inlined at each site: a dry run has to report the same thing the rule decided on.
+     */
+    private fun executableName(commandLine: List<String>): String =
+        commandLine.firstOrNull()?.let { File(it).name }.orEmpty()
 
     /** A directory as Core spells it, minus the trailing separator it may be started with. */
     private fun normalized(path: String): String = path.trimEnd('/').ifEmpty { "/" }
@@ -83,8 +91,20 @@ object StaleCore {
         ProcessEntry(pid, commandLine)
     }
 
-    /** One process a dry run saw, and whether the stop rule would signal it. */
-    data class Candidate(val pid: Int, val commandLine: List<String>, val matched: Boolean)
+    /** What a dry run expects a stop to do with one candidate, worded as the report prints it. */
+    enum class Verdict(val label: String) {
+        /** Core itself: the signal pass signals this pid. */
+        CORE("Core"),
+
+        /** Accepted by [isOurCore] but not by [isCoreProcess]: the launcher, which only the wait-and-destroy path stops. */
+        LAUNCHER("launcher only"),
+
+        /** Only resembles a Core of ours, so neither path matches it. */
+        NO_MATCH("no match")
+    }
+
+    /** One process a dry run saw, and what a stop would do with it. */
+    data class Candidate(val pid: Int, val commandLine: List<String>, val verdict: Verdict)
 
     /**
      * The processes that could matter to a recovery: matched by [isOurCore], or only close to it.
@@ -104,7 +124,12 @@ object StaleCore {
             val mentionsCore = entry.commandLine.any { it.contains(CORE_NAME) }
             val mentionsDirectory = entry.commandLine.any { token -> accepted.any { token.contains(it) } }
             if (!mentionsCore && !mentionsDirectory) return@mapNotNull null
-            Candidate(entry.pid, entry.commandLine, isOurCore(entry, ownPid, accepted))
+            val verdict = when {
+                isCoreProcess(entry, ownPid, accepted) -> Verdict.CORE
+                isOurCore(entry, ownPid, accepted) -> Verdict.LAUNCHER
+                else -> Verdict.NO_MATCH
+            }
+            Candidate(entry.pid, entry.commandLine, verdict)
         }
     }
 
@@ -113,9 +138,17 @@ object StaleCore {
      *
      * The match rule reads Core's command line, and under PRoot the launcher's own command line
      * names the binary as well, so the only proof that the rule recognises a real orphan is to read
-     * /proc back from the device. This lists every candidate with its pids and argv and says
-     * whether it would be signalled, and never sends a signal, so it is safe to log before the
-     * recovery acts and safe to read afterwards.
+     * /proc back from the device. This lists every candidate with its pids and argv and says what a
+     * stop would do with it — signalled as Core, left to the launcher's own wait-and-destroy path, or
+     * matched by neither — and never sends a signal, so it is safe to log before the recovery acts
+     * and safe to read afterwards.
+     *
+     * The distinction between the first two is the stop's weakest assumption: only argv[0] naming
+     * Core's binary separates a Core from the PRoot launcher tracing it, and only a device's /proc
+     * shows what argv[0] really is under PRoot. So the report says, per candidate, which of the two
+     * rules claimed it and what argv[0] it read, and one line at the end says whether the signal pass
+     * would find a Core at all: a listing of launchers only is the case where the stop would signal
+     * nothing and destroy the launcher first, which is the orphaning the narrowing exists to avoid.
      */
     fun dryRun(
         dataDirectories: Set<String>,
@@ -125,23 +158,48 @@ object StaleCore {
 
     /** [dryRun]'s text over an already-read /proc listing, so the report itself is a unit test. */
     fun report(candidates: List<Candidate>, dataDirectories: Set<String>): String = buildString {
+        val cores = candidates.count { it.verdict == Verdict.CORE }
+        val launchers = candidates.count { it.verdict == Verdict.LAUNCHER }
         appendLine("stale Core dry run: nothing is signalled")
         appendLine("Data directories: " + dataDirectories.joinToString(", "))
-        appendLine("Candidates: ${candidates.size}; would be signalled: ${candidates.count { it.matched }}")
+        appendLine(
+            "Candidates: ${candidates.size}; signal pass would stop $cores as Core, " +
+                "$launchers launcher only, ${candidates.size - cores - launchers} no match"
+        )
         if (candidates.isEmpty()) {
             appendLine("No process /proc shows mentions Core's binary or this app's data directory.")
+        } else {
+            appendLine(
+                "\"Core\" lines are signalled by the signal pass; \"launcher only\" lines are left " +
+                    "to the wait-and-destroy path and never signalled."
+            )
         }
         candidates.take(MAX_REPORTED_CANDIDATES).forEach { candidate ->
             append("  pid ")
             append(candidate.pid)
-            append(if (candidate.matched) " MATCH " else " no match ")
+            append(' ')
+            append(verdictText(candidate))
+            append(' ')
             append(commandLineText(candidate.commandLine))
             appendLine()
         }
         if (candidates.size > MAX_REPORTED_CANDIDATES) {
             appendLine("  … ${candidates.size - MAX_REPORTED_CANDIDATES} more not shown")
         }
+        if (candidates.isNotEmpty() && cores == 0) {
+            appendLine(
+                "Nothing would be signalled as Core: no candidate's argv[0] names Core's binary, so " +
+                    "the signal pass would stop nothing and the launcher would be destroyed first."
+            )
+        }
     }.trimEnd()
+
+    /** The verdict plus the argv[0] it was decided on, which is the part only a device can provide. */
+    private fun verdictText(candidate: Candidate): String {
+        if (candidate.verdict == Verdict.NO_MATCH) return candidate.verdict.label
+        val argv0 = executableName(candidate.commandLine).ifEmpty { "none" }
+        return "${candidate.verdict.label} (argv[0] $argv0)"
+    }
 
     private fun commandLineText(commandLine: List<String>): String {
         val joined = commandLine.joinToString(" ")

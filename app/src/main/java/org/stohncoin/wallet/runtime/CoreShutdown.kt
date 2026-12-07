@@ -1,5 +1,7 @@
 package org.stohncoin.wallet.runtime
 
+import kotlinx.coroutines.delay
+
 /**
  * Reaches a Core that has not opened its RPC port yet.
  *
@@ -11,6 +13,8 @@ package org.stohncoin.wallet.runtime
  * opens the caller stops the process itself instead of giving up on it.
  *
  * The clock and the sleep are parameters, so the wait is a unit test rather than a timing test.
+ * The default sleep is a coroutine delay, so a stop that is cancelled stops waiting at once instead
+ * of holding the caller for what is left of the bound.
  */
 object CoreShutdown {
     /**
@@ -25,6 +29,17 @@ object CoreShutdown {
      */
     const val RPC_READY_WAIT_MILLIS = 2_000L
 
+    /**
+     * How long an accepted stop waits for Core to shut down and for its launcher to exit.
+     *
+     * Core flushes its chainstate on the way out: usually a second or two, longer on a large or
+     * busy database. This wait is generous because nothing cuts the flush short — a Core that
+     * accepted the request is never signalled — and it is bounded only so a Stop the user asked
+     * for cannot hold the screen forever. Running out of it leaves Core to finish on its own; the
+     * next start's lock recovery is what deals with a process that never does.
+     */
+    const val ACCEPTED_STOP_WAIT_MILLIS = 30_000L
+
     private const val POLL_MILLIS = 250L
 
     /**
@@ -34,14 +49,19 @@ object CoreShutdown {
      * RPC to ask — the run never opened its port, the port has already closed, or the process is
      * gone — so the caller has to stop the process itself: an unanswered request is not a Core
      * that is stopping, and destroying its launcher would only orphan it.
+     *
+     * The wait between attempts is a coroutine delay rather than a blocking sleep, so a caller that
+     * is cancelled — a network switch, a screen the user left — leaves the wait at once instead of
+     * sitting out the rest of the bound. That is what lets the other network start as soon as the
+     * request is refused or accepted.
      */
-    fun requestStop(
+    suspend fun requestStop(
         stillRunning: () -> Boolean,
         requestStop: () -> Unit,
         waitMillis: Long = RPC_READY_WAIT_MILLIS,
         pollMillis: Long = POLL_MILLIS,
         now: () -> Long = { System.currentTimeMillis() },
-        sleep: (Long) -> Unit = { Thread.sleep(it) }
+        sleep: suspend (Long) -> Unit = { delay(it) }
     ): Boolean {
         val deadline = now() + waitMillis
         while (true) {

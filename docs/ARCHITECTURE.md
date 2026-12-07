@@ -62,9 +62,11 @@ rpcbind=127.0.0.1
 
 PRoot only traces Core; it is not a parent the system kills together with it. Destroying the launcher while Core runs leaves Core behind, and a Core left behind keeps the data directory lock, so every later start dies on `Cannot obtain a lock on data directory …`. A stop therefore never destroys the launcher first:
 
-- It asks Core to shut down over RPC (`stop`), retrying for up to ten seconds. A stop or a network switch that arrives while Core is starting finds no port yet — Core opens RPC only after loading its chain index — and that early stop is exactly what the retry exists for.
-- If the port never opens, Core is stopped by signal (SIGTERM first, SIGKILL only for a survivor) while the launcher is still alive, using the same matching rule as the lock recovery below.
-- Only then is the launcher waited for and, if it still has to go, destroyed; any Core left after that is stopped too.
+- It asks Core to shut down over RPC (`stop`), retrying for up to two seconds. A stop or a network switch that arrives while Core is starting finds no port yet — Core opens RPC only after loading its chain index — and that early stop is exactly what the retry exists for. The retry is a coroutine delay, not a blocking sleep, so a stop that a switch cancels releases at once and the other network starts as soon as the request is refused or accepted; a stop that is cancelled still finishes its teardown before the cancellation continues, so no Core is left holding the lock.
+- A stop Core accepted is only waited for, for up to thirty seconds. Core flushes its chainstate as it exits and its launcher exits with it, so nothing is destroyed or signalled during that: destroying the launcher abandons the Core it traces, and a signal would cut the flush off mid-write. If the wait runs out, Core is left to finish on its own and the next start's lock recovery deals with it.
+- Only a stop Core never accepted is signalled: Core's own process is stopped (SIGTERM first, SIGKILL only for a survivor) while the launcher is still alive. This match is narrower than the lock recovery's: the PRoot launcher's command line names Core's binary, so the recovery rule accepts it, and signalling it here would destroy the process that is still tracing Core. Only `argv[0]` naming Core separates the two.
+- The launcher is never signalled. It is waited for and, only if it still has to go, destroyed.
+- One sweep then runs with the lock recovery's full rule, so a Core that outlived both steps is stopped instead of holding the lock. It belongs to this path alone, because nothing in a stop signals the same process twice and a Core that took the shutdown request is never swept.
 - The output drain thread is joined after Core is gone, so this run's last lines are written before the next run's marker rather than after it.
 
 The node screen shows **Stopping** for the whole of that sequence, and a network switch waits for it before starting the other network, because both runs share one data directory lock.
@@ -84,6 +86,8 @@ One start failure is distinguishable from the rest: `isDataDirectoryLockFailure`
 - `data directory lock recovery: no stale Core process was found` — nothing matched this app's data directory, so the lock belongs to something this app did not start and is left alone.
 
 A process matches only when its arguments name Core's binary (`stohncoind`, or `libstohncoind.so` natively) **and** carry `-datadir=` in one of the two spellings this app launches with: the real path natively, `/home/stohn/.stohn` under PRoot. Another wallet's Core, the `stohncoin-wallet` tool and the app's own process never match. The line appearing at all means a Core outlived the app's control of it; with the stop described above that should be rare, and it is the last resort, not a routine step.
+
+Before it signals anything the recovery records a dry run as `staleCoreDryRun`: every process whose command line names Core's binary or one of this app's data directories, each labelled `Core` (the stop's signal pass signals it), `launcher only` (accepted by the recovery rule but not by the stop's narrower one, so it is left to the wait-and-destroy path) or `no match`, together with the `argv[0]` the label was decided on. The labels are the whole point of the line: the stop separates Core from the launcher tracing it only by `argv[0]`, and only a device's `/proc` shows what `argv[0]` really is under PRoot, so one recovery log answers whether the rule recognises a real Core there. A listing with no `Core` candidate ends with its own line saying the signal pass would stop nothing and the launcher would be destroyed first, which is what a wrong `argv[0]` answer looks like.
 
 ## Network and peers
 

@@ -1,5 +1,10 @@
 package org.stohncoin.wallet.runtime
 
+import java.io.IOException
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -9,6 +14,8 @@ import org.junit.Test
  * The wait a stop uses to reach a Core that is still starting. Giving up too early destroys the
  * PRoot launcher while Core is alive, which is how the data directory lock is left behind; never
  * giving up would hang the network switch, so the wait is bounded and says whether it reached Core.
+ * The wait also has to end when its caller does: a network switch cancels the stop it interrupted,
+ * and that cancellation must not be held behind the bound.
  */
 class CoreShutdownTest {
     private var clock = 0L
@@ -22,7 +29,7 @@ class CoreShutdownTest {
     }
 
     @Test
-    fun aCoreThatAnswersAtOnceIsAskedOnce() {
+    fun aCoreThatAnswersAtOnceIsAskedOnce() = runBlocking {
         var calls = 0
 
         val stopped = CoreShutdown.requestStop(
@@ -38,7 +45,7 @@ class CoreShutdownTest {
     }
 
     @Test
-    fun aStartingCoreIsAskedAgainUntilItsPortOpens() {
+    fun aStartingCoreIsAskedAgainUntilItsPortOpens() = runBlocking {
         var calls = 0
 
         val stopped = CoreShutdown.requestStop(
@@ -46,7 +53,7 @@ class CoreShutdownTest {
             // The port is not open yet: Core refuses the connection rather than the message.
             requestStop = {
                 calls++
-                if (calls < 3) throw java.io.IOException("Failed to connect to /127.0.0.1")
+                if (calls < 3) throw IOException("Failed to connect to /127.0.0.1")
             },
             now = { now() },
             sleep = { sleep(it) }
@@ -58,14 +65,14 @@ class CoreShutdownTest {
     }
 
     @Test
-    fun aCoreThatNeverAnswersIsGivenUpOnAtTheBound() {
+    fun aCoreThatNeverAnswersIsGivenUpOnAtTheBound() = runBlocking {
         var calls = 0
 
         val stopped = CoreShutdown.requestStop(
             stillRunning = { true },
             requestStop = {
                 calls++
-                throw java.io.IOException("Failed to connect to /127.0.0.1")
+                throw IOException("Failed to connect to /127.0.0.1")
             },
             now = { now() },
             sleep = { sleep(it) }
@@ -88,7 +95,17 @@ class CoreShutdownTest {
     }
 
     @Test
-    fun aCoreThatAlreadyExitedIsNotAsked() {
+    fun anAcceptedStopWaitsLongEnoughForCoreToFlush() {
+        // Core flushes its chainstate as it exits, and the accepted path waits for that instead of
+        // signalling, so its wait is far longer than the request grace. It stays bounded only so a
+        // Stop cannot hang the screen; reaching the end is not a reason to kill Core.
+        assertTrue(CoreShutdown.ACCEPTED_STOP_WAIT_MILLIS >= 20_000L)
+        assertTrue(CoreShutdown.ACCEPTED_STOP_WAIT_MILLIS <= 60_000L)
+        assertTrue(CoreShutdown.ACCEPTED_STOP_WAIT_MILLIS > CoreShutdown.RPC_READY_WAIT_MILLIS)
+    }
+
+    @Test
+    fun aCoreThatAlreadyExitedIsNotAsked() = runBlocking {
         var calls = 0
 
         val stopped = CoreShutdown.requestStop(
@@ -103,14 +120,14 @@ class CoreShutdownTest {
     }
 
     @Test
-    fun theWaitEndsWhenTheProcessGoesAwayMidWay() {
+    fun theWaitEndsWhenTheProcessGoesAwayMidWay() = runBlocking {
         var calls = 0
 
         val stopped = CoreShutdown.requestStop(
             stillRunning = { calls < 2 },
             requestStop = {
                 calls++
-                throw java.io.IOException("Failed to connect to /127.0.0.1")
+                throw IOException("Failed to connect to /127.0.0.1")
             },
             now = { now() },
             sleep = { sleep(it) }
@@ -118,5 +135,35 @@ class CoreShutdownTest {
 
         assertFalse(stopped)
         assertEquals(2, calls)
+    }
+
+    @Test(timeout = 10_000)
+    fun aCancelledWaitLeavesAtOnceInsteadOfHoldingTheBound() = runBlocking {
+        // A network switch cancels the stop it interrupted, during STARTING when the request is
+        // still being refused. With a blocking sleep the switch would sit out the whole bound
+        // before the other network could start; the wait has to end with the cancellation.
+        var calls = 0
+        val waiting = launch {
+            CoreShutdown.requestStop(
+                stillRunning = { true },
+                requestStop = {
+                    calls++
+                    throw IOException("Failed to connect to /127.0.0.1")
+                },
+                waitMillis = 60_000L,
+                sleep = { delay(it) }
+            )
+        }
+        while (calls == 0) delay(5)
+
+        val cancelledAt = System.currentTimeMillis()
+        waiting.cancelAndJoin()
+        val releasedIn = System.currentTimeMillis() - cancelledAt
+
+        assertTrue("the cancelled wait released its caller in $releasedIn ms", releasedIn < 2_000L)
+        assertTrue(waiting.isCancelled)
+        val afterCancel = calls
+        delay(400)
+        assertEquals("a cancelled wait asks Core nothing more", afterCancel, calls)
     }
 }
