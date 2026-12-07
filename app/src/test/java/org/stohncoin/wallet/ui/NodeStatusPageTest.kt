@@ -39,10 +39,16 @@ class NodeStatusPageTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private fun state(peers: Int, status: NodeController.Status = NodeController.Status.SYNCING) = NodeController.State(
+    private fun state(
+        peers: Int,
+        status: NodeController.Status = NodeController.Status.SYNCING,
+        peerProbe: String? = null,
+        message: String = "Synchronizing Stohn blockchain…"
+    ) = NodeController.State(
         status = status,
         peers = peers,
-        message = "Synchronizing Stohn blockchain…"
+        message = message,
+        peerProbe = peerProbe
     )
 
     /**
@@ -64,13 +70,20 @@ class NodeStatusPageTest {
         mainnetPeer: String? = if (network == RuntimeBackend.Network.MAINNET) savedPeer else null,
         skippedPeer: String? = null,
         running: Boolean = true,
+        peerProbe: String? = null,
+        message: String = "Synchronizing Stohn blockchain…",
         onTestnetPeer: (String?) -> Unit = {},
         onMainnetPeer: (String?) -> Unit = {},
         dialogs: NodeStatusDialogs = NodeStatusDialogs()
     ) {
         compose.setContent {
             NodeStatusPage(
-                state = state(peers(), if (running) NodeController.Status.SYNCING else NodeController.Status.STOPPED),
+                state = state(
+                    peers(),
+                    if (running) NodeController.Status.SYNCING else NodeController.Status.STOPPED,
+                    peerProbe = peerProbe,
+                    message = message
+                ),
                 runningForMillis = ZeroPeerHint.DELAY_MILLIS,
                 target = NodeStatusTarget(
                     network = activeNetwork.value,
@@ -604,6 +617,41 @@ class NodeStatusPageTest {
         compose.onNodeWithText("203.0.113.9:37218").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("OUT").assertExists()
         compose.onNodeWithText("42 ms · headers 900000 · started at 880000").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun theControllersOwnProbeIsShownWithoutPressingTestConnection() {
+        // The controller runs the probe after half a minute of 0 peers and puts its answer in the
+        // state; the screen has to show it as it stands, with no tap and no second probe.
+        render(peers = { 0 }, peerProbe = "None of the 9 bundled seeds responded (timeouts).")
+
+        compose.onNodeWithText("Automatic connection test").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("None of the 9 bundled seeds responded (timeouts).").assertExists()
+    }
+
+    @Test
+    fun theAutomaticProbeIsNotShownOnceAPeerConnects() {
+        render(peers = { 2 }, peerProbe = "None of the 9 bundled seeds responded (timeouts).")
+
+        compose.onNodeWithText("Automatic connection test").assertDoesNotExist()
+        compose.onNodeWithText("None of the 9 bundled seeds responded", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun aZeroPeerRunIsNotDescribedAsSynchronizing() {
+        render(peers = { 0 }, message = "No peers yet — the node cannot download the chain until one connects.")
+
+        compose.onNodeWithText("No peers yet", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Synchronizing Stohn blockchain…", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun aStoppedNodeShowsNoProbeFromTheRunThatEnded() {
+        // A probe still in flight when the node stops would otherwise land on the stopped state,
+        // where the peer count is 0 too.
+        render(peers = { 0 }, running = false, peerProbe = "None of the 9 bundled seeds responded (timeouts).")
+
+        compose.onNodeWithText("Automatic connection test").assertDoesNotExist()
     }
 
     @Test

@@ -265,6 +265,17 @@ fun NodeStatusPage(
                         ) { Text("Clear saved peer", color = Electric, fontSize = 11.sp) }
                     }
                 }
+                // The controller probes the peers itself once a run has had none for half a minute,
+                // so this is here without the user pressing Test connection. A manual test of the
+                // same stretch supersedes it, so the two answers never sit side by side.
+                if (running && peers == 0 && connectionTest == null) {
+                    state.peerProbe?.let { probe ->
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Automatic connection test", color = Color(0xFFE9B455), fontSize = 11.sp)
+                            Text(probe, color = DarkMuted, fontSize = 11.sp)
+                        }
+                    }
+                }
                 if (showNoPeerHint && peers == 0) {
                     // A peer Core skipped was never dialled, so it cannot be blamed for 0 peers.
                     val zeroPeerHint = when {

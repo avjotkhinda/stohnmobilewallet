@@ -61,6 +61,11 @@ class NodeController private constructor(context: Context) : SendGateway {
     private var startJob: Job? = null
     // Wall-clock start of the current Core run, kept here so a reopened screen measures the run.
     @Volatile private var runningSinceMillis: Long? = null
+    // When this run first reported zero peers, and whether it has explained that once already.
+    @Volatile private var zeroPeerSinceMillis: Long? = null
+    @Volatile private var peerProbeLogged = false
+    // The automatic probe's answer for this run, kept beside the state so a poll cannot drop it.
+    @Volatile private var zeroPeerProbe: String? = null
     // The peer the current Core run started without, recorded where Core's arguments are decided.
     @Volatile private var skippedInRun: SkippedPeer? = null
 
@@ -78,7 +83,13 @@ class NodeController private constructor(context: Context) : SendGateway {
         val initialBlockDownload: Boolean = true,
         /** Whole percent of headers validated, or null before Core reports any headers. */
         val syncPercent: Int? = null,
-        val message: String = "Node stopped"
+        val message: String = "Node stopped",
+        /**
+         * What this run's own probe of the peers it was given found, once it had none for long
+         * enough to be the answer. Null before that, after a peer connects, and for a run that has
+         * not probed, so the screen only ever shows an answer about the run it is looking at.
+         */
+        val peerProbe: String? = null
     ) {
         /** True while the node is up, which is when the user may ask it to stop. */
         val isRunning: Boolean
@@ -111,6 +122,9 @@ class NodeController private constructor(context: Context) : SendGateway {
                 var started: RuntimeBackend? = null
                 try {
                     runningSinceMillis = System.currentTimeMillis()
+                    zeroPeerSinceMillis = null
+                    peerProbeLogged = false
+                    zeroPeerProbe = null
                     _state.value = State(status = Status.STARTING, message = "Installing Full Mode runtime…")
                     RuntimeInstaller.installIfNeeded(appContext)
                     _state.value = State(status = Status.STARTING, message = "Starting Stohn Core…")
@@ -297,6 +311,7 @@ class NodeController private constructor(context: Context) : SendGateway {
             failures = 0
             logDiagnostic("poll", "blocks=${info.blocks} headers=${info.headers} peers=${info.peers} ibd=${info.ibd}")
             val ready = info.headers > 0 && info.blocks >= info.headers && !info.ibd
+            explainZeroPeersOnce(info)
             _state.value = State(
                 status = if (ready) Status.READY else Status.SYNCING,
                 blocks = info.blocks,
@@ -304,9 +319,41 @@ class NodeController private constructor(context: Context) : SendGateway {
                 peers = info.peers,
                 initialBlockDownload = info.ibd,
                 syncPercent = if (ready) 100 else SyncProgress.percent(info.blocks, info.headers),
-                message = if (ready) "Stohn Core is synchronized" else "Synchronizing Stohn blockchain…"
+                message = syncMessage(info, ready),
+                // A probe answer belongs to the zero-peer stretch it was measured in.
+                peerProbe = if (info.peers == 0) zeroPeerProbe else null
             )
             delay(3000)
+        }
+    }
+
+    /**
+     * Probes the peers this run was given, once, when it has sat at zero peers long enough for that
+     * to be the answer rather than a slow start. A node with no peer downloads nothing, and only a
+     * probe can say whether that is DNS, a refused port, or an address that never answers — which
+     * is the thing the user needs to know, whether or not they open Node Status.
+     */
+    private fun explainZeroPeersOnce(info: RuntimeBackend.NodeInfo) {
+        if (info.peers > 0) {
+            zeroPeerSinceMillis = null
+            zeroPeerProbe = null
+            return
+        }
+        val now = System.currentTimeMillis()
+        val since = zeroPeerSinceMillis ?: now.also { zeroPeerSinceMillis = it }
+        if (peerProbeLogged || now - since < NO_PEER_PROBE_DELAY_MILLIS) return
+        peerProbeLogged = true
+        scope.launch {
+            val answer = runCatching { SeedConnectionSelfTest.probe(activeNetwork, peer()) }
+            answer.onSuccess { result -> logDiagnostic("SeedSelfTest", SeedConnectionSelfTest.report(result)) }
+                .onFailure { failure -> logDiagnostic("SeedSelfTest", "automatic peer probe failed", failure) }
+            // Shown on Node Status without the user pressing anything, so it is written to the state
+            // as well as the log. A run that started another one has already replaced the state.
+            zeroPeerProbe = answer.fold(
+                onSuccess = { SeedConnectionSelfTest.summary(it) },
+                onFailure = { "Automatic connection test failed: ${it.message ?: "unknown error"}" }
+            )
+            _state.value = _state.value.copy(peerProbe = zeroPeerProbe)
         }
     }
 
@@ -700,6 +747,8 @@ class NodeController private constructor(context: Context) : SendGateway {
         // the app can clear by itself.
         private const val DATADIR_LOCK_FAILURE = "Cannot obtain a lock on data directory"
         private const val RPC_READY_POLL_MILLIS = 500L
+        // How long a run may report zero peers before it explains itself, unprompted, once.
+        private const val NO_PEER_PROBE_DELAY_MILLIS = 30_000L
         private const val RPC_FAILURE_OUTPUT_BYTES = 4096
         private const val RPC_FAILURE_OUTPUT_CHARS = 1500
         private const val DIAGNOSTICS_MAX_BYTES = 512L * 1024L
@@ -765,6 +814,19 @@ class NodeController private constructor(context: Context) : SendGateway {
                 append("; still alive: ")
                 append(outcome.survivors.joinToString(", "))
             }
+        }
+
+        /**
+         * What the node is doing, in terms the screen can stand behind: a run with no peers cannot
+         * download the chain however long it waits, so it must not be described as progress.
+         */
+        internal fun syncMessage(info: RuntimeBackend.NodeInfo, ready: Boolean): String = when {
+            ready -> "Stohn Core is synchronized"
+            info.peers == 0 && info.headers == 0L ->
+                "No peers yet — the node cannot download the chain until one connects."
+            info.peers == 0 ->
+                "No peers — waiting for one to connect; ${info.blocks} of ${info.headers} blocks are stored."
+            else -> "Synchronizing Stohn blockchain…"
         }
 
         internal fun rpcNotReadyMessage(alive: Boolean, output: String): String = buildString {

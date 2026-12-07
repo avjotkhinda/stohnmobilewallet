@@ -93,4 +93,6 @@ Stohn Core's testnet chain parameters clear both its DNS seeds and fixed seeds, 
 - **Optional peer**: open **Node Status**, tap **Set custom peer**, and enter `host` or `host:port` (bracket literal IPv6 addresses, e.g. `[2001:db8::1]:37218`). Save with a blank field to clear a saved peer; the fixed mainnet peer keeps being passed either way. The value is stored per network for the active chain, passed to Core as `-addnode=<peer>`, and a running node restarts to apply the change.
 - **Testnet** remains at 0 peers until a reachable testnet peer is entered this way.
 
+A run that reports 0 peers is described as such rather than as progress: the node's message says it cannot download the chain until a peer connects. Half a minute into that state the controller runs the seed self-test by itself — the same probe **Test connection** runs — and shows its one-sentence answer inline on **Node Status**, so the screen explains DNS failures, refused ports and stale seeds without the user having to ask. The answer is dropped when a peer connects or the run ends.
+
 Connection and DNS failures are captured in **Settings → Node diagnostics** under the Core output section (`core_output.log`).
