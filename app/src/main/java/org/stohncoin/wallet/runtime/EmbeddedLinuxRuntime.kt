@@ -146,10 +146,13 @@ class EmbeddedLinuxRuntime(
      * sweep follows that path alone, so nothing is signalled twice and nothing is left holding the
      * lock.
      *
-     * Both waits end with their caller. The RPC retry is a coroutine delay, so a stop that a
+     * Only the RPC retry ends with its caller. It is a coroutine delay, so a stop that a
      * network switch or a closed screen cancels returns at once instead of sitting out the
-     * bound, and the teardown the stop still owes runs un-cancelled before the cancellation
-     * continues.
+     * bound, and the teardown that stop still owes runs un-cancelled before the cancellation
+     * continues. The accepted wait is different: it is a blocking Process.waitFor that ignores
+     * cancellation, so a stop that is cancelled after Core has already accepted the request
+     * still blocks for up to thirty seconds while Core flushes its chainstate; the cancellation
+     * only takes effect once that wait returns.
      */
     override suspend fun stop() = withContext(Dispatchers.IO) {
         val p = process
@@ -161,7 +164,7 @@ class EmbeddedLinuxRuntime(
                     requestStop = { LocalRpc(dataDir, rpcPort).voidResult("stop") }
                 )
             } catch (cancelled: CancellationException) {
-                // The wait ends with the caller, and a caller that is gone is usually a network
+                // The RPC retry ends with the caller, and a caller that is gone is usually a network
                 // switch or a screen the user left. Core is still running and has to go now rather
                 // than when the next run begins, so the signal teardown runs where cancellation
                 // cannot reach it, and the cancellation then continues on its way.
