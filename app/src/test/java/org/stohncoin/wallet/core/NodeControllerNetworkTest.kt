@@ -39,7 +39,7 @@ class NodeControllerNetworkTest {
             override val dataDir: java.io.File get() = java.io.File("/tmp/fake")
             override val rpcPort: Int get() = 0
             override fun corePath(file: java.io.File): String = file.absolutePath
-            override suspend fun start() {}
+            override suspend fun start() = Unit
             override suspend fun stop() { throw kotlinx.coroutines.CancellationException("cancelled") }
             override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
                 RuntimeBackend.ToolResult(0, "", "")
@@ -51,7 +51,6 @@ class NodeControllerNetworkTest {
         @Suppress("UNCHECKED_CAST")
         val stateFlow = stateField.get(node) as kotlinx.coroutines.flow.MutableStateFlow<NodeController.State>
         val previousBackend = backendField.get(node)
-        val previousState = stateFlow.value
         backendField.set(node, fakeBackend)
         stateFlow.value = NodeController.State(status = NodeController.Status.READY)
         try {
