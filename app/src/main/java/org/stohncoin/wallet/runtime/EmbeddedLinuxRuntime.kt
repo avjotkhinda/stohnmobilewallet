@@ -47,6 +47,9 @@ class EmbeddedLinuxRuntime(
     private val libTalloc = File(nativeDir, "libtalloc.so")
     private val libShmem = File(nativeDir, "libandroid-shmem.so")
     private val dnsConfig = File(dataDir, "resolv.conf")
+    // How long this device's Core takes to leave after it accepts a stop, so the wait is set from
+    // measurement instead of a constant. Its own file, apart from the wallet's settings.
+    private val shutdownPrefs = context.getSharedPreferences("core_shutdown", Context.MODE_PRIVATE)
 
     /** The data directory is bound into the chroot at a fixed path, so that is the path Core sees. */
     override fun corePath(file: File): String = "$CHROOT_DATA_DIR/${file.name}"
@@ -175,12 +178,30 @@ class EmbeddedLinuxRuntime(
                 // a Core that is mid-write. The launcher exits when Core does, so this waits for
                 // that and nothing more; a wait that runs out leaves Core to finish rather than
                 // cutting its flush short.
-                if (!p.waitFor(CoreShutdown.ACCEPTED_STOP_WAIT_MILLIS, TimeUnit.MILLISECONDS)) {
+                //
+                // How long that wait is comes from this device's own stops: every exit is timed
+                // and logged, and the next wait is derived from the longest one (see
+                // CoreShutdown.acceptedStopWaitMillis). A stop that outlives the wait is recorded
+                // as evidence that the wait was too short, never as a reason to signal Core.
+                val evidence = acceptedStopEvidence()
+                val waitMillis = CoreShutdown.acceptedStopWaitMillis(evidence)
+                val acceptedAt = System.nanoTime()
+                if (p.waitFor(waitMillis, TimeUnit.MILLISECONDS)) {
+                    val exitedInMillis =
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - acceptedAt)
+                    Log.i(
+                        "EmbeddedLinuxRuntime",
+                        "Core exited $exitedInMillis ms after accepting the stop; " +
+                            "the wait was $waitMillis ms"
+                    )
+                    recordAcceptedStop(evidence.withExit(exitedInMillis))
+                } else {
                     Log.w(
                         "EmbeddedLinuxRuntime",
                         "Core accepted the stop and is still exiting after " +
-                            "${CoreShutdown.ACCEPTED_STOP_WAIT_MILLIS} ms; left to finish"
+                            "$waitMillis ms; left to finish"
                     )
+                    recordAcceptedStop(evidence.withOverrun())
                 }
             } else {
                 stopCoreBySignal(p)
@@ -209,6 +230,28 @@ class EmbeddedLinuxRuntime(
             }
         }
         stopLaunchedCores()
+    }
+
+    /**
+     * What this app has measured of earlier accepted stops. A record that cannot be read is no
+     * evidence, which is the same starting point as a fresh install.
+     */
+    private fun acceptedStopEvidence(): CoreShutdown.AcceptedStopEvidence = runCatching {
+        CoreShutdown.AcceptedStopEvidence.decode(
+            shutdownPrefs.getString(KEY_ACCEPTED_STOP_EVIDENCE, null)
+        )
+    }.getOrDefault(CoreShutdown.AcceptedStopEvidence())
+
+    /**
+     * Keeps a stop's measurement so the next wait comes from it. A write that fails only means
+     * the next stop starts from the evidence it already had.
+     */
+    private fun recordAcceptedStop(evidence: CoreShutdown.AcceptedStopEvidence) {
+        runCatching {
+            shutdownPrefs.edit()
+                .putString(KEY_ACCEPTED_STOP_EVIDENCE, evidence.encode())
+                .apply()
+        }
     }
 
     /**
@@ -299,6 +342,9 @@ class EmbeddedLinuxRuntime(
         dnsConfig.writeText(dnsServers.joinToString("\n") { "nameserver $it" } + "\n")
     }
 }
+
+/** Where this app keeps Core's measured exit time after an accepted stop. */
+private const val KEY_ACCEPTED_STOP_EVIDENCE = "accepted_stop_evidence"
 
 /** How long a stop waits for the drain thread to write Core's last lines. */
 private const val READER_JOIN_MILLIS = 1_000L

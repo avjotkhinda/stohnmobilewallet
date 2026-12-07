@@ -95,13 +95,103 @@ class CoreShutdownTest {
     }
 
     @Test
-    fun anAcceptedStopWaitsLongEnoughForCoreToFlush() {
-        // Core flushes its chainstate as it exits, and the accepted path waits for that instead of
-        // signalling, so its wait is far longer than the request grace. It stays bounded only so a
-        // Stop cannot hang the screen; reaching the end is not a reason to kill Core.
-        assertTrue(CoreShutdown.ACCEPTED_STOP_WAIT_MILLIS >= 20_000L)
-        assertTrue(CoreShutdown.ACCEPTED_STOP_WAIT_MILLIS <= 60_000L)
-        assertTrue(CoreShutdown.ACCEPTED_STOP_WAIT_MILLIS > CoreShutdown.RPC_READY_WAIT_MILLIS)
+    fun theFirstAcceptedStopWaitsTheStartingFigure() {
+        // Nothing has been measured before the first accepted stop, so it uses the starting figure
+        // rather than the ceiling: it is well above Core's ordinary flush and still far shorter
+        // than the half minute an old constant held Stopping for.
+        assertEquals(
+            CoreShutdown.FIRST_ACCEPTED_STOP_WAIT_MILLIS,
+            CoreShutdown.acceptedStopWaitMillis(CoreShutdown.AcceptedStopEvidence())
+        )
+        assertTrue(
+            CoreShutdown.FIRST_ACCEPTED_STOP_WAIT_MILLIS <
+                CoreShutdown.MAX_ACCEPTED_STOP_WAIT_MILLIS
+        )
+    }
+
+    @Test
+    fun theWaitComesFromTheLongestExitThisDeviceHasSeen() {
+        val evidence = CoreShutdown.AcceptedStopEvidence().withExit(1_500L)
+
+        assertEquals(4_500L, CoreShutdown.acceptedStopWaitMillis(evidence))
+    }
+
+    @Test
+    fun aSlowerExitRaisesTheNextWait() {
+        val quick = CoreShutdown.acceptedStopWaitMillis(
+            CoreShutdown.AcceptedStopEvidence().withExit(1_500L)
+        )
+        val slow = CoreShutdown.acceptedStopWaitMillis(
+            CoreShutdown.AcceptedStopEvidence().withExit(7_000L)
+        )
+
+        assertTrue("a slower exit must widen the wait ($quick -> $slow)", slow > quick)
+    }
+
+    @Test
+    fun aStopThatOutlivedItsWaitDoublesTheNextOne() {
+        val first = CoreShutdown.acceptedStopWaitMillis(CoreShutdown.AcceptedStopEvidence())
+        val afterOne = CoreShutdown.acceptedStopWaitMillis(
+            CoreShutdown.AcceptedStopEvidence().withOverrun()
+        )
+        val afterTwo = CoreShutdown.acceptedStopWaitMillis(
+            CoreShutdown.AcceptedStopEvidence().withOverrun().withOverrun()
+        )
+
+        assertEquals(first * 2, afterOne)
+        assertEquals(first * 4, afterTwo)
+    }
+
+    @Test
+    fun theWaitNeverFallsBelowItsFloorOrRisesAboveTheCeiling() {
+        val instant = CoreShutdown.AcceptedStopEvidence().withExit(10L)
+        val hung = CoreShutdown.AcceptedStopEvidence().withExit(600_000L)
+        val alwaysOverrun = CoreShutdown.AcceptedStopEvidence(overruns = 99)
+
+        assertEquals(
+            CoreShutdown.MIN_ACCEPTED_STOP_WAIT_MILLIS,
+            CoreShutdown.acceptedStopWaitMillis(instant)
+        )
+        assertEquals(
+            CoreShutdown.MAX_ACCEPTED_STOP_WAIT_MILLIS,
+            CoreShutdown.acceptedStopWaitMillis(hung)
+        )
+        assertEquals(
+            CoreShutdown.MAX_ACCEPTED_STOP_WAIT_MILLIS,
+            CoreShutdown.acceptedStopWaitMillis(alwaysOverrun)
+        )
+        // Even at its widest the accepted wait stays bounded, so Stop cannot hold the screen.
+        assertTrue(
+            CoreShutdown.acceptedStopWaitMillis(alwaysOverrun) <=
+                CoreShutdown.MAX_ACCEPTED_STOP_WAIT_MILLIS
+        )
+    }
+
+    @Test
+    fun evidenceSurvivesItsOwnEncoding() {
+        val evidence = CoreShutdown.AcceptedStopEvidence().withExit(2_345L).withOverrun()
+
+        assertEquals(evidence, CoreShutdown.AcceptedStopEvidence.decode(evidence.encode()))
+    }
+
+    @Test
+    fun damagedEvidenceReadsAsNone() {
+        assertEquals(
+            CoreShutdown.AcceptedStopEvidence(),
+            CoreShutdown.AcceptedStopEvidence.decode(null)
+        )
+        assertEquals(
+            CoreShutdown.AcceptedStopEvidence(),
+            CoreShutdown.AcceptedStopEvidence.decode("not a record")
+        )
+        assertEquals(
+            CoreShutdown.AcceptedStopEvidence(),
+            CoreShutdown.AcceptedStopEvidence.decode("1500")
+        )
+        assertEquals(
+            CoreShutdown.AcceptedStopEvidence(),
+            CoreShutdown.AcceptedStopEvidence.decode("-5,0")
+        )
     }
 
     @Test

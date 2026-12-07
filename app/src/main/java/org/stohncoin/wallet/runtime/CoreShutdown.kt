@@ -30,15 +30,82 @@ object CoreShutdown {
     const val RPC_READY_WAIT_MILLIS = 2_000L
 
     /**
-     * How long an accepted stop waits for Core to shut down and for its launcher to exit.
+     * The wait the first accepted stop uses, before this device has measured one.
      *
-     * Core flushes its chainstate on the way out: usually a second or two, longer on a large or
-     * busy database. This wait is generous because nothing cuts the flush short — a Core that
-     * accepted the request is never signalled — and it is bounded only so a Stop the user asked
-     * for cannot hold the screen forever. Running out of it leaves Core to finish on its own; the
-     * next start's lock recovery is what deals with a process that never does.
+     * Core flushes its chainstate on its way out, usually in a second or two. Nothing can know
+     * this device's figure before a stop has been timed, so the first stop gets a few seconds of
+     * room over that usual flush rather than the ceiling. Running out is not a cut-off either:
+     * nothing ever signals a Core that accepted the request, so a first stop that outlives this
+     * is left to finish and its measurement raises the next wait.
      */
-    const val ACCEPTED_STOP_WAIT_MILLIS = 30_000L
+    const val FIRST_ACCEPTED_STOP_WAIT_MILLIS = 6_000L
+
+    /** No accepted stop waits less than this, however fast this device's exits have been. */
+    const val MIN_ACCEPTED_STOP_WAIT_MILLIS = 3_000L
+
+    /**
+     * The ceiling for an accepted stop's wait.
+     *
+     * A Stop the user asked for must not hold *Stopping* indefinitely, and a Core left running
+     * past this is finished by the next start's lock recovery rather than cut off here.
+     */
+    const val MAX_ACCEPTED_STOP_WAIT_MILLIS = 30_000L
+
+    /** Room over the longest exit seen, because a chainstate flush grows with the database. */
+    private const val EXIT_HEADROOM = 3
+
+    /** Overruns kept; each one doubles the wait, and more than this many say nothing new. */
+    private const val MAX_OVERRUNS = 3
+
+    /**
+     * What this app has measured of Core leaving after it accepted a stop: the longest exit it
+     * has seen, and how often a stop outlived its wait. The caller persists it, so a measurement
+     * outlives the process that took it.
+     */
+    data class AcceptedStopEvidence(
+        val longestExitMillis: Long = 0L,
+        val overruns: Int = 0
+    ) {
+        fun withExit(millis: Long) =
+            AcceptedStopEvidence(maxOf(longestExitMillis, millis), overruns)
+
+        fun withOverrun() = copy(overruns = (overruns + 1).coerceAtMost(MAX_OVERRUNS))
+
+        fun encode(): String = "$longestExitMillis,$overruns"
+
+        companion object {
+            /**
+             * A missing or damaged record reads as no evidence, so the next stop starts from
+             * [FIRST_ACCEPTED_STOP_WAIT_MILLIS] instead of a bound assembled from part of a line.
+             */
+            fun decode(raw: String?): AcceptedStopEvidence {
+                val parts = raw?.split(',')
+                val exit = parts?.getOrNull(0)?.toLongOrNull()
+                val overruns = parts?.getOrNull(1)?.toIntOrNull()
+                if (parts?.size != 2 || exit == null || overruns == null) {
+                    return AcceptedStopEvidence()
+                }
+                if (exit < 0L || overruns < 0) return AcceptedStopEvidence()
+                return AcceptedStopEvidence(exit, overruns.coerceAtMost(MAX_OVERRUNS))
+            }
+        }
+    }
+
+    /**
+     * How long an accepted stop waits, from what this app has measured rather than a guess.
+     *
+     * The longest exit seen gets [EXIT_HEADROOM], so a chainstate that grew since the measurement
+     * does not run past it, and every stop that outlived its wait doubles the result: the wait
+     * only grows when a measurement says it was too short. It stays between
+     * [MIN_ACCEPTED_STOP_WAIT_MILLIS] and [MAX_ACCEPTED_STOP_WAIT_MILLIS], and before any
+     * measurement at all it is [FIRST_ACCEPTED_STOP_WAIT_MILLIS].
+     */
+    fun acceptedStopWaitMillis(evidence: AcceptedStopEvidence): Long {
+        val exit = evidence.longestExitMillis.coerceIn(0L, MAX_ACCEPTED_STOP_WAIT_MILLIS)
+        val base = if (exit == 0L) FIRST_ACCEPTED_STOP_WAIT_MILLIS else exit * EXIT_HEADROOM
+        return (base shl evidence.overruns)
+            .coerceIn(MIN_ACCEPTED_STOP_WAIT_MILLIS, MAX_ACCEPTED_STOP_WAIT_MILLIS)
+    }
 
     private const val POLL_MILLIS = 250L
 
