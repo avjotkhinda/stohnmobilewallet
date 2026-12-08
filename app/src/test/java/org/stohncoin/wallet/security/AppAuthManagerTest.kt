@@ -50,7 +50,7 @@ class AppAuthManagerTest {
         assertNotEquals("1234", stored)
         assertTrue("expected a PBKDF2 record but got $stored", stored!!.startsWith("pbkdf2-sha256$"))
         assertFalse("the PIN itself is stored somewhere in the record", stored.contains("1234"))
-        assertTrue(PinHasher.verify("1234", stored))
+        assertTrue(PinHasher.verify("1234".toCharArray(), stored))
     }
 
     @Test
@@ -61,7 +61,7 @@ class AppAuthManagerTest {
         val second = store.getString(AppAuthManager.KEY_UNLOCK_PIN, null)
 
         assertNotEquals("the salt is not random", first, second)
-        assertTrue(PinHasher.verify("1234", second))
+        assertTrue(PinHasher.verify("1234".toCharArray(), second))
     }
 
     @Test
@@ -233,7 +233,7 @@ class AppAuthManagerTest {
         // Users upgrading from the release that stored a bare SHA-256 keep their PIN, and the next
         // successful unlock rewrites the record in the salted format.
         store.edit()
-            .putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.legacySha256Hex("1234"))
+            .putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.legacySha256Hex("1234".toCharArray()))
             .putBoolean(AppAuthManager.KEY_APP_LOCK_ENABLED, true)
             .commit()
 
@@ -241,12 +241,12 @@ class AppAuthManagerTest {
 
         val upgraded = store.getString(AppAuthManager.KEY_UNLOCK_PIN, null)
         assertFalse("the weak digest survived a successful unlock", PinHasher.isLegacy(upgraded))
-        assertTrue(PinHasher.verify("1234", upgraded))
+        assertTrue(PinHasher.verify("1234".toCharArray(), upgraded))
     }
 
     @Test
     fun `a failed attempt against a legacy digest leaves it alone`() {
-        store.edit().putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.legacySha256Hex("1234")).commit()
+        store.edit().putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.legacySha256Hex("1234".toCharArray())).commit()
 
         assertEquals(AppAuthManager.PinVerdict.Incorrect, AppAuthManager.submitPin(store, "9999", NOW))
 

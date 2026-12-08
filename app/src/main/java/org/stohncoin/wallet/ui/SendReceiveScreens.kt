@@ -273,6 +273,9 @@ fun SendPage(
                     scope.launch {
                         onBusy(true)
                         val passChars = if (info?.encrypted == true) passphrase.toCharArray() else null
+                        // The writable copy now owns the passkey; dropping the text-field String
+                        // here means the immutable copy is collectable before the RPC even starts.
+                        passphrase = ""
                         try {
                             node.send(address, amount, passChars, subtractFee, confTarget, selectedInputs)
                             runCatching { withContext(Dispatchers.IO) { persistLabel(addressBookDir, address.trim(), label, addressBookKey) } }

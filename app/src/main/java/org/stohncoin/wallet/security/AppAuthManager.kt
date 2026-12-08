@@ -150,13 +150,21 @@ object AppAuthManager {
             "PIN must be $MIN_PIN_LENGTH-$MAX_PIN_LENGTH digits"
         }
         require(pin.all { it.isDigit() }) { "PIN must contain digits only" }
-        store.edit {
-            putString(KEY_UNLOCK_PIN, PinHasher.hash(pin))
-            putBoolean(KEY_APP_LOCK_ENABLED, true)
-            putInt(KEY_FAILURES, 0)
-            putLong(KEY_BLOCKED_UNTIL, 0L)
-            putLong(KEY_BLOCKED_UNTIL_ELAPSED, 0L)
-            putLong(KEY_ELAPSED_ANCHOR, 0L)
+        // The String is the caller's text-field value; the hashing path takes a writable copy so
+        // nothing it does leaves the PIN in an array that nobody can clear.
+        val secret = pin.toCharArray()
+        try {
+            val record = PinHasher.hash(secret)
+            store.edit {
+                putString(KEY_UNLOCK_PIN, record)
+                putBoolean(KEY_APP_LOCK_ENABLED, true)
+                putInt(KEY_FAILURES, 0)
+                putLong(KEY_BLOCKED_UNTIL, 0L)
+                putLong(KEY_BLOCKED_UNTIL_ELAPSED, 0L)
+                putLong(KEY_ELAPSED_ANCHOR, 0L)
+            }
+        } finally {
+            secret.fill('\u0000')
         }
     }
 
@@ -190,17 +198,22 @@ object AppAuthManager {
             return PinVerdict.Blocked(PinThrottle.remainingMillis(state, now, elapsedNow))
         }
         val stored = store.getString(KEY_UNLOCK_PIN, null) ?: return PinVerdict.Incorrect
-        if (PinHasher.verify(pin, stored)) {
-            val success = PinThrottle.afterSuccess()
-            store.edit {
-                putInt(KEY_FAILURES, success.failures)
-                putLong(KEY_BLOCKED_UNTIL, success.blockedUntilWall)
-                putLong(KEY_BLOCKED_UNTIL_ELAPSED, success.blockedUntilElapsed)
-                putLong(KEY_ELAPSED_ANCHOR, success.elapsedAnchor)
-                // A correct PIN is the moment a legacy unsalted digest can be replaced safely.
-                if (PinHasher.isLegacy(stored)) putString(KEY_UNLOCK_PIN, PinHasher.hash(pin))
+        val secret = pin.toCharArray()
+        try {
+            if (PinHasher.verify(secret, stored)) {
+                val success = PinThrottle.afterSuccess()
+                store.edit {
+                    putInt(KEY_FAILURES, success.failures)
+                    putLong(KEY_BLOCKED_UNTIL, success.blockedUntilWall)
+                    putLong(KEY_BLOCKED_UNTIL_ELAPSED, success.blockedUntilElapsed)
+                    putLong(KEY_ELAPSED_ANCHOR, success.elapsedAnchor)
+                    // A correct PIN is the moment a legacy unsalted digest can be replaced safely.
+                    if (PinHasher.isLegacy(stored)) putString(KEY_UNLOCK_PIN, PinHasher.hash(secret))
+                }
+                return PinVerdict.Success
             }
-            return PinVerdict.Success
+        } finally {
+            secret.fill('\u0000')
         }
         val next = PinThrottle.afterFailure(state, now, elapsedNow)
         store.edit {

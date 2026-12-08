@@ -48,6 +48,13 @@ rediscovered:
   plain `remember` (never `rememberSaveable`, which would persist it into the activity's saved-state
   bundle) and empties it on send, cancel and dismissal; the backup screen empties its password
   after every export, restore or verification.
+- **The app-lock PIN.** `PinHasher` takes a `CharArray` and never holds the PIN as text: the
+  PBKDF2 record, the legacy SHA-256 digest and the constant-time comparison all work from that
+  array, which `AppAuthManager` converts once per attempt and wipes afterwards. The `String` that
+  `submitPin`/`setPin` receive is the lock screen's text-field value, and the one copy that cannot
+  be avoided while the user is typing. The send screen drops its `String` as soon as the writable
+  copy exists, before the RPC starts; the backup password stays in composition until a restore is
+  confirmed, because the confirmation dialog re-uses it without asking again.
 - **JSON-RPC parameters.** `org.json` accepts only `String`, so `WalletRpc.unlock`,
   `encrypt` and `changePassphrase` each pass `String(passphrase)` into the request. Core's RPC
   protocol has no binary-safe alternative, so this copy is required for the operation to happen.
