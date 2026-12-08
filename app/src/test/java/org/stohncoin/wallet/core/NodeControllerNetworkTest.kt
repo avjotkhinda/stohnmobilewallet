@@ -449,6 +449,48 @@ class NodeControllerNetworkTest {
     }
 
     @Test
+    fun invalidatingTheCacheResolvesTheStagedDocumentWithoutWaitingForTheRunToEnd() {
+        // The refresh path (MainActivity, after a signed document lands) only calls
+        // invalidatePinnedPeersCache(), with no run record and no stop behind it. If the drop is
+        // ever lost, the row keeps naming the peers of the superseded document until something
+        // else clears the cache, which is exactly the silent regression this covers.
+        val node = node()
+        node.stopCoreFromService() // this test exercises the document path, not a run's record
+        node.invalidatePinnedPeersCache()
+        val old = SignedRuntimeManifest.builtin().copy(mainnetPeers = listOf("198.51.100.7"))
+        val staged = SignedRuntimeManifest.builtin().copy(version = 4, mainnetPeers = listOf("203.0.113.9"))
+        var current = old
+        var resolutions = 0
+        val previous = node.documentPins
+        node.documentPins = {
+            resolutions++
+            current
+        }
+        try {
+            assertEquals(listOf("198.51.100.7"), node.pinnedPeers())
+            assertEquals(1, resolutions)
+
+            // Cached, so the row cannot see the staged document on its own.
+            current = staged
+            assertEquals(listOf("198.51.100.7"), node.pinnedPeers())
+            assertEquals(1, resolutions)
+
+            // The refresh drops the cache; the very next read must resolve the staged document.
+            node.invalidatePinnedPeersCache()
+            assertEquals(listOf("203.0.113.9"), node.pinnedPeers())
+            assertEquals("an invalidation must force a fresh resolution", 2, resolutions)
+
+            // The fresh result is cached again, so the refresh does not turn every frame into a
+            // signature check.
+            assertEquals(listOf("203.0.113.9"), node.pinnedPeers())
+            assertEquals(2, resolutions)
+        } finally {
+            node.documentPins = previous
+            node.invalidatePinnedPeersCache()
+        }
+    }
+
+    @Test
     fun aRecordFromAnotherNetworkIsNotReportedAfterASwitch() {
         val node = node()
         node.recordRunPeer(RuntimeBackend.Network.TESTNET, "node_bad.example:47218")
