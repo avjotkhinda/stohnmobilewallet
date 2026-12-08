@@ -399,29 +399,39 @@ class NodeController private constructor(context: Context) : SendGateway {
     confTarget: Int?,
     inputs: List<WalletRpc.Utxo> = emptyList()
 ): String {
+        val secret = passphrase?.takeIf { it.isNotEmpty() }
         var delayMs = 500L
-        for (attempt in 1..4) {
-            try {
-                return walletMutex.withLock {
-                    val rpc = walletRpc()
-                    try {
-                        if (passphrase != null && passphrase.isNotEmpty()) rpc.unlock(passphrase)
-                        val txid = rpc.send(address, amountSatoshis, subtractFeeFromAmount, confTarget = confTarget, inputs = inputs)
-                        // A spend is when a stale backup starts losing real money, so count it.
-                        recordSend()
-                        txid
-                    } finally {
-                        if (passphrase != null && passphrase.isNotEmpty()) runCatching { rpc.lock() }
-                        passphrase?.fill('\u0000')
+        try {
+            for (attempt in 1..4) {
+                try {
+                    return walletMutex.withLock {
+                        val rpc = walletRpc()
+                        // WalletRpc.unlock wipes the array it is given, so each attempt hands over
+                        // its own writable copy. Passing the caller's array directly let the first
+                        // attempt destroy the passkey the retries still needed, and left the UI no
+                        // way to retry without turning the String it holds into another copy.
+                        val attemptSecret = secret?.copyOf()
+                        try {
+                            if (attemptSecret != null) rpc.unlock(attemptSecret)
+                            val txid = rpc.send(address, amountSatoshis, subtractFeeFromAmount, confTarget = confTarget, inputs = inputs)
+                            // A spend is when a stale backup starts losing real money, so count it.
+                            recordSend()
+                            txid
+                        } finally {
+                            if (attemptSecret != null) runCatching { rpc.lock() }
+                        }
                     }
+                } catch (e: Exception) {
+                    if (attempt == 4) throw e
+                    Thread.sleep(delayMs)
+                    delayMs = Math.min(delayMs * 2, 8000L)
                 }
-            } catch (e: Exception) {
-                if (attempt == 4) throw e
-                Thread.sleep(delayMs)
-                delayMs = Math.min(delayMs * 2, 8000L)
             }
+            error("Unreachable")
+        } finally {
+            // One wipe for the caller-owned copy, after the last attempt that could need it.
+            secret?.fill('\u0000')
         }
-        error("Unreachable")
     }
 
     override suspend fun send(address: String, amountSatoshis: Long, passphrase: CharArray?, subtractFeeFromAmount: Boolean, confTarget: Int?, inputs: List<WalletRpc.Utxo>): String =

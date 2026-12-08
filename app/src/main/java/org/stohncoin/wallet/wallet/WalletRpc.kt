@@ -9,6 +9,13 @@ import org.stohncoin.wallet.runtime.RuntimeBackend
  *
  * Every amount crossing this boundary is a `Long` of satoshis; Core's decimal coin values are
  * converted once on the way in and once on the way out, never through `Double` arithmetic.
+ *
+ * Passphrases arrive as a caller-owned [CharArray] and are wiped here once Core has the request, so
+ * the mutable copy never outlives the call. One immutable copy is unavoidable: `org.json` takes a
+ * [String], so [encrypt], [changePassphrase] and [unlock] each build `String(passphrase)`, which the
+ * JSON body then embeds as text and hands to the socket as bytes. Those copies cannot be wiped and
+ * live until the collector reclaims them. `SECURITY.md` records that boundary; no call site should
+ * add another one by holding a passkey in a String of its own.
  */
 class WalletRpc(private val runtime: RuntimeBackend, private val walletName: String? = null) {
     suspend fun walletInfo(): WalletInfoSnapshot = runtime.rpcCall("getwalletinfo", walletName = walletName).let { r ->

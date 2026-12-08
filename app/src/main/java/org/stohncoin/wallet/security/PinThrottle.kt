@@ -13,9 +13,13 @@ package org.stohncoin.wallet.security
  * whoever holds the device, which is enough to cut a lockout short; a monotonic elapsed-time clock
  * cannot be moved by user space but restarts at boot. The elapsed deadline decides while the
  * elapsed clock is still ahead of the instant the block was set, so winding the device clock
- * forward or backward changes nothing. If the elapsed clock has gone backwards the device rebooted,
- * and the persisted wall deadline is the only evidence left - a limitation stated in `SECURITY.md`
- * rather than hidden.
+ * forward or backward changes nothing.
+ *
+ * If the elapsed clock has gone backwards the device rebooted, so the time served before the
+ * reboot cannot be measured. The block is then re-served from boot time: uptime counts towards it
+ * whatever the wall clock claims, so a reboot followed by a clock change cannot shorten a block,
+ * and the result never exceeds the block the failure recorded, so moving the clock backward cannot
+ * extend one either. This is the weaker half of the policy and `SECURITY.md` says so.
  */
 object PinThrottle {
     const val FREE_ATTEMPTS = 5
@@ -36,13 +40,19 @@ object PinThrottle {
         if (state.blockedUntilWall <= 0L && state.blockedUntilElapsed <= 0L) return 0L
         // A missing elapsed deadline is a record written before that clock was tracked; it can only
         // be judged by the wall clock.
-        val monotonicTrusted = state.blockedUntilElapsed > 0L && elapsedNow >= state.elapsedAnchor
-        val remaining = if (monotonicTrusted) {
-            state.blockedUntilElapsed - elapsedNow
-        } else {
-            state.blockedUntilWall - now
+        if (state.blockedUntilElapsed <= 0L) return (state.blockedUntilWall - now).coerceAtLeast(0L)
+        if (elapsedNow >= state.elapsedAnchor) {
+            return (state.blockedUntilElapsed - elapsedNow).coerceAtLeast(0L)
         }
-        return remaining.coerceAtLeast(0L)
+        // The elapsed clock went backwards, so the device rebooted and whatever part of the block
+        // had already been served is unknowable. Serve it again from boot: uptime spent since the
+        // reboot counts even when the wall clock has been moved past the deadline, and the wall
+        // clock is still believed when it asks for longer. Capping at the recorded delay keeps a
+        // clock moved backwards from stretching the block without bound.
+        val delay = (state.blockedUntilElapsed - state.elapsedAnchor).coerceAtLeast(0L)
+        val sinceBoot = (delay - elapsedNow).coerceAtLeast(0L)
+        val wallRemaining = (state.blockedUntilWall - now).coerceAtLeast(0L)
+        return maxOf(wallRemaining, sinceBoot).coerceAtMost(delay)
     }
 
     fun afterFailure(state: State, now: Long, elapsedNow: Long): State {

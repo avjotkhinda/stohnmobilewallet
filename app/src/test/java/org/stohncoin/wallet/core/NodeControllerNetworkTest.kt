@@ -491,6 +491,52 @@ class NodeControllerNetworkTest {
     }
 
     @Test
+    fun aFailedSendRetriesWithTheSamePasskeyAndWipesOnlyItsOwnCopies() {
+        // A passkey that survived the first attempt only as NULs in the caller's array is the bug
+        // this covers: WalletRpc.unlock wipes what it is handed, so a retry has to unlock with a
+        // fresh writable copy rather than letting the UI rebuild one from its String.
+        val node = node()
+        val unlocked = mutableListOf<String>()
+        var sends = 0
+        val fakeBackend = object : RuntimeBackend {
+            override val dataDir: java.io.File get() = java.io.File("/tmp/fake-send")
+            override val rpcPort: Int get() = 10800
+            override fun corePath(file: java.io.File): String = file.absolutePath
+            override suspend fun start() = Unit
+            override suspend fun stop() = Unit
+            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
+                RuntimeBackend.ToolResult(0, "", "")
+            override suspend fun rpcVoid(method: String, params: JSONArray, walletName: String?) {
+                if (method == "walletpassphrase") unlocked += params.getString(0)
+            }
+            override suspend fun rpcString(method: String, params: JSONArray, walletName: String?): String {
+                if (method != "sendtoaddress") return ""
+                sends++
+                if (sends == 1) error("node is busy")
+                return "txid-after-retry"
+            }
+        }
+        val backendField = NodeController::class.java.getDeclaredField("backend")
+        backendField.isAccessible = true
+        val previousBackend = backendField.get(node)
+        backendField.set(node, fakeBackend)
+        val passkey = "hunter2".toCharArray()
+        try {
+            val txid = kotlinx.coroutines.runBlocking {
+                node.send("Srecipient", 10_000L, passkey, false, null, emptyList())
+            }
+            assertEquals("txid-after-retry", txid)
+            assertEquals("each attempt must unlock with the same passkey", listOf("hunter2", "hunter2"), unlocked)
+            assertTrue(
+                "the caller's passkey must be wiped once the send is over",
+                passkey.all { it == '\u0000' }
+            )
+        } finally {
+            backendField.set(node, previousBackend)
+        }
+    }
+
+    @Test
     fun aRecordFromAnotherNetworkIsNotReportedAfterASwitch() {
         val node = node()
         node.recordRunPeer(RuntimeBackend.Network.TESTNET, "node_bad.example:47218")

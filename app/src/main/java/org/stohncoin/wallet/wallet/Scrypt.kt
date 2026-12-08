@@ -1,5 +1,7 @@
 package org.stohncoin.wallet.wallet
 
+import java.nio.CharBuffer
+import java.nio.charset.CodingErrorAction
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -35,7 +37,7 @@ object Scrypt {
         require(p in 1..16) { "scrypt p is out of range" }
         require(length in 1..1024) { "scrypt output length is out of range" }
         require(128L * n * r <= MAX_MEMORY_BYTES) { "scrypt parameters exceed the memory budget" }
-        val passwordBytes = String(password).toByteArray(Charsets.UTF_8)
+        val passwordBytes = utf8(password)
         val blockLength = 128 * r
         try {
             val blocks = pbkdf2(passwordBytes, salt, p * blockLength)
@@ -49,6 +51,21 @@ object Scrypt {
         } finally {
             passwordBytes.fill(0)
         }
+    }
+
+    /**
+     * Encodes the password as UTF-8 without the `String(password)` detour. A [String] is immutable,
+     * so that copy of a backup password would live until the garbage collector ran and could never
+     * be wiped; bytes made here are wiped by [derive]'s caller. The encoder is set to replace
+     * malformed surrogates exactly as `String.getBytes(UTF_8)` does, so a container written by an
+     * earlier release still derives the same key.
+     */
+    private fun utf8(password: CharArray): ByteArray {
+        val encoded = Charsets.UTF_8.newEncoder()
+            .onMalformedInput(CodingErrorAction.REPLACE)
+            .onUnmappableCharacter(CodingErrorAction.REPLACE)
+            .encode(CharBuffer.wrap(password))
+        return ByteArray(encoded.remaining()).also { encoded.get(it) }
     }
 
     private fun romix(block: ByteArray, n: Int, r: Int): ByteArray {

@@ -15,9 +15,12 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   rewritten on the first correct entry. Failed attempts are throttled with an exponential backoff
   after five failures, persisted across restarts, and measured against the monotonic clock as well
   as the wall clock, so winding the device clock forward or backward does not shorten a lockout.
-  A reboot is the remaining gap: the monotonic clock restarts, so only the persisted wall deadline
-  survives, and someone who reboots and then moves the clock can cut a block short. Biometric
-  unlock cannot be enabled unless a PIN backs it (clearing the PIN clears biometric too).
+  After a reboot the monotonic clock restarts, so the block is re-served from boot: uptime counts
+  towards it regardless of what the wall clock says, which means rebooting and then moving the
+  clock cannot cut a lockout short. The re-served block is capped at the delay the failure
+  recorded, so a clock moved backwards cannot stretch it either. The cost is that a reboot during
+  a block makes the user wait out that block again (at most 15 minutes). Biometric unlock cannot
+  be enabled unless a PIN backs it (clearing the PIN clears biometric too).
 - The lock gates cold start and every return from background after a configurable grace period
   (immediately / 30 seconds by default / 2 minutes), so a pocketed phone re-locks while a short trip
   into the biometric prompt, scanner or file picker does not bounce the user back to the lock.
@@ -28,6 +31,36 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   when both native binaries match their `RuntimeManifest` pins, and a malformed or mismatched pin is
   a hard failure rather than a quiet fallback.
 - Wallet encryption and locking are available through Stohn Core.
+
+## Passkeys and passwords in memory
+
+The wallet passkey and the backup password cross the app as a caller-owned `CharArray` and are
+wiped as soon as their one use is over: the send path unlocks Core, sends and re-locks; the backup
+path derives a key and drops the bytes; every UI path fills its array with NULs in a `finally`.
+The scrypt KDF encodes the characters straight to UTF-8 bytes instead of building a `String`, so a
+backup password is never copied into an immutable object on that path.
+
+Some boundaries unavoidably hold a `String`, and they are listed here rather than left to be
+rediscovered:
+
+- **Text input.** Compose's text fields take and return `String`, so a passkey being typed exists
+  as an immutable `String` in composition state until it is cleared. The send screen keeps it in a
+  plain `remember` (never `rememberSaveable`, which would persist it into the activity's saved-state
+  bundle) and empties it on send, cancel and dismissal; the backup screen empties its password
+  after every export, restore or verification.
+- **JSON-RPC parameters.** `org.json` accepts only `String`, so `WalletRpc.unlock`,
+  `encrypt` and `changePassphrase` each pass `String(passphrase)` into the request. Core's RPC
+  protocol has no binary-safe alternative, so this copy is required for the operation to happen.
+- **The request body.** `LocalRpc` serialises the request to JSON text and then to UTF-8 bytes, so
+  the passkey also exists inside that body `String` and its byte array for the duration of the
+  call.
+
+None of those copies can be wiped: a `String` is immutable and survives until the garbage
+collector reclaims it, and the request body is owned by the HTTP client. The mitigation is to keep
+them short-lived and few - no call site derives a passkey by keeping its own `String` around, and
+repeated operations re-use the caller's mutable array rather than re-reading the UI `String`. A
+process that is already compromised, or a memory dump taken before collection, defeats this; it is
+depth in front of a local attacker with code execution, not a guarantee against one.
 
 These controls address specific risks; they do not establish that the app or its build process is secure. In particular, app sandbox protections do not protect wallet files from a compromised or rooted device, and wallet encryption depends on the user choosing and protecting a strong passphrase.
 

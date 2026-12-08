@@ -93,13 +93,71 @@ class PinThrottleTest {
     }
 
     @Test
-    fun aRestartedElapsedClockFallsBackToThePersistedWallDeadline() {
+    fun aRestartedElapsedClockReServesTheBlockFromBoot() {
+        // A device that had been up for ten minutes when the block was set.
+        val uptime = 600_000L
         var state = PinThrottle.State()
-        repeat(PinThrottle.FREE_ATTEMPTS) { state = PinThrottle.afterFailure(state, now, elapsed) }
+        repeat(PinThrottle.FREE_ATTEMPTS) { state = PinThrottle.afterFailure(state, now, uptime) }
 
-        // After a reboot the monotonic clock starts near zero, so only the wall deadline is left.
+        // Rebooted: the elapsed clock starts near zero, and the block is served from uptime.
         assertTrue(PinThrottle.isBlocked(state, now + 1_000L, 1L))
-        assertFalse(PinThrottle.isBlocked(state, now + PinThrottle.BASE_BACKOFF_MILLIS, 1L))
+        assertEquals(PinThrottle.BASE_BACKOFF_MILLIS - 1L, PinThrottle.remainingMillis(state, now + 1_000L, 1L))
+
+        // With the wall clock untouched, either measure still holding the block keeps it: uptime
+        // catches up first, the wall deadline second, and the wall clock asks for 29 seconds more.
+        assertEquals(
+            PinThrottle.BASE_BACKOFF_MILLIS - 1_000L,
+            PinThrottle.remainingMillis(state, now + 1_000L, PinThrottle.BASE_BACKOFF_MILLIS)
+        )
+        assertFalse(
+            "the block must lift once neither clock still has time left on it",
+            PinThrottle.isBlocked(state, now + PinThrottle.BASE_BACKOFF_MILLIS, PinThrottle.BASE_BACKOFF_MILLIS)
+        )
+    }
+
+    @Test
+    fun aRebootFollowedByAForwardClockJumpStillServesTheBlock() {
+        val uptime = 600_000L
+        var state = PinThrottle.State()
+        repeat(PinThrottle.FREE_ATTEMPTS) { state = PinThrottle.afterFailure(state, now, uptime) }
+
+        // The attack this guards against: reboot, then move the clock past the wall deadline.
+        val movedForward = now + 24L * 60L * 60L * 1_000L
+        assertTrue(
+            "a reboot plus a clock change must not lift a lockout",
+            PinThrottle.isBlocked(state, movedForward, 1L)
+        )
+        assertEquals(
+            PinThrottle.BASE_BACKOFF_MILLIS - 1L,
+            PinThrottle.remainingMillis(state, movedForward, 1L)
+        )
+    }
+
+    @Test
+    fun aRebootedBlockLiftsOnlyAfterItsDelayHasBeenServedAsUptime() {
+        val uptime = 600_000L
+        var state = PinThrottle.State()
+        repeat(PinThrottle.FREE_ATTEMPTS) { state = PinThrottle.afterFailure(state, now, uptime) }
+
+        // The wall clock is useless here, so the uptime served since the reboot is the measure.
+        val movedForward = now + 24L * 60L * 60L * 1_000L
+        val halfServed = PinThrottle.BASE_BACKOFF_MILLIS / 2
+        assertEquals(halfServed, PinThrottle.remainingMillis(state, movedForward, halfServed))
+        assertEquals(0L, PinThrottle.remainingMillis(state, movedForward, PinThrottle.BASE_BACKOFF_MILLIS))
+        assertTrue(PinThrottle.isBlocked(state, movedForward, PinThrottle.BASE_BACKOFF_MILLIS - 1L))
+    }
+
+    @Test
+    fun aRebootNeverHoldsTheBlockLongerThanTheDelayItRecorded() {
+        val uptime = 600_000L
+        var state = PinThrottle.State()
+        repeat(PinThrottle.FREE_ATTEMPTS) { state = PinThrottle.afterFailure(state, now, uptime) }
+
+        // A clock moved a year backwards must not turn a 30 second block into a year-long one.
+        val movedBackward = now - 365L * 24L * 60L * 60L * 1_000L
+        val remaining = PinThrottle.remainingMillis(state, movedBackward, 1L)
+        assertEquals(PinThrottle.BASE_BACKOFF_MILLIS, remaining)
+        assertTrue(remaining <= PinThrottle.MAX_BACKOFF_MILLIS)
     }
 
     @Test

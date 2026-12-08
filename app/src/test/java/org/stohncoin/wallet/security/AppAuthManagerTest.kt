@@ -202,18 +202,24 @@ class AppAuthManagerTest {
     }
 
     @Test
-    fun `a rebooted elapsed clock still honours the persisted wall deadline`() {
+    fun `a rebooted elapsed clock serves the block again from boot`() {
         AppAuthManager.setPin(store, "1234")
         repeat(PinThrottle.FREE_ATTEMPTS) { AppAuthManager.submitPin(store, "9999", NOW, NOW) }
 
-        // After a reboot the elapsed clock starts near zero, so only the wall deadline survives.
+        // Rebooted, then the clock was moved a day forward: only uptime can lift the block, and
+        // only once the delay it recorded has been served since the boot.
+        val movedForward = NOW + 86_400_000L
         assertEquals(
-            AppAuthManager.PinVerdict.Blocked(PinThrottle.BASE_BACKOFF_MILLIS - 1_000L),
-            AppAuthManager.submitPin(store, "1234", NOW + 1_000L, 1L)
+            AppAuthManager.PinVerdict.Blocked(PinThrottle.BASE_BACKOFF_MILLIS - 1L),
+            AppAuthManager.submitPin(store, "1234", movedForward, 1L)
+        )
+        assertTrue(
+            "the right PIN must not shortcut a block that survived a reboot",
+            AppAuthManager.submitPin(store, "1234", movedForward, 1L) is AppAuthManager.PinVerdict.Blocked
         )
         assertEquals(
             AppAuthManager.PinVerdict.Success,
-            AppAuthManager.submitPin(store, "1234", NOW + PinThrottle.BASE_BACKOFF_MILLIS, 1L)
+            AppAuthManager.submitPin(store, "1234", movedForward, PinThrottle.BASE_BACKOFF_MILLIS)
         )
     }
 
