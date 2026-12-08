@@ -13,8 +13,11 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
 - App lock: the PIN is stored only as a salted PBKDF2-HMAC-SHA256 verifier (210k iterations, 16-byte
   random salt) inside `EncryptedSharedPreferences`; the old unsalted digest is still accepted but is
   rewritten on the first correct entry. Failed attempts are throttled with an exponential backoff
-  after five failures, persisted across restarts, and biometric unlock cannot be enabled unless a
-  PIN backs it (clearing the PIN clears biometric too).
+  after five failures, persisted across restarts, and measured against the monotonic clock as well
+  as the wall clock, so winding the device clock forward or backward does not shorten a lockout.
+  A reboot is the remaining gap: the monotonic clock restarts, so only the persisted wall deadline
+  survives, and someone who reboots and then moves the clock can cut a block short. Biometric
+  unlock cannot be enabled unless a PIN backs it (clearing the PIN clears biometric too).
 - The lock gates cold start and every return from background after a configurable grace period
   (immediately / 30 seconds by default / 2 minutes), so a pocketed phone re-locks while a short trip
   into the biometric prompt, scanner or file picker does not bounce the user back to the lock.
@@ -62,6 +65,10 @@ shares it deliberately:
 - Encryption is AES-GCM with a 128-bit tag. Format v2 derives the key with scrypt, which costs
   roughly 32 MiB of memory per guess on top of a 16-byte random salt; the legacy v1 path used
   PBKDF2-HMAC-SHA256 at 600k iterations and is still readable so existing backups do not brick.
+- A v2 header names its own KDF parameters, so they are hostile input. Only the single profile this
+  app writes (N=2^15, r=8, p=1) is accepted, and `Scrypt` refuses any parameter set above a 64 MiB
+  budget before allocating, so a crafted backup cannot choose the work a restore does before the
+  passphrase is checked.
 - The stream is chunked, each chunk bound to the header and its own index as additional
   authenticated data, and the file ends with an explicit terminal chunk. Truncating or reordering
   a container therefore fails authentication rather than yielding a shorter wallet.

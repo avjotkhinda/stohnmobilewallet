@@ -77,6 +77,9 @@ class ScryptTest {
         assertTrue(refusal(p = 17)!!.contains("p is out of range"))
         assertTrue(refusal(length = 0)!!.contains("output length is out of range"))
         assertTrue(refusal(length = 1025)!!.contains("output length is out of range"))
+        // Individually legal N and r can still multiply into half a gigabyte; the budget is checked
+        // before the ROMix array is allocated.
+        assertTrue(refusal(n = 1 shl 18, r = 16)!!.contains("memory budget"))
     }
 
     @Test

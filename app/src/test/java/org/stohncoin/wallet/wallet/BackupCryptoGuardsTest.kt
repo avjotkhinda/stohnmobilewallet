@@ -105,20 +105,29 @@ class BackupCryptoGuardsTest {
     }
 
     @Test
-    fun `a KDF cost outside the accepted range is refused before scrypt runs`() {
-        // Below the floor weakens every future guess; above it turns one wrong password into a
-        // multi-second, multi-gigabyte allocation the attacker chose.
-        for (logN in listOf(13, 19)) {
+    fun `a KDF cost other than the one this app writes is refused before scrypt runs`() {
+        // The header names its own work factor. A lower one weakens every future guess; a higher
+        // one turns a wrong password into an allocation the attacker chose, before authentication.
+        for (logN in listOf(13, 14, 18, 19)) {
             expectRefused(patchedByte(encryptedBytes(), logNOffset, logN), "Invalid backup KDF parameters")
         }
     }
 
     @Test
-    fun `scrypt block size and parallelism are bounded`() {
-        for (r in listOf(0, 17)) {
+    fun `a header asking for half a gigabyte of KDF memory is refused`() {
+        // The shape the audit reported: N = 2^18 with r = 16 asks for 128 * N * r bytes, ~512 MiB,
+        // and the derivation ran before the passphrase was checked. It must now fail on the header.
+        val bytes = patchedByte(patchedByte(encryptedBytes(), logNOffset, 18), rOffset, 16)
+
+        expectRefused(bytes, "Invalid backup KDF parameters")
+    }
+
+    @Test
+    fun `scrypt block size and parallelism must match the written profile`() {
+        for (r in listOf(0, 4, 16, 17)) {
             expectRefused(patchedByte(encryptedBytes(), rOffset, r), "Invalid backup KDF parameters")
         }
-        for (p in listOf(0, 5)) {
+        for (p in listOf(0, 2, 5)) {
             expectRefused(patchedByte(encryptedBytes(), pOffset, p), "Invalid backup KDF parameters")
         }
     }

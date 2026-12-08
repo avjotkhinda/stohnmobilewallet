@@ -49,6 +49,7 @@ object BackupCrypto {
     private const val TAG_BYTES = 16
 
     /** scrypt N = 2^15, r = 8 costs 32 MiB per guess: hostile to attackers, affordable on a phone. */
+    // LOG_N/SCRYPT_R/SCRYPT_P are also the only parameters accepted on restore; see decryptV2.
     private const val LOG_N = 15
     private const val SCRYPT_R = 8
     private const val SCRYPT_P = 1
@@ -131,11 +132,13 @@ object BackupCrypto {
         val kdf = fields.get().toInt() and 0xFF
         require(kdf == KDF_SCRYPT) { "Unsupported Stohn backup key derivation" }
         val logN = fields.get().toInt() and 0xFF
-        require(logN in 14..18) { "Invalid backup KDF parameters" }
         val r = fields.get().toInt() and 0xFF
-        require(r in 1..16) { "Invalid backup KDF parameters" }
         val p = fields.get().toInt() and 0xFF
-        require(p in 1..4) { "Invalid backup KDF parameters" }
+        // The header names its own work factor, so it is attacker input. Only the profile this app
+        // writes is accepted: a permissive range let a crafted file ask for 512 MiB (logN 18, r 16)
+        // and derive a key with it before the passphrase was ever checked. No release has written
+        // anything else, so refusing every other profile costs no compatibility.
+        require(logN == LOG_N && r == SCRYPT_R && p == SCRYPT_P) { "Invalid backup KDF parameters" }
         val saltLength = fields.get().toInt() and 0xFF
         require(saltLength == SALT_BYTES) { "Invalid backup salt length" }
         val salt = ByteArray(saltLength).also { fields.get(it) }

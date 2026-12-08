@@ -191,6 +191,33 @@ class AppAuthManagerTest {
     }
 
     @Test
+    fun `moving the device clock forward does not lift a persisted block`() {
+        AppAuthManager.setPin(store, "1234")
+        repeat(PinThrottle.FREE_ATTEMPTS) { AppAuthManager.submitPin(store, "9999", NOW, NOW) }
+
+        // A day later by the wall clock, a second later by the monotonic clock.
+        val verdict = AppAuthManager.submitPin(store, "1234", NOW + 86_400_000L, NOW + 1_000L)
+
+        assertTrue("a wall-clock jump lifted the block", verdict is AppAuthManager.PinVerdict.Blocked)
+    }
+
+    @Test
+    fun `a rebooted elapsed clock still honours the persisted wall deadline`() {
+        AppAuthManager.setPin(store, "1234")
+        repeat(PinThrottle.FREE_ATTEMPTS) { AppAuthManager.submitPin(store, "9999", NOW, NOW) }
+
+        // After a reboot the elapsed clock starts near zero, so only the wall deadline survives.
+        assertEquals(
+            AppAuthManager.PinVerdict.Blocked(PinThrottle.BASE_BACKOFF_MILLIS - 1_000L),
+            AppAuthManager.submitPin(store, "1234", NOW + 1_000L, 1L)
+        )
+        assertEquals(
+            AppAuthManager.PinVerdict.Success,
+            AppAuthManager.submitPin(store, "1234", NOW + PinThrottle.BASE_BACKOFF_MILLIS, 1L)
+        )
+    }
+
+    @Test
     fun `submitting a PIN that was never set is refused as incorrect`() {
         assertEquals(AppAuthManager.PinVerdict.Incorrect, AppAuthManager.submitPin(store, "1234", NOW))
     }

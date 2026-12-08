@@ -18,6 +18,13 @@ object Scrypt {
     private const val HMAC = "HmacSHA256"
 
     /**
+     * Hard ceiling on the ROMix array (128 * N * r bytes), checked before a byte is allocated.
+     * The production profile uses 32 MiB, so the budget leaves room for a legitimate future bump
+     * while making a hostile parameter set fail instead of exhausting the heap.
+     */
+    private const val MAX_MEMORY_BYTES = 64L * 1024 * 1024
+
+    /**
      * Derives [length] bytes from [password] and [salt]. [n] must be a power of two above 2.
      * Rejects parameters outside sane ranges so a hostile file cannot ask for gigabytes of memory.
      */
@@ -27,6 +34,7 @@ object Scrypt {
         require(r in 1..32) { "scrypt r is out of range" }
         require(p in 1..16) { "scrypt p is out of range" }
         require(length in 1..1024) { "scrypt output length is out of range" }
+        require(128L * n * r <= MAX_MEMORY_BYTES) { "scrypt parameters exceed the memory budget" }
         val passwordBytes = String(password).toByteArray(Charsets.UTF_8)
         val blockLength = 128 * r
         try {
