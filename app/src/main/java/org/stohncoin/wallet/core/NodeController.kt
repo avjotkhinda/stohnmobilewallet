@@ -76,6 +76,9 @@ class NodeController private constructor(context: Context) : SendGateway {
     // the signed manifest (and fsync its version file) on every recomposition/poll. Invalidated
     // on network change and refreshed when a run starts.
     @Volatile private var cachedPinnedPeers: Pair<Network, List<String>>? = null
+    // Resolves the document's pins for [pinnedPeers]; a field so a test can count resolutions
+    // instead of signing a document it would then have to make unreadable to prove the cache works.
+    @Volatile internal var documentPins: (Context) -> RuntimePins = { SignedRuntimeManifest.effective(it) }
 
     /** The peer one Core run was launched without, and the network that run belongs to. */
     private data class SkippedPeer(val network: Network, val peer: String)
@@ -604,7 +607,7 @@ class NodeController private constructor(context: Context) : SendGateway {
         manifestPeersInRun?.takeIf { it.network == activeNetwork }?.let { return it.peers }
         val cached = cachedPinnedPeers
         if (cached != null && cached.first == activeNetwork) return cached.second
-        val peers = runCatching { SignedRuntimeManifest.effective(appContext).peersFor(activeNetwork) }.getOrDefault(emptyList())
+        val peers = runCatching { documentPins(appContext).peersFor(activeNetwork) }.getOrDefault(emptyList())
         cachedPinnedPeers = activeNetwork to peers
         return peers
     }
@@ -632,10 +635,15 @@ class NodeController private constructor(context: Context) : SendGateway {
         cachedPinnedPeers = null
     }
 
-    /** Both records describe one run, so they are dropped together. */
+    /**
+     * Both records describe one run, so they are dropped together, and so is the pin cache: the
+     * next start resolves the document afresh, and a manifest staged while this run was up must be
+     * visible as soon as the run ends rather than only after the next one re-caches its peers.
+     */
     private fun forgetRunPeers() {
         skippedInRun = null
         manifestPeersInRun = null
+        cachedPinnedPeers = null
     }
 
     /**

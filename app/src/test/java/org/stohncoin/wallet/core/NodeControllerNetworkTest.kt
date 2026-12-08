@@ -380,6 +380,75 @@ class NodeControllerNetworkTest {
     }
 
     @Test
+    fun pinnedPeersResolveOnceAndAreReusedUntilTheNetworkChanges() {
+        // The screen reads this on every recomposition. It must not re-verify the signed document
+        // each time: the per-network cache is what keeps a frame from becoming a signature check.
+        val node = node()
+        node.stopCoreFromService() // drop any run record: this test exercises the document path
+        node.invalidatePinnedPeersCache()
+        val pins = SignedRuntimeManifest.builtin().copy(
+            mainnetPeers = listOf("198.51.100.7"),
+            testnetPeers = listOf("node.example.org:47218")
+        )
+        var resolutions = 0
+        val previous = node.documentPins
+        node.documentPins = {
+            resolutions++
+            pins
+        }
+        try {
+            assertEquals(listOf("198.51.100.7"), node.pinnedPeers())
+            assertEquals(listOf("198.51.100.7"), node.pinnedPeers())
+            assertEquals("repeated reads must resolve the document once", 1, resolutions)
+
+            kotlinx.coroutines.runBlocking { node.applyNetwork(RuntimeBackend.Network.TESTNET) }
+            assertEquals(listOf("node.example.org:47218"), node.pinnedPeers())
+            assertEquals(listOf("node.example.org:47218"), node.pinnedPeers())
+            assertEquals("a network change resolves once for the new network", 2, resolutions)
+        } finally {
+            node.documentPins = previous
+            kotlinx.coroutines.runBlocking { node.applyNetwork(RuntimeBackend.Network.MAINNET) }
+            node.stopCoreFromService()
+        }
+    }
+
+    @Test
+    fun stoppingARunDropsTheCachedPinsSoTheRowShowsWhatTheNextStartWouldDial() {
+        // A document staged while Core keeps running belongs to the next start. Once the run ends,
+        // the row must read that document, not the peers cached before the run began.
+        val node = node()
+        node.stopCoreFromService()
+        node.invalidatePinnedPeersCache()
+        val old = SignedRuntimeManifest.builtin().copy(mainnetPeers = listOf("198.51.100.7"))
+        val newer = SignedRuntimeManifest.builtin().copy(version = 4, mainnetPeers = listOf("203.0.113.9"))
+        var current = old
+        var resolutions = 0
+        val previous = node.documentPins
+        node.documentPins = {
+            resolutions++
+            current
+        }
+        try {
+            assertEquals(listOf("198.51.100.7"), node.pinnedPeers())
+            assertEquals(1, resolutions)
+
+            // Staged mid-run: the cached row still names the peers this run was started with.
+            current = newer
+            assertEquals(listOf("198.51.100.7"), node.pinnedPeers())
+            assertEquals(1, resolutions)
+
+            // The run ends, so the next start would resolve the newer document; the row must too.
+            node.stopCoreFromService()
+            assertEquals(listOf("203.0.113.9"), node.pinnedPeers())
+            assertEquals("the cached peers must be re-resolved after the run ends", 2, resolutions)
+        } finally {
+            node.documentPins = previous
+            node.stopCoreFromService()
+            node.invalidatePinnedPeersCache()
+        }
+    }
+
+    @Test
     fun aRecordFromAnotherNetworkIsNotReportedAfterASwitch() {
         val node = node()
         node.recordRunPeer(RuntimeBackend.Network.TESTNET, "node_bad.example:47218")
