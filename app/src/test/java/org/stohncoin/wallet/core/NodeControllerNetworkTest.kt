@@ -7,6 +7,7 @@ import org.json.JSONObject
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -346,6 +347,36 @@ class NodeControllerNetworkTest {
         val node = node()
 
         assertEquals(emptyList<String>(), node.pinnedPeers { error("invalid staged manifest") })
+    }
+
+    @Test
+    fun startRecordsTheResolvedManifestPeersAndHandsTheSameListToTheBackend() {
+        // Nothing here calls recordRunPinnedPeers: the list has to come from the start path's own
+        // resolution, be recorded for the screen, and reach the backend boundary unchanged.
+        val node = node()
+        val expected = listOf("198.51.100.7", "node.example.org:37218")
+        val pins = SignedRuntimeManifest.builtin().copy(mainnetPeers = expected)
+        val handed = java.util.concurrent.atomic.AtomicReference<List<String>>()
+        val recorded = java.util.concurrent.atomic.AtomicReference<List<String>>()
+        val created = java.util.concurrent.CountDownLatch(1)
+
+        node.startCoreFromService(
+            install = {},
+            resolvePins = { pins },
+            createBackend = { _, _, _, _, peers ->
+                handed.set(peers)
+                recorded.set(node.pinnedPeers())
+                created.countDown()
+                error("stop once the wiring is observed")
+            }
+        )
+
+        assertTrue(
+            "the backend was never created",
+            created.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        )
+        assertEquals(expected, handed.get())
+        assertEquals(expected, recorded.get())
     }
 
     @Test

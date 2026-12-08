@@ -234,9 +234,18 @@ fun artifactSha256(file: File): String {
  * nobody notices is exactly what the pins exist to prevent.
  */
 object RuntimeBackendFactory {
-    fun create(context: Context, pruneMiB: Int = 0, network: RuntimeBackend.Network = RuntimeBackend.Network.MAINNET, testnetPeer: String? = null): RuntimeBackend {
+    fun create(
+        context: Context,
+        pruneMiB: Int = 0,
+        network: RuntimeBackend.Network = RuntimeBackend.Network.MAINNET,
+        testnetPeer: String? = null,
+        pinnedPeers: List<String>? = null
+    ): RuntimeBackend {
         val nativeDir = File(context.applicationInfo.nativeLibraryDir)
         val pins = SignedRuntimeManifest.effective(context)
+        // The caller may have resolved and recorded the peers already; reuse that exact list so
+        // the backend dials what the screen reports. A null list keeps the old behaviour.
+        val peers = pinnedPeers ?: pins.peersFor(network)
         val decision = NativeLaunch.decide(
             core = File(nativeDir, NativeLaunch.CORE_LIB),
             walletTool = File(nativeDir, NativeLaunch.WALLET_TOOL_LIB),
@@ -244,9 +253,9 @@ object RuntimeBackendFactory {
             walletToolPin = pins.nativeWalletToolSha256
         )
         return when (decision) {
-            is NativeLaunch.Ready -> NativeRuntime(context, pruneMiB, pins, network, testnetPeer)
+            is NativeLaunch.Ready -> NativeRuntime(context, pruneMiB, pins, network, testnetPeer, peers)
             NativeLaunch.NoNativeBuild ->
-                EmbeddedLinuxRuntime(context, pruneMiB, network, testnetPeer, pins.peersFor(network))
+                EmbeddedLinuxRuntime(context, pruneMiB, network, testnetPeer, peers)
             else -> error(decision.refusal)
         }
     }

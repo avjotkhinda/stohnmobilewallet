@@ -124,7 +124,14 @@ class NodeController private constructor(context: Context) : SendGateway {
             }
     }
 
-    internal fun startCoreFromService() {
+    internal fun startCoreFromService(
+        install: suspend (Context) -> Unit = { RuntimeInstaller.installIfNeeded(it) },
+        resolvePins: (Context) -> RuntimePins = { SignedRuntimeManifest.effective(it) },
+        createBackend: (Context, Int, Network, String?, List<String>) -> RuntimeBackend =
+            { context, pruneMiB, network, peer, peers ->
+                RuntimeBackendFactory.create(context, pruneMiB, network, peer, peers)
+            }
+    ) {
         logDiagnostic("startCoreFromService", "enter; startJobActive=${startJob?.isActive == true} backendPresent=${backend != null}")
         if (startJob?.isActive == true || backend != null) return
         startJob = scope.launch {
@@ -137,23 +144,24 @@ class NodeController private constructor(context: Context) : SendGateway {
                     peerProbeLogged = false
                     zeroPeerProbe = null
                     _state.value = State(status = Status.STARTING, message = "Installing Full Mode runtime…")
-                    RuntimeInstaller.installIfNeeded(appContext)
+                    install(appContext)
                     _state.value = State(status = Status.STARTING, message = "Starting Stohn Core…")
                     val storedPeer = peer()
                     // Recorded here, next to the arguments Core is launched with: the stored value
                     // can be replaced while this run keeps going, and the screen must not describe
                     // a skip this run never made.
                     recordRunPeer(activeNetwork, storedPeer)
-                    // The bootstrap this run is given. The backend resolves the same staged document
-                    // a moment later, so a refresh that stages a new one while this run is up
-                    // belongs to the next run and must not rewrite what Core was told to dial.
-                    recordRunPinnedPeers(activeNetwork, pinnedPeersFor(activeNetwork))
+                    // The bootstrap this run is given. Resolved once, recorded, and then handed to
+                    // the backend unchanged, so a refresh that stages a new document while this run
+                    // is up belongs to the next run and cannot rewrite what Core was told to dial.
+                    val pinnedPeers = pinnedPeersFor(activeNetwork, resolvePins)
+                    recordRunPinnedPeers(activeNetwork, pinnedPeers)
                     RuntimeBackend.peerArgumentWarning(activeNetwork, storedPeer)?.let { warning ->
                         // A saved peer from an older, looser rule set is skipped, never fatal.
                         Log.w("NodeController", warning)
                         logDiagnostic("startCoreFromService", warning)
                     }
-                    started = RuntimeBackendFactory.create(appContext, pruneMode().pruneMiB, activeNetwork, storedPeer)
+                    started = createBackend(appContext, pruneMode().pruneMiB, activeNetwork, storedPeer, pinnedPeers)
                     started.start()
                     backend = started
                     logDiagnostic("startCoreFromService", "backend created on ${activeNetwork.name}")
@@ -613,8 +621,8 @@ class NodeController private constructor(context: Context) : SendGateway {
     }
 
     /** The document's pins as they stand, which is what the next start will dial. */
-    private fun pinnedPeersFor(network: Network): List<String> {
-        val peers = runCatching { SignedRuntimeManifest.effective(appContext).peersFor(network) }.getOrDefault(emptyList())
+    private fun pinnedPeersFor(network: Network, resolve: (Context) -> RuntimePins): List<String> {
+        val peers = runCatching { resolve(appContext).peersFor(network) }.getOrDefault(emptyList())
         if (network == activeNetwork) cachedPinnedPeers = network to peers
         return peers
     }

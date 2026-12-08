@@ -27,7 +27,8 @@ class NativeRuntime(
     private val pruneMiB: Int,
     private val pins: RuntimePins,
     private val network: RuntimeBackend.Network = RuntimeBackend.Network.MAINNET,
-    private val testnetPeer: String? = null
+    private val testnetPeer: String? = null,
+    private val pinnedPeers: List<String> = pins.peersFor(network)
 ) : RuntimeBackend {
     private val nativeDir = File(context.applicationInfo.nativeLibraryDir)
     private val core = File(nativeDir, NativeLaunch.CORE_LIB)
@@ -62,7 +63,7 @@ class NativeRuntime(
             pruneMiB = pruneMiB,
             network = network,
             testnetPeer = testnetPeer,
-            pinnedPeers = pins.peersFor(network)
+            pinnedPeers = pinnedPeers
         )
         // Only this run's output may be quoted if RPC never opens, so the shared log is marked.
         CoreLog.beginRun(context)
