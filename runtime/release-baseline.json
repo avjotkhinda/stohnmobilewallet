@@ -1,6 +1,6 @@
 {
   "package": "org.stohncoin.wallet",
-  "versionCode": 383,
+  "versionCode": 385,
   "versionName": "0.33",
   "signerSha256": "0a5666474612a27336d015562d6afc4b7f6d3d95d177a00bd9bf6be31333c818",
   "note": "The last release that went out. Android installs an update only with this package, this signing certificate and a higher versionCode; scripts/verify-upgrade-compatibility.sh enforces all three in the release job."
