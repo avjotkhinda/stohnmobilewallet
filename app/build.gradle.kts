@@ -194,7 +194,7 @@ abstract class CopyRobolectricRuntimeTask : DefaultTask() {
 }
 
 val copyRobolectricRuntime by tasks.registering(CopyRobolectricRuntimeTask::class) {
-    dependencyCoordinate.set("org.robolectric:android-all-instrumented:15-robolectric-13954326-i7")
+    dependencyCoordinate.set("org.robolectric:android-all-instrumented:15-robolectric-14663667-2-i7")
     destinationDir.set(robolectricRuntimeDir)
 }
 
