@@ -143,6 +143,8 @@ The controls above describe what the source does, not what has been proven. The 
 
 - No independent security review, and no on-device validation of the runtime, backup or app lock.
 - Legacy unsalted PIN verifiers are still readable for compatibility; a controlled migration deadline is planned (see `docs/ROADMAP.md`).
+- App lock uses five free attempts then exponential backoff capped at fifteen minutes; those values are pinned by `PinThrottle` tests and are not raised without a device-matrix review.
+- Backup scrypt uses N=2^15 (32 MiB) in v2; raising it to N=2^16 (64 MiB) needs a v3 container format while keeping v2 readable, and is tracked as the next hardening step.
 - No instrumented or device tests, so unlock, send and restore are exercised only by unit tests
   against fakes.
 - The runtime update path (`RuntimeManifestTransport` plus `SignedRuntimeManifest`) is live:
