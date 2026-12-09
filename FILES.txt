@@ -178,6 +178,7 @@
 ./scripts/sign-release-checksums.sh
 ./scripts/verify-apk-artifact.sh
 ./scripts/verify-baseline-committed.sh
+./scripts/verify-identity-archive-prompt.sh
 ./scripts/verify-identity-archive.sh
 ./scripts/verify-pin-schedule.sh
 ./scripts/verify-pinned-runtime-urls.sh
@@ -203,5 +204,6 @@
 ./tools/verify-plugin-marker-retry.sh
 ./tools/verify-record-release-baseline.sh
 ./tools/verify-schedule-watch-errors.sh
+./tools/verify-script-modes.sh
 ./tools/verify-transient-regex.sh
 ./tools/verify-workflow-crlf.sh

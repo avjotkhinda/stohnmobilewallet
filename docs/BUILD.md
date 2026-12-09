@@ -32,6 +32,7 @@ The `android-build` GitHub Actions workflow runs on every push to `main` and eve
    - Alert-channel guidance against `docs/ALERTS.md` (`tools/verify-alert-guidance.sh`)
    - Files-drift gate (`tools/verify-files-list.sh`, the step "Check FILES.txt matches the tracked files") — fails when `FILES.txt` no longer matches `git ls-files`; regenerate it with `git ls-files | sed 's|^|./|' | LC_ALL=C sort > FILES.txt`
    - Workflow CRLF gate (`tools/verify-workflow-crlf.sh`, the step "Check workflow files have no CRLF line endings") — fails when any file under `.github/workflows` contains a CR byte
+   - Script-modes gate (`tools/verify-script-modes.sh`, the step "Check tracked scripts are executable") — fails when a tracked `scripts/*.sh` or `tools/*.sh` is not mode 100755 in the index, so a lost executable bit is caught here instead of as "Permission denied" for the reader who types `./scripts/...`
    - Pinned actions on a supported Node.js runtime (`tools/verify-action-runtimes.sh`)
    - Docs name scripts, workflows and steps that exist (`tools/verify-doc-names.sh`)
    - The two transient-failure retry lists still agree (`tools/verify-transient-regex.sh`)
@@ -59,6 +60,18 @@ The `android-build` GitHub Actions workflow runs on every push to `main` and eve
 6. **`reproducibility-compare`** — only when a signed release exists. It downloads both APKs and both SBOMs and compares them with `scripts/verify-reproducible-build.sh`: entry contents and the SBOM component list must match, while the APK signatures differ by construction because `apksigner` randomises its nonce.
 
 The scheduled `pin-liveness` and `schedule-watchdog` workflows report into a chat channel that is configured outside the repository, in a repository secret or variable. [ALERTS.md](ALERTS.md) covers adding it, what a red run or a "no alert channel" warning means, and how to prove delivery with `alert-test`.
+
+## Release identity archive
+
+One encrypted archive holds the offline keystore, its passwords and the checksum signing key. Before anyone relies on that archive, list its contents:
+
+```bash
+scripts/verify-identity-archive.sh stohn-release-identity.tar.gz.enc /path/to/passphrase
+```
+
+The script decrypts the archive, names any required file that is missing, and compares the certificate with the committed baseline signer and the key with the recorded fingerprint. It refuses a passphrase file that group or others can read.
+
+When you hold the passphrase yourself, do not write it to a file by hand. `scripts/verify-identity-archive-prompt.sh` asks for it on the terminal with echo off, passes it to the check through a mode-600 temporary file that it deletes on exit, and defaults to the canonical archive in `artifacts/release-signing/`. It refuses to run when stdin is not a terminal, so the passphrase cannot be piped in from a script. Its name and its mode are both checked: `tools/verify-doc-names.sh` fails if no page here names it, and `tools/verify-script-modes.sh` fails if it is not executable, so a rename or a lost `chmod +x` fails the `build` job.
 
 ## Adding a new runtime artifact pin
 

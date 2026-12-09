@@ -46,6 +46,11 @@ jobs:
       # the other repository-shape checks.
       - name: Check workflow files have no CRLF line endings
         run: bash tools/verify-workflow-crlf.sh
+      # Every step here calls a script through "bash", which works without the executable bit, so a
+      # lost bit stays invisible until someone follows a page and types "./scripts/...". The mode
+      # is read from the index, so this sees what the checkout has, not the author's file system.
+      - name: Check tracked scripts are executable
+        run: bash tools/verify-script-modes.sh
       # Every action is pinned to a commit, which fixes the code but not the runtime: a pin can
       # name a release that still runs on node20, and that only ever showed up as a
       # deprecated-runtime annotation on each job. This reads runs.using from each pinned
