@@ -40,8 +40,13 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
 The wallet passkey and the backup password cross the app as a caller-owned `CharArray` and are
 wiped as soon as their one use is over: the send path unlocks Core, sends and re-locks; the backup
 path derives a key and drops the bytes; every UI path fills its array with NULs in a `finally`.
-The scrypt KDF encodes the characters straight to UTF-8 bytes instead of building a `String`, so a
-backup password is never copied into an immutable object on that path.
+The scrypt KDF and `PinHasher` encode the characters straight to UTF-8 bytes instead of building a
+`String`, through one shared helper (`Utf8Chars`), so those derivation paths add no further
+immutable copy. This is depth, not protection: the `String` that Compose's text field hands over is
+still the master copy of a typed passkey or PIN, it cannot be wiped, and it lives as long as the
+field holds it. The helper only stops the derivations from making the count of unwipeable copies
+worse, and keeps the malformed-input rule identical on both paths, so records and backup containers
+written by earlier releases still derive the same bytes.
 
 Some boundaries unavoidably hold a `String`, and they are listed here rather than left to be
 rediscovered:

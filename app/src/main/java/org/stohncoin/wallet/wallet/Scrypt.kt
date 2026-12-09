@@ -1,9 +1,8 @@
 package org.stohncoin.wallet.wallet
 
-import java.nio.CharBuffer
-import java.nio.charset.CodingErrorAction
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+import org.stohncoin.wallet.security.Utf8Chars
 
 /**
  * scrypt (RFC 7914), used as the backup-container key derivation function from container v2.
@@ -11,6 +10,11 @@ import javax.crypto.spec.SecretKeySpec
  * The point of scrypt over PBKDF2 is memory hardness: an attacker with a GPU can run PBKDF2
  * iterations cheaply, but each scrypt guess must also fill 128 * N * r bytes, which is why the
  * backup container uses N = 2^15, r = 8 (32 MiB per guess).
+ *
+ * [derive] takes the passphrase as a caller-owned `CharArray` and encodes it to UTF-8 bytes without
+ * a `String` detour. That is depth, not protection: Compose hands the backup screen a `String` that
+ * cannot be wiped, and that `String` remains the master copy of the passphrase for as long as the
+ * field holds it. The encoder only keeps this path from adding another unwipeable copy.
  *
  * JCE has no scrypt provider on Android, so the algorithm is implemented here and pinned by the
  * RFC 7914 test vectors in `ScryptTest`. Nothing else in the app depends on this class.
@@ -37,7 +41,7 @@ object Scrypt {
         require(p in 1..16) { "scrypt p is out of range" }
         require(length in 1..1024) { "scrypt output length is out of range" }
         require(128L * n * r <= MAX_MEMORY_BYTES) { "scrypt parameters exceed the memory budget" }
-        val passwordBytes = utf8(password)
+        val passwordBytes = Utf8Chars.toBytes(password)
         val blockLength = 128 * r
         try {
             val blocks = pbkdf2(passwordBytes, salt, p * blockLength)
@@ -51,21 +55,6 @@ object Scrypt {
         } finally {
             passwordBytes.fill(0)
         }
-    }
-
-    /**
-     * Encodes the password as UTF-8 without the `String(password)` detour. A [String] is immutable,
-     * so that copy of a backup password would live until the garbage collector ran and could never
-     * be wiped; bytes made here are wiped by [derive]'s caller. The encoder is set to replace
-     * malformed surrogates exactly as `String.getBytes(UTF_8)` does, so a container written by an
-     * earlier release still derives the same key.
-     */
-    private fun utf8(password: CharArray): ByteArray {
-        val encoded = Charsets.UTF_8.newEncoder()
-            .onMalformedInput(CodingErrorAction.REPLACE)
-            .onUnmappableCharacter(CodingErrorAction.REPLACE)
-            .encode(CharBuffer.wrap(password))
-        return ByteArray(encoded.remaining()).also { encoded.get(it) }
     }
 
     private fun romix(block: ByteArray, n: Int, r: Int): ByteArray {

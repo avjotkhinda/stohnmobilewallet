@@ -1,7 +1,5 @@
 package org.stohncoin.wallet.security
 
-import java.nio.CharBuffer
-import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -67,11 +65,11 @@ object PinHasher {
 
     /**
      * The digest an earlier release stored: SHA-256 over the UTF-8 bytes of the PIN. Those bytes are
-     * made here from the characters directly and wiped afterwards, so the record can be verified
-     * without an immutable copy of the PIN ever existing.
+     * made from the characters directly and wiped afterwards, so this path adds no immutable copy
+     * of the PIN. The copy the lock screen's text field holds is still there and cannot be wiped.
      */
     internal fun legacySha256Hex(pin: CharArray): String {
-        val bytes = utf8(pin)
+        val bytes = Utf8Chars.toBytes(pin)
         return try {
             MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         } finally {
@@ -80,14 +78,6 @@ object PinHasher {
     }
 
     internal fun randomSalt(): ByteArray = ByteArray(SALT_BYTES).also(SecureRandom()::nextBytes)
-
-    private fun utf8(chars: CharArray): ByteArray {
-        val encoded = Charsets.UTF_8.newEncoder()
-            .onMalformedInput(CodingErrorAction.REPLACE)
-            .onUnmappableCharacter(CodingErrorAction.REPLACE)
-            .encode(CharBuffer.wrap(chars))
-        return ByteArray(encoded.remaining()).also { encoded.get(it) }
-    }
 
     private fun derive(pin: CharArray, salt: ByteArray, iterations: Int): ByteArray {
         val spec = PBEKeySpec(pin, salt, iterations, KEY_BITS)
