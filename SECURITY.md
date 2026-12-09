@@ -142,6 +142,7 @@ recoverable in-app, and losing it means losing the backup.
 The controls above describe what the source does, not what has been proven. The open items are:
 
 - No independent security review, and no on-device validation of the runtime, backup or app lock.
+- Legacy unsalted PIN verifiers are still readable for compatibility; a controlled migration deadline is planned (see `docs/ROADMAP.md`).
 - No instrumented or device tests, so unlock, send and restore are exercised only by unit tests
   against fakes.
 - The runtime update path (`RuntimeManifestTransport` plus `SignedRuntimeManifest`) is live:
