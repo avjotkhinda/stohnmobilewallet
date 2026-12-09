@@ -178,6 +178,7 @@
 ./scripts/sign-release-checksums.sh
 ./scripts/verify-apk-artifact.sh
 ./scripts/verify-baseline-committed.sh
+./scripts/verify-identity-archive.sh
 ./scripts/verify-pin-schedule.sh
 ./scripts/verify-pinned-runtime-urls.sh
 ./scripts/verify-proot-bundle.sh

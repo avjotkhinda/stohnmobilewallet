@@ -23,7 +23,7 @@ Current status, remaining work, and the order to do it in.
 | Embedded runtime | PRoot + loader + libtalloc + libandroid-shmem verified against `RuntimeManifest`; Debian rootfs and Stohn Core 3.2 downloaded, hash-checked, extracted with traversal/symlink/size guards |
 | Node lifecycle | Foreground service, single-instance `NodeController`, ephemeral loopback RPC port, cookie auth, restart-after-encrypt |
 | Wallet | Create/load wallet, send with fee estimate, transactions list, encrypt passkey, lock wallet |
-| Backup | AES-GCM container, PBKDF2-SHA256 600k, zip payload with SHA-256 manifest, atomic writes, restore path validation |
+| Backup | AES-GCM container, scrypt (N=2^15, r=8, 16-byte salt) for format v2 with the PBKDF2-SHA256 600k v1 path still readable, zip payload with SHA-256 manifest, atomic writes, restore path validation |
 | Import/migration | `wallet.dat` inspect + migrate through the official Core tool inside PRoot |
 | QR | Receive QR and share text carry a `stohn:<address>` request, QR shareable as an image; the send-side scanner resolves payloads through the tested `Amounts.parseUri` (`stohn:`, foreign schemes, bare addresses, `amount` and `label`) |
 | Address book | Labels in `filesDir/addressbook/labels.json`, saved from the send screen or the searchable address-book screen, shown on send and in transaction detail |
