@@ -50,7 +50,7 @@ class AppAuthManagerTest {
         assertNotEquals("1234", stored)
         assertTrue("expected a PBKDF2 record but got $stored", stored!!.startsWith("pbkdf2-sha256$"))
         assertFalse("the PIN itself is stored somewhere in the record", stored.contains("1234"))
-        assertTrue(PinHasher.verify("1234", stored))
+        assertTrue(PinHasher.verify("1234".toCharArray(), stored))
     }
 
     @Test
@@ -61,7 +61,7 @@ class AppAuthManagerTest {
         val second = store.getString(AppAuthManager.KEY_UNLOCK_PIN, null)
 
         assertNotEquals("the salt is not random", first, second)
-        assertTrue(PinHasher.verify("1234", second))
+        assertTrue(PinHasher.verify("1234".toCharArray(), second))
     }
 
     @Test
@@ -191,6 +191,63 @@ class AppAuthManagerTest {
     }
 
     @Test
+    fun `moving the device clock forward does not lift a persisted block`() {
+        AppAuthManager.setPin(store, "1234")
+        repeat(PinThrottle.FREE_ATTEMPTS) { AppAuthManager.submitPin(store, "9999", NOW, NOW) }
+
+        // A day later by the wall clock, a second later by the monotonic clock.
+        val verdict = AppAuthManager.submitPin(store, "1234", NOW + 86_400_000L, NOW + 1_000L)
+
+        assertTrue("a wall-clock jump lifted the block", verdict is AppAuthManager.PinVerdict.Blocked)
+    }
+
+    @Test
+    fun `uptime passing the pre boot anchor does not re-arm a rebooted block`() {
+        AppAuthManager.setPin(store, "1234")
+        // Blocked after 20 seconds of uptime: 30 second delay, so the anchor is 20000.
+        repeat(PinThrottle.FREE_ATTEMPTS) { AppAuthManager.submitPin(store, "9999", NOW, 20_000L) }
+        assertFalse(store.getBoolean(AppAuthManager.KEY_ELAPSED_STALE, false))
+
+        // Reboot, then move the clock a day forward: the first attempt records the reboot.
+        val movedForward = NOW + 86_400_000L
+        assertTrue(AppAuthManager.submitPin(store, "1234", movedForward, 1L) is AppAuthManager.PinVerdict.Blocked)
+        assertTrue("the reboot must be recorded", store.getBoolean(AppAuthManager.KEY_ELAPSED_STALE, false))
+
+        // Past the old 20 s anchor, 25 s of uptime leaves 5 s; the stale deadline must not be
+        // believed again and hand out a fresh 30 s block.
+        assertEquals(
+            AppAuthManager.PinVerdict.Blocked(5_000L),
+            AppAuthManager.submitPin(store, "1234", movedForward, 25_000L)
+        )
+        assertEquals(
+            AppAuthManager.PinVerdict.Success,
+            AppAuthManager.submitPin(store, "1234", movedForward, PinThrottle.BASE_BACKOFF_MILLIS)
+        )
+    }
+
+    @Test
+    fun `a rebooted elapsed clock serves the block again from boot`() {
+        AppAuthManager.setPin(store, "1234")
+        repeat(PinThrottle.FREE_ATTEMPTS) { AppAuthManager.submitPin(store, "9999", NOW, NOW) }
+
+        // Rebooted, then the clock was moved a day forward: only uptime can lift the block, and
+        // only once the delay it recorded has been served since the boot.
+        val movedForward = NOW + 86_400_000L
+        assertEquals(
+            AppAuthManager.PinVerdict.Blocked(PinThrottle.BASE_BACKOFF_MILLIS - 1L),
+            AppAuthManager.submitPin(store, "1234", movedForward, 1L)
+        )
+        assertTrue(
+            "the right PIN must not shortcut a block that survived a reboot",
+            AppAuthManager.submitPin(store, "1234", movedForward, 1L) is AppAuthManager.PinVerdict.Blocked
+        )
+        assertEquals(
+            AppAuthManager.PinVerdict.Success,
+            AppAuthManager.submitPin(store, "1234", movedForward, PinThrottle.BASE_BACKOFF_MILLIS)
+        )
+    }
+
+    @Test
     fun `submitting a PIN that was never set is refused as incorrect`() {
         assertEquals(AppAuthManager.PinVerdict.Incorrect, AppAuthManager.submitPin(store, "1234", NOW))
     }
@@ -200,7 +257,7 @@ class AppAuthManagerTest {
         // Users upgrading from the release that stored a bare SHA-256 keep their PIN, and the next
         // successful unlock rewrites the record in the salted format.
         store.edit()
-            .putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.legacySha256Hex("1234"))
+            .putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.legacySha256Hex("1234".toCharArray()))
             .putBoolean(AppAuthManager.KEY_APP_LOCK_ENABLED, true)
             .commit()
 
@@ -208,12 +265,12 @@ class AppAuthManagerTest {
 
         val upgraded = store.getString(AppAuthManager.KEY_UNLOCK_PIN, null)
         assertFalse("the weak digest survived a successful unlock", PinHasher.isLegacy(upgraded))
-        assertTrue(PinHasher.verify("1234", upgraded))
+        assertTrue(PinHasher.verify("1234".toCharArray(), upgraded))
     }
 
     @Test
     fun `a failed attempt against a legacy digest leaves it alone`() {
-        store.edit().putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.legacySha256Hex("1234")).commit()
+        store.edit().putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.legacySha256Hex("1234".toCharArray())).commit()
 
         assertEquals(AppAuthManager.PinVerdict.Incorrect, AppAuthManager.submitPin(store, "9999", NOW))
 
@@ -249,6 +306,7 @@ class AppAuthManagerTest {
         assertEquals("biometric_enabled", AppAuthManager.KEY_BIOMETRIC_ENABLED)
         assertEquals("unlock_failure_count", AppAuthManager.KEY_FAILURES)
         assertEquals("unlock_blocked_until", AppAuthManager.KEY_BLOCKED_UNTIL)
+        assertEquals("unlock_elapsed_stale", AppAuthManager.KEY_ELAPSED_STALE)
         assertEquals("lock_grace_millis", AppAuthManager.KEY_LOCK_GRACE)
     }
 

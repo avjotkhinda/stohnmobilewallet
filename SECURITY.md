@@ -13,7 +13,16 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
 - App lock: the PIN is stored only as a salted PBKDF2-HMAC-SHA256 verifier (210k iterations, 16-byte
   random salt) inside `EncryptedSharedPreferences`; the old unsalted digest is still accepted but is
   rewritten on the first correct entry. Failed attempts are throttled with an exponential backoff
-  after five failures, persisted across restarts, and biometric unlock cannot be enabled unless a
+  after five failures, persisted across restarts, and measured against the monotonic clock as well
+  as the wall clock, so winding the device clock forward or backward does not shorten a lockout.
+  After a reboot the monotonic clock restarts, so the block is re-served from boot: uptime counts
+  towards it regardless of what the wall clock says, which means rebooting and then moving the
+  clock cannot cut a lockout short. The re-served block is capped at the delay the failure
+  recorded, so a clock moved backwards cannot stretch it either. A reboot is recorded when it is
+  first seen, so the pre-reboot elapsed deadline is never trusted again - not even once today's
+  uptime passes the old anchor, which would otherwise re-arm the block part-way through being
+  served and make one reboot cost two lockouts. The cost is that a reboot during a block makes the
+  user wait out that block again (at most 15 minutes). Biometric unlock cannot be enabled unless a
   PIN backs it (clearing the PIN clears biometric too).
 - The lock gates cold start and every return from background after a configurable grace period
   (immediately / 30 seconds by default / 2 minutes), so a pocketed phone re-locks while a short trip
@@ -25,6 +34,54 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   when both native binaries match their `RuntimeManifest` pins, and a malformed or mismatched pin is
   a hard failure rather than a quiet fallback.
 - Wallet encryption and locking are available through Stohn Core.
+
+## Passkeys and passwords in memory
+
+The wallet passkey and the backup password cross the app as a caller-owned `CharArray` and are
+wiped as soon as their one use is over: the send path unlocks Core, sends and re-locks; the backup
+path derives a key and drops the bytes; every UI path fills its array with NULs in a `finally`.
+The scrypt KDF and `PinHasher` encode the characters straight to UTF-8 bytes instead of building a
+`String`, through one shared helper (`Utf8Chars`), so those derivation paths add no further
+immutable copy. This is depth, not protection: the `String` that Compose's text field hands over is
+still the master copy of a typed passkey or PIN, it cannot be wiped, and it lives as long as the
+field holds it. The helper only stops the derivations from making the count of unwipeable copies
+worse, and keeps the malformed-input rule identical on both paths, so records and backup containers
+written by earlier releases still derive the same bytes. After copying the bytes out, the helper
+wipes the encoder's own intermediate buffer, so that second copy does not sit in the heap until the
+collector happens to reclaim it.
+
+Some boundaries unavoidably hold a `String`, and they are listed here rather than left to be
+rediscovered:
+
+- **Text input.** Compose's text fields take and return `String`, so a passkey being typed exists
+  as an immutable `String` in composition state until it is cleared. The send screen keeps it in a
+  plain `remember` (never `rememberSaveable`, which would persist it into the activity's saved-state
+  bundle) and empties it on send, cancel and dismissal; the backup screen empties its password
+  after every export, restore or verification.
+- **The app-lock PIN.** `PinHasher` takes a `CharArray` and never holds the PIN as text: the
+  PBKDF2 record, the legacy SHA-256 digest and the constant-time comparison all work from that
+  array, which `AppAuthManager` converts once per attempt and wipes afterwards. The `String` that
+  `submitPin`/`setPin` receive is the lock screen's text-field value, and the one copy that cannot
+  be avoided while the user is typing. The send screen drops its `String` as soon as the writable
+  copy exists, before the RPC starts; the backup password stays in composition until a restore is
+  confirmed, because the confirmation dialog re-uses it without asking again.
+- **JSON-RPC parameters.** `org.json` accepts only `String`, so `WalletRpc.unlock`,
+  `encrypt` and `changePassphrase` each pass `String(passphrase)` into the request. Core's RPC
+  protocol has no binary-safe alternative, so this copy is required for the operation to happen.
+- **The request body.** `LocalRpc` serialises the request to JSON text and then to UTF-8 bytes, so
+  the passkey also exists inside that body `String` and its byte array for the duration of the
+  call.
+
+What the client reads back is bounded: an RPC cookie over 4 KiB is refused before it is read, and a
+response over 8 MiB is refused rather than buffered, so a wedged or replaced node on loopback cannot
+set how much memory the app spends per call.
+
+None of those copies can be wiped: a `String` is immutable and survives until the garbage
+collector reclaims it, and the request body is owned by the HTTP client. The mitigation is to keep
+them short-lived and few - no call site derives a passkey by keeping its own `String` around, and
+repeated operations re-use the caller's mutable array rather than re-reading the UI `String`. A
+process that is already compromised, or a memory dump taken before collection, defeats this; it is
+depth in front of a local attacker with code execution, not a guarantee against one.
 
 These controls address specific risks; they do not establish that the app or its build process is secure. In particular, app sandbox protections do not protect wallet files from a compromised or rooted device, and wallet encryption depends on the user choosing and protecting a strong passphrase.
 
@@ -59,9 +116,16 @@ shares it deliberately:
 - The payload is `wallet.dat` plus the address book, and only those. `BackupManifest` walks the
   archive on restore and refuses any entry outside a three-name allowlist, so a crafted container
   cannot plant a file somewhere else in app storage.
+- Every entry is read against its size limit while it streams, not after it is buffered. A
+  `labels.json` past 1 MiB is refused before the extra bytes are held in memory, so a crafted
+  archive cannot decide how much a restore allocates.
 - Encryption is AES-GCM with a 128-bit tag. Format v2 derives the key with scrypt, which costs
   roughly 32 MiB of memory per guess on top of a 16-byte random salt; the legacy v1 path used
   PBKDF2-HMAC-SHA256 at 600k iterations and is still readable so existing backups do not brick.
+- A v2 header names its own KDF parameters, so they are hostile input. Only the single profile this
+  app writes (N=2^15, r=8, p=1) is accepted, and `Scrypt` refuses any parameter set above a 64 MiB
+  budget before allocating, so a crafted backup cannot choose the work a restore does before the
+  passphrase is checked.
 - The stream is chunked, each chunk bound to the header and its own index as additional
   authenticated data, and the file ends with an explicit terminal chunk. Truncating or reordering
   a container therefore fails authentication rather than yielding a shorter wallet.
@@ -78,9 +142,11 @@ recoverable in-app, and losing it means losing the backup.
 The controls above describe what the source does, not what has been proven. The open items are:
 
 - No independent security review, and no on-device validation of the runtime, backup or app lock.
+- Legacy unsalted PIN verifiers are still readable for compatibility; a controlled migration deadline is planned (see `docs/ROADMAP.md`).
+- App lock uses five free attempts then exponential backoff capped at fifteen minutes; those values are pinned by `PinThrottle` tests and are not raised without a device-matrix review.
+- Backup scrypt uses N=2^15 (32 MiB) in v2; raising it to N=2^16 (64 MiB) needs a v3 container format while keeping v2 readable, and is tracked as the next hardening step.
 - No instrumented or device tests, so unlock, send and restore are exercised only by unit tests
   against fakes.
-- Release signing secrets are unset, so the release job builds and then skips signing.
 - The runtime update path (`RuntimeManifestTransport` plus `SignedRuntimeManifest`) is live:
   `RELEASE_PUBLIC_KEY` is published and `MANIFEST_URL` points at a signed v2 manifest, so a newer
   document is fetched, verified and staged on first run. The pins in force are still the ones

@@ -19,7 +19,7 @@ The quickest route is
 `https://github.com/<owner>/<repo>/settings/secrets/actions/new`, or in the UI:
 **Settings → Secrets and variables → Actions → Secrets → New repository secret**.
 
-1. **Name**: `PIN_ALERT_WEBHOOK_URL` — exactly this. A near-miss name is not read.
+1. **Name**: `PIN_ALERT_WEBHOOK_URL` — exactly this.
 2. **Secret**: the webhook URL, for example a Slack incoming webhook.
 3. **Add secret**, then re-run `alert-test` to prove delivery.
 
@@ -163,6 +163,17 @@ rather than read as an issue number. `scripts/report-pin-liveness.sh`, which mai
 the `[pin-liveness]` issue, behaves the same way: a list it could not read is not "no
 incident is open", so it exits 2 and neither opens, updates nor closes an issue.
 
+The writes follow the same rule. An issue `gh issue create` did not open - a refusal, or an
+error body that arrived with a zero exit - is reported as what it is, never echoed as an
+issue URL, and no issue number is handed on, so the alert carries no link rather than a
+broken one. A failed `gh issue comment` or `gh issue close` is never a verdict on the
+schedule: on the recovery path the run has just proved the schedule fires, so the watchdog
+exits 2 instead of reporting that error as "the schedule stopped", and the issue stays open
+for the next run. The watchdog keeps exit 1 when it cannot open the issue of an outage it did
+establish, and says the issue was not opened; the report step never exits 1 for a write,
+because its failure is in the reporting and not in the check it reports - an issue it could
+not open or update ends it with 2.
+
 The log says which question failed and by how much: either the wiring line
 (`GitHub disabled this workflow after 60 days…`, `this workflow is disabled
 manually`, `declares no schedule cron`) or the age line (`no scheduled run for
@@ -232,6 +243,11 @@ schedule.
   name, then check whether it was saved as an *environment* secret. The log
   attempts one best-effort probe of the repository's secret names and reports a
   similar name when it finds one.
+  That probe needs a token that can read the secret list - `Secrets: read` on a
+  fine-grained token, or an admin's - and a workflow run cannot have one:
+  `GITHUB_TOKEN` is never granted that permission, so the probe stays silent
+  there rather than guessing. Confirm the exact names locally with
+  `gh secret list --repo avjotkhinda/stohnmobilewallet`.
 - **Every route answered a non-2xx.** A revoked webhook, or one copied from a
   different workspace, answers a 4xx (Slack reports `no_service`); a Slack
   channel the app was removed from refuses with `403`. Rotate the webhook in the

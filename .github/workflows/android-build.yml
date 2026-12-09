@@ -7,11 +7,20 @@ on:
 
 jobs:
   build:
-    # Pinned: the runtime hash pins depend on the patchelf version shipped with this
-    # release, so a runner-image bump must be a deliberate change.
+    # Pinned: the toolchain this workflow is tested against, so a runner-image bump must be a
+    # deliberate change. The PRoot bundle's patchelf is pinned by scripts/install-patchelf.sh
+    # rather than taken from the image.
     runs-on: ubuntu-24.04
+    # Declared rather than inherited: a repository default that grants write would otherwise be
+    # the ceiling for every job that only reads the checkout and runs tools. `release` is the one
+    # job that asks for more, and asks for it explicitly.
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          # The versionCode is the commit count; the shallow default would read it as 1.
+          fetch-depth: 0
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
@@ -37,11 +46,24 @@ jobs:
       # never reached the inventory would otherwise only surface as a stale listing much later.
       - name: Check FILES.txt matches the tracked files
         run: bash tools/verify-files-list.sh
+      # Workflow files are LF-only; a CRLF sneaking in (editor re-save, copy-paste from a web
+      # form) breaks YAML parsing on the runner with no useful message, so catch it here beside
+      # the other repository-shape checks.
+      - name: Check workflow files have no CRLF line endings
+        run: bash tools/verify-workflow-crlf.sh
+      # Every step here calls a script through "bash", which works without the executable bit, so a
+      # lost bit stays invisible until someone follows a page and types "./scripts/...". The mode
+      # is read from the index, so this sees what the checkout has, not the author's file system.
+      - name: Check tracked scripts are executable
+        run: bash tools/verify-script-modes.sh
       # Every action is pinned to a commit, which fixes the code but not the runtime: a pin can
       # name a release that still runs on node20, and that only ever showed up as a
       # deprecated-runtime annotation on each job. This reads runs.using from each pinned
       # action.yml and fails on it, so the next such bump cannot land quietly.
       - name: Check pinned actions run on a current Node.js runtime
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: bash tools/verify-action-runtimes.sh
       # BUILD.md, ARCHITECTURE.md, ROADMAP.md and ALERTS.md name scripts, workflows, jobs
       # and steps by hand; a rename on either side leaves a page pointing at something that
@@ -52,6 +74,12 @@ jobs:
       # the copies equal, so a cause added to one side would retry differently in each.
       - name: Check the two transient-failure retry lists agree
         run: bash tools/verify-transient-regex.sh
+      # Agreeing is not enough: both lists match a cause line, so a Gradle upgrade that rewords
+      # the plugin-marker failure would leave the new retry matching nothing. This compares them
+      # with the wording recorded from the runs that reddened this job, and with the wrapper's
+      # Gradle version, so an upgrade has to re-capture it.
+      - name: Check the plugin-marker retry still matches Gradle's wording
+        run: bash tools/verify-plugin-marker-retry.sh
       # Both schedule scripts are exercised against a stub gh: an API error has to read as "could not
       # check", not as a disabled schedule or a traceback.
       - name: Check a failed API call is reported as unchecked, not as a disabled schedule
@@ -91,6 +119,12 @@ jobs:
         run: bash scripts/release-preflight.sh
       - name: Build debug APK (release builds need signing secrets; see release job)
         run: ./gradlew assembleDebug
+      # record-release-baseline.sh only ever runs by hand after a release, so without this nothing
+      # would notice it rejecting a valid APK or recording a release the history disagrees with. It
+      # drives the real script against the debug APK from the step above, re-signed with a throwaway
+      # key, in a copy of the tracked release files.
+      - name: Check record-release-baseline.sh guards and record path
+        run: bash tools/verify-record-release-baseline.sh
 
       # A debug APK is what gets installed on a phone to try a change, and until now it never left
       # the runner: the release artifact below needs a keystore, which is why the only build a
@@ -109,8 +143,13 @@ jobs:
   metadata-minimal:
     name: Verification metadata is minimal and complete
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          # The versionCode is the commit count; the shallow default would read it as 1.
+          fetch-depth: 0
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
@@ -138,8 +177,13 @@ jobs:
   release-smoke:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          # The versionCode is the commit count; the shallow default would read it as 1.
+          fetch-depth: 0
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
@@ -188,13 +232,19 @@ jobs:
     # the token needs actions: read; without this it inherits the repository default and the check
     # fails on scope instead of on a missing commit. Artifact upload uses the runner's own runtime
     # token, so it does not need actions: write here.
+    # contents: write is for the last step only, which commits the release record back to main
+    # with the runner's GITHUB_TOKEN. Pushes made with that token do not trigger another workflow
+    # run, so that commit cannot loop back into this job.
     permissions:
-      contents: read
+      contents: write
       actions: read
     outputs:
       signed: ${{ steps.signing.outputs.configured }}
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          # The versionCode is the commit count; the shallow default would read it as 1.
+          fetch-depth: 0
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
@@ -208,8 +258,8 @@ jobs:
       - name: Install PRoot bundle tooling
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq patchelf binutils dpkg-dev
-          patchelf --version
+          sudo apt-get install -y -qq binutils dpkg-dev
+          bash scripts/install-patchelf.sh
       - name: Build pinned PRoot Android bundle
         run: bash scripts/build-proot-android-bundle.sh "$RUNNER_TEMP/proot-bundle"
       - name: Integrate bundle and verify hashes against RuntimeManifest
@@ -234,13 +284,47 @@ jobs:
           keystore_b64="${STORE_FILE_B64:-$LEGACY_KEYSTORE_B64}"
           if [ -z "$keystore_b64" ]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "No release keystore secret configured; skipping the signed release build."
+            echo "::warning title=Release keystore secret missing::No release keystore secret configured (STOHN_RELEASE_STORE_FILE_B64 / STOHN_RELEASE_KEYSTORE_BASE64); skipping the signed release build. Consequence: the release signer cannot be recorded or verified from this run, so runtime/release-baseline.json keeps whatever signer it already has and the signer-mismatch check is bypassed. Set STOHN_RELEASE_STORE_FILE_B64 (plus STOHN_RELEASE_STORE_PASSWORD, STOHN_RELEASE_KEY_ALIAS, STOHN_RELEASE_KEY_PASSWORD) to enable signed releases and signer verification."
             exit 0
           fi
           printf '%s' "$keystore_b64" | base64 -d > "$RUNNER_TEMP/stohn-release.jks"
           chmod 600 "$RUNNER_TEMP/stohn-release.jks"
           echo "STOHN_RELEASE_STORE_FILE=$RUNNER_TEMP/stohn-release.jks" >> "$GITHUB_ENV"
           echo "configured=true" >> "$GITHUB_OUTPUT"
+
+      # The baseline's signerSha256 is what catches a build signed by a different key. It is normally
+      # recorded by verify-upgrade-compatibility.sh --emit (which reads Signer #1 out of the signed
+      # APK), but that only runs once the APK is built. Checking the keystore's own certificate here
+      # catches a rotated or wrong keystore before any build time is spent, using the keystore secret
+      # that is already decoded above. When that secret is missing this step is skipped and the note
+      # in the keystore step above explains why the signer cannot be verified.
+      - name: Verify release keystore certificate matches the committed baseline signer
+        if: steps.signing.outputs.configured == 'true'
+        env:
+          STOHN_RELEASE_STORE_PASSWORD: ${{ secrets.STOHN_RELEASE_STORE_PASSWORD }}
+          STOHN_RELEASE_KEY_ALIAS: ${{ secrets.STOHN_RELEASE_KEY_ALIAS }}
+          STOHN_RELEASE_KEY_PASSWORD: ${{ secrets.STOHN_RELEASE_KEY_PASSWORD }}
+        run: |
+          ks_cert=$(keytool -list -v -keystore "$STOHN_RELEASE_STORE_FILE" \
+            -storepass "${STOHN_RELEASE_STORE_PASSWORD}" \
+            -keypass "${STOHN_RELEASE_KEY_PASSWORD:-$STOHN_RELEASE_STORE_PASSWORD}" \
+            -alias "${STOHN_RELEASE_KEY_ALIAS}" 2>/dev/null \
+            | sed -n 's/^[[:space:]]*SHA256: //p' | head -1 \
+            | tr -d ':[:space:]' | tr 'A-F' 'a-f')
+          if [ -z "$ks_cert" ]; then
+            echo "::error title=Release keystore certificate unreadable::keytool reported no SHA-256 for alias ${STOHN_RELEASE_KEY_ALIAS:-<unset>}; check STOHN_RELEASE_STORE_FILE_B64, STOHN_RELEASE_STORE_PASSWORD and STOHN_RELEASE_KEY_ALIAS."
+            exit 1
+          fi
+          baseline_cert=$(python3 -c "import json; print(json.load(open('runtime/release-baseline.json')).get('signerSha256',''))")
+          if [ -z "$baseline_cert" ]; then
+            echo "::warning title=Release signing certificate not pinned::runtime/release-baseline.json pins no signing certificate, so a build signed by a different key would not be caught. The keystore certificate is ${ks_cert}; run a signed release (keystore secret present) so verify-upgrade-compatibility.sh --emit records it, then commit the emitted baseline and the matching release-history.json entry."
+            exit 0
+          fi
+          if [ "$ks_cert" != "$baseline_cert" ]; then
+            echo "::error title=Release keystore does not match the committed baseline::the keystore certificate (${ks_cert}) differs from runtime/release-baseline.json (${baseline_cert}). A release signed by this key would not install over the published one. Either restore the original keystore, or commit the emitted baseline from a release signed by the new key."
+            exit 1
+          fi
+          echo "Release keystore certificate matches the committed baseline signer (${ks_cert})."
 
       - name: Build signed release APK
         if: steps.signing.outputs.configured == 'true'
@@ -311,6 +395,45 @@ jobs:
             runtime/release-history.json
           if-no-files-found: error
 
+      # The emitted baseline is the only record of this release: the next push compares the committed
+      # runtime/release-baseline.json against this run's artifact, so a record left uncommitted fails
+      # the next run. Commit it here, on the runner, so recording a release is not a manual step.
+      - name: Commit the emitted release record
+        if: steps.signing.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          # --emit writes the record beside the APK; runtime/ is the committed copy the next push
+          # compares against this run's artifact, so copy it in before committing.
+          cp app/build/outputs/apk/release/release-baseline.json runtime/release-baseline.json
+          git add runtime/release-baseline.json runtime/release-history.json
+          if git diff --cached --quiet; then
+            echo "the committed record already describes this release; nothing to commit"
+            exit 0
+          fi
+          version_name=$(sed -n 's/.*"versionName": "\([^"]*\)".*/\1/p' runtime/release-baseline.json | head -1)
+          version_code=$(sed -n 's/.*"versionCode": \([0-9]*\).*/\1/p' runtime/release-baseline.json | head -1)
+          record="${version_name} (${version_code})"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit \
+            -m "Record the ${record} release baseline" \
+            -m "The release job emitted runtime/release-baseline.json and appended the same release to runtime/release-history.json, and the next push compares that committed copy against this run's artifact, so a record left uncommitted fails the next run." \
+            -m "🤖 Generated with Codebuff" \
+            -m "Co-Authored-By: Codebuff <noreply@codebuff.com>"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            git fetch origin main
+            if ! git rebase origin/main; then
+              git rebase --abort || true
+              echo "::error title=Release record not committed::main moved while this release ran and the record could not be rebased onto it; copy runtime/release-baseline.json out of this run's artifact and commit it by hand."
+              exit 1
+            fi
+          done
+          echo "::error title=Release record not committed::the emitted baseline could not be pushed to main after 3 attempts"
+          exit 1
+
       - name: Remove the release signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/stohn-release-signing-key.pem"
@@ -328,8 +451,13 @@ jobs:
     if: needs.release.outputs.signed == 'true'
     needs: [build, release]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          # The versionCode is the commit count; the shallow default would read it as 1.
+          fetch-depth: 0
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
@@ -340,7 +468,8 @@ jobs:
       - name: Install PRoot bundle tooling
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq patchelf binutils dpkg-dev
+          sudo apt-get install -y -qq binutils dpkg-dev
+          bash scripts/install-patchelf.sh
       - name: Build pinned PRoot Android bundle
         run: bash scripts/build-proot-android-bundle.sh "$RUNNER_TEMP/proot-bundle"
       - name: Integrate bundle and verify hashes against RuntimeManifest
@@ -380,6 +509,9 @@ jobs:
     if: needs.release.outputs.signed == 'true'
     needs: [release, reproducibility]
     runs-on: ubuntu-24.04
+    # Downloads the two artifacts through the runner's own token; nothing here needs write.
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -394,8 +526,14 @@ jobs:
       # the comparison is over what ships: entry contents, plus the SBOM's component list.
       - name: Compare the two builds
         run: |
+          # upload-artifact keeps the paths it was given, so the APK is nested under
+          # app/build/outputs/apk/release rather than at the download root.
+          published_apk=$(find published -name 'app-release.apk' -print -quit)
+          rebuild_apk=$(find rebuild -name 'app-release.apk' -print -quit)
           published_sbom=$(find published -name '*.cdx.json' -print -quit)
           rebuild_sbom=$(find rebuild -name '*.cdx.json' -print -quit)
+          [ -n "$published_apk" ] || { echo "no published APK in the downloaded artifact" >&2; exit 1; }
+          [ -n "$rebuild_apk" ] || { echo "no rebuilt APK in the reproducibility artifact" >&2; exit 1; }
           bash scripts/verify-reproducible-build.sh \
-            published/app-release.apk rebuild/app-release.apk \
+            "$published_apk" "$rebuild_apk" \
             "$published_sbom" "$rebuild_sbom"

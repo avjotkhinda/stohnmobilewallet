@@ -35,6 +35,73 @@ The release pipeline (`build-proot-android-bundle.sh` → `integrate-proot-bundl
 
 New artifacts require a **new pin**; there is no silent swap path. The runtime-update path (M3 #4) adds signed manifest verification on top of this discipline.
 
+### Publishing a peer in the signed manifest
+
+A peer that works can be published without shipping an APK: `mainnet-peer` and `testnet-peer` lines
+in the signed runtime manifest are dialled as `-addnode` on every start. They ride inside the
+payload of the same document and under the same signature as the pins, so the release side reaches
+them the same way:
+
+```
+stohn-runtime-manifest/1
+version 3
+core-version 3.2
+core-url https://…
+core-sha256 <64 hex>
+debian-version …
+debian-url https://…
+debian-sha256 <64 hex>
+native-core-sha256 -
+native-wallet-tool-sha256 -
+mainnet-peer 38.183.46.128
+mainnet-peer node.example.org:37218
+testnet-peer [2001:db8::1]:47218
+signature <base64 ECDSA P-256 over every byte above>
+```
+
+The rules a release has to meet are the ones `SignedRuntimeManifest.parse` enforces; a document
+that breaks one is refused whole, not corrected:
+
+- Both fields are optional and may repeat. Each line adds one peer for that network, and the order
+  is kept when Core is told what to dial.
+- At most `SignedRuntimeManifest.MAX_PINNED_PEERS` (8) lines per field, and the same value cannot
+  appear twice in one field.
+- A value must already be in the form `TestnetPeer.normalize` returns: `host`, `host:port`, or a
+  bracketed literal IPv6 address with an optional port. Host and port follow the same rules as the
+  **Set custom peer** field — port 1–65535, 255 characters at most, no whitespace and none of
+  `/ \ @ =`. This is deliberate: a value such as `-addnode=…`, a stray key=value pair or an
+  unbracketed IPv6 address is refused rather than rewritten, because the line is handed to Core's
+  own `-addnode` parser unchanged.
+- Peer lines go after the fixed fields and before the `signature` line, which is where
+  `SignedRuntimeManifest.canonical()` puts them. Every byte above the signature is signed, so
+  adding, removing or correcting a peer always means a new signature.
+- `version` must be strictly above both the built-in version and the highest version the install
+  has already accepted. A peer-only update still bumps it: a changed peer list under an unchanged
+  version is not applied. The document published today is version 2 and the built-in version is 1,
+  so the next peer-only document is version 3.
+
+The release-side step is therefore:
+
+1. Write the peer lines into the canonical payload, in the order they should be dialled. Keep them
+   in their normalised form; the release side should not rely on the app tidying them up.
+2. Sign the payload with the release key, which never enters the repository, using
+   `tools/sign-runtime-manifest.sh` — it emits the payload followed by the `signature` line.
+3. Publish the result as `runtime/manifest.txt` on `main`. That is the path
+   `RuntimeManifest.MANIFEST_URL` serves, so committing the signed document is the publish step;
+   the next start's `RuntimeManifestTransport` fetches, verifies and stages it.
+
+On the device the pinned peers are dialled beside the compiled-in peer and any saved custom peer,
+de-duplicated in that order (fixed peer, saved peer, then manifest entries). An entry that no longer
+validates is skipped rather than fatal, so one bad line cannot keep the node from starting, but it
+also cannot help it: removing a peer means publishing a new version without that line.
+
+**Node Status** names that bootstrap: a **Manifest peers** fact lists the pinned addresses, comma
+separated, next to **Fixed peer** and **Custom peer** — an entry that no longer validates is marked
+`(ignored)` there. `NodeController` records the list where Core's arguments are decided, so the row
+describes the run in front of the user; a document staged while that run is up belongs to the next
+start and does not rewrite it. With no run it falls back to the document's pins, so the addresses a
+start would dial are visible before anything has been probed.
+
 ## Node lifecycle
 
 - `NodeController` foreground service owns the `stohncoind` process.
@@ -42,12 +109,63 @@ New artifacts require a **new pin**; there is no silent swap path. The runtime-u
 - User controls (Start/Stop) go through `LockGate` — a PIN is required to start unless `startUnlessStopped` is set.
 - Stopping the node clears `blocks`, `chainstate`, and `indexes` (never `wallets` or config) via the tested `NodeStorage` allowlist.
 
+## Core start-up and shutdown
+
+### The config each start writes
+
+`RuntimeBackend.coreConfig()` rewrites `stohn.conf` on every start, so a config fix applies on the next run without the user clearing anything. RPC stays loopback-only, and `rpcbind` sits under each network's section:
+
+```ini
+[main]
+rpcbind=127.0.0.1
+
+[test]
+rpcbind=127.0.0.1
+```
+
+`rpcbind` is a network-only option. At the top level Core applies it to mainnet alone and refuses a `-testnet` start with "Config setting for -rpcbind only applied on test network when in [test] section.", which is what made every testnet start fail. The port is deliberately not in the file: each start reserves a fresh random loopback port and passes it as `-rpcport`, so no other app on the device can pre-bind a known port.
+
+### Stopping a run
+
+PRoot only traces Core; it is not a parent the system kills together with it. Destroying the launcher while Core runs leaves Core behind, and a Core left behind keeps the data directory lock, so every later start dies on `Cannot obtain a lock on data directory …`. A stop therefore never destroys the launcher first:
+
+- It asks Core to shut down over RPC (`stop`), retrying for up to two seconds. A stop or a network switch that arrives while Core is starting finds no port yet — Core opens RPC only after loading its chain index — and that early stop is exactly what the retry exists for. The retry is a coroutine delay, not a blocking sleep, so a stop that a switch cancels releases at once and the other network starts as soon as the request is refused or accepted; a stop that is cancelled still finishes its teardown before the cancellation continues, so no Core is left holding the lock.
+- A stop Core accepted is only waited for. Core flushes its chainstate as it exits and its launcher exits with it, so nothing is destroyed or signalled during that: destroying the launcher abandons the Core it traces, and a signal would cut the flush off mid-write. If the wait runs out, Core is left to finish on its own and the next start's lock recovery deals with it.
+- How long that wait is comes from this device's own stops, not a constant. Every accepted stop times Core's exit from the moment the request was taken and logs the whole stop's duration split by outcome (`Stop (accepted): total 1320 ms; Core exited 1240 ms after accepting; wait was 3720 ms`, or `Stop (signalled): total 480 ms` for a Core that never answered), and the next wait is three times the longest exit seen, doubled for each stop that outlived its wait, held between three seconds and thirty. The first stop, with nothing measured yet, gets six seconds. A measurement is what widens the wait, so a device whose Core flushes quickly no longer holds **Stopping** for half a minute.
+- Only a stop Core never accepted is signalled: Core's own process is stopped (SIGTERM first, SIGKILL only for a survivor) while the launcher is still alive. This match is narrower than the lock recovery's: the PRoot launcher's command line names Core's binary, so the recovery rule accepts it, and signalling it here would destroy the process that is still tracing Core. Only `argv[0]` naming Core separates the two.
+- The launcher is never signalled. It is waited for and, only if it still has to go, destroyed.
+- One sweep then runs with the lock recovery's full rule, so a Core that outlived both steps is stopped instead of holding the lock. It belongs to this path alone, because nothing in a stop signals the same process twice and a Core that took the shutdown request is never swept.
+- The output drain thread is joined after Core is gone, so this run's last lines are written before the next run's marker rather than after it.
+
+The node screen shows **Stopping** for the whole of that sequence, and a network switch waits for it before starting the other network, because both runs share one data directory lock.
+
+### When RPC never becomes ready
+
+Core writes its RPC cookie and opens its port only when it is ready, which on a cold start takes longer than a user expects. `waitForRpc` follows the process rather than a fixed deadline: a Core that exited is reported at once, and a Core that is still initializing is given 120 seconds.
+
+The message says which of the two happened ("while Core was still starting" or "; Core exited") and quotes what this run's Core printed rather than the shared log's tail. `CoreLog.beginRun` writes a `=== Stohn Core run started ===` marker before every launch, and `tailSinceRunStart` reads only what follows the last marker, so an earlier run's wallet loading or shutdown chatter can never be quoted as the cause of this run's failure. The quote is the last 1500 characters of this run's output.
+
+### The `data directory lock recovery` line
+
+One start failure is distinguishable from the rest: `isDataDirectoryLockFailure` matches Core's own `Cannot obtain a lock on data directory` line after Core has exited. That means an earlier Core is still alive and owns the lock, so `NodeController` stops it and retries the start once. The outcome is recorded in the node diagnostics log as one line:
+
+- `data directory lock recovery: SIGTERM to pids 41, 57; all exited, so the lock is free` — the Cores found for this app's data directory all exited on SIGTERM, so the lock is free and the start was retried.
+- `data directory lock recovery: SIGTERM to pids 41, 57; SIGKILL to pids 41; still alive: 41` — one process ignored SIGTERM and needed SIGKILL, and one was still alive afterwards. The original failure is reported instead of a retry, because a retry would meet the same lock.
+- `data directory lock recovery: no stale Core process was found` — nothing matched this app's data directory, so the lock belongs to something this app did not start and is left alone.
+
+A process matches only when its arguments name Core's binary (`stohncoind`, or `libstohncoind.so` natively) **and** carry `-datadir=` in one of the two spellings this app launches with: the real path natively, `/home/stohn/.stohn` under PRoot. Another wallet's Core, the `stohncoin-wallet` tool and the app's own process never match. The line appearing at all means a Core outlived the app's control of it; with the stop described above that should be rare, and it is the last resort, not a routine step.
+
+Before it signals anything the recovery records a dry run as `staleCoreDryRun`: every process whose command line names Core's binary or one of this app's data directories, each labelled `Core` (the stop's signal pass signals it), `launcher only` (accepted by the recovery rule but not by the stop's narrower one, so it is left to the wait-and-destroy path) or `no match`, together with the `argv[0]` the label was decided on. The labels are the whole point of the line: the stop separates Core from the launcher tracing it only by `argv[0]`, and only a device's `/proc` shows what `argv[0]` really is under PRoot, so one recovery log answers whether the rule recognises a real Core there. A listing with no `Core` candidate ends with its own line saying the signal pass would stop nothing and the launcher would be destroyed first, which is what a wrong `argv[0]` answer looks like.
+
 ## Network and peers
 
 Stohn Core's testnet chain parameters clear both its DNS seeds and fixed seeds, so a fresh testnet node has no bootstrap peer and normally shows **0 peers**. That is a property of the Stohn network, not an app fault.
 
-- **Mainnet** uses DNS discovery only (`dnsseed=1`, `discover=1`) with no peer IPs bundled in the app. If it stays at 0 peers, Core's seeds may be stale; supply a reachable peer manually.
-- **Optional peer**: open **Node Status**, tap **Set custom peer**, and enter `host` or `host:port` (bracket literal IPv6 addresses, e.g. `[2001:db8::1]:37218`). Save with a blank field to clear it. The value is stored per network for the active chain, passed to Core as `-addnode=<peer>`, and a running node restarts to apply the change.
-- **Testnet** remains at 0 peers until a reachable testnet peer is entered this way.
+- **Mainnet** has no DNS seed domains, so Core bootstraps from its bundled fixed seeds plus the app's own fixed peer `38.183.46.128`, passed as `-addnode` on every start (Core applies the default mainnet port). That peer is always offered, never instead of the others: Core's seeds stay enabled and a saved custom peer is passed as a second `-addnode`, so a fixed node that is unreachable still leaves other peers to connect to. Core dials them concurrently and retries, so there is no strict attempt order to configure. If the node stays at 0 peers, those seeds may be stale; supply a reachable peer manually.
+- **Optional peer**: open **Node Status**, tap **Set custom peer**, and enter `host` or `host:port` (bracket literal IPv6 addresses, e.g. `[2001:db8::1]:37218`). Save with a blank field to clear a saved peer; the fixed mainnet peer keeps being passed either way. The value is stored per network for the active chain, passed to Core as `-addnode=<peer>`, and a running node restarts to apply the change.
+- **Testnet** remains at 0 peers until a reachable testnet peer is entered this way, unless the
+  signed manifest pins one (`testnet-peer`) — see **Publishing a peer in the signed manifest** above.
+
+A run that reports 0 peers is described as such rather than as progress: the node's message says it cannot download the chain until a peer connects. Half a minute into that state the controller runs the seed self-test by itself — the same probe **Test connection** runs — and shows its one-sentence answer inline on **Node Status**, so the screen explains DNS failures, refused ports and stale seeds without the user having to ask. The answer is dropped when a peer connects or the run ends.
 
 Connection and DNS failures are captured in **Settings → Node diagnostics** under the Core output section (`core_output.log`).

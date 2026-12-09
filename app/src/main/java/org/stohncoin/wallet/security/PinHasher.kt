@@ -14,6 +14,10 @@ import javax.crypto.spec.PBEKeySpec
  * [verify] still accepts that legacy form so an existing PIN keeps working, and [isLegacy] tells the
  * caller to rewrite the record with [hash] as soon as the PIN is proven correct.
  *
+ * The PIN arrives as a [CharArray], never a [String]: every call site converts once and wipes its
+ * array afterwards, so the KDF, the legacy digest and the comparison never make a copy that cannot
+ * be cleared. The caller keeps ownership of the array - this class does not wipe it.
+ *
  * Pure JVM on purpose: the PIN policy stays unit-testable without an Android device.
  */
 object PinHasher {
@@ -25,7 +29,7 @@ object PinHasher {
     private const val SALT_BYTES = 16
     private const val KEY_BITS = 256
 
-    fun hash(pin: String, salt: ByteArray = randomSalt(), iterations: Int = ITERATIONS): String {
+    fun hash(pin: CharArray, salt: ByteArray = randomSalt(), iterations: Int = ITERATIONS): String {
         require(pin.isNotEmpty()) { "PIN must not be empty" }
         require(iterations in MIN_ITERATIONS..MAX_ITERATIONS) { "Unsupported PIN KDF iteration count" }
         require(salt.size >= SALT_BYTES) { "PIN salt is too short" }
@@ -38,7 +42,7 @@ object PinHasher {
     }
 
     /** Constant-time verification. Returns false for malformed or unrecognised records. */
-    fun verify(pin: String, stored: String?): Boolean {
+    fun verify(pin: CharArray, stored: String?): Boolean {
         if (pin.isEmpty() || stored.isNullOrBlank()) return false
         val parsed = parse(stored)
         if (parsed != null) {
@@ -59,13 +63,24 @@ object PinHasher {
     fun isLegacy(stored: String?): Boolean =
         !stored.isNullOrBlank() && !stored.startsWith("$PREFIX\$")
 
-    internal fun legacySha256Hex(pin: String): String =
-        MessageDigest.getInstance("SHA-256").digest(pin.toByteArray()).joinToString("") { "%02x".format(it) }
+    /**
+     * The digest an earlier release stored: SHA-256 over the UTF-8 bytes of the PIN. Those bytes are
+     * made from the characters directly and wiped afterwards, so this path adds no immutable copy
+     * of the PIN. The copy the lock screen's text field holds is still there and cannot be wiped.
+     */
+    internal fun legacySha256Hex(pin: CharArray): String {
+        val bytes = Utf8Chars.toBytes(pin)
+        return try {
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        } finally {
+            bytes.fill(0)
+        }
+    }
 
     internal fun randomSalt(): ByteArray = ByteArray(SALT_BYTES).also(SecureRandom()::nextBytes)
 
-    private fun derive(pin: String, salt: ByteArray, iterations: Int): ByteArray {
-        val spec = PBEKeySpec(pin.toCharArray(), salt, iterations, KEY_BITS)
+    private fun derive(pin: CharArray, salt: ByteArray, iterations: Int): ByteArray {
+        val spec = PBEKeySpec(pin, salt, iterations, KEY_BITS)
         return try {
             SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
         } finally {

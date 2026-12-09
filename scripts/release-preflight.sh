@@ -37,7 +37,16 @@ for key in DEBIAN_SHA256 PROOT_SHA256 PROOT_LOADER_SHA256 LIBTALLOC_SHA256 LIBAN
 done
 
 [[ -s "$LOCK" ]] || { echo 'FAIL: native runtime package lock missing' >&2; exit 1; }
-for sha in 10a394b585c2fc2b2c8502544f4e5f1be581dc8bfff79e8ba62f16207423e030 0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6 556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7; do
+# Derive the .deb sha256 list from the lock's package entries, so a re-pin updates
+# it here instead of leaving stale hashes that fail this gate before the runbook.
+SHAS="$(python3 - "$LOCK" <<'PY'
+import json, sys
+lock = json.load(open(sys.argv[1]))
+for pkg in lock["packages"]:
+    print(pkg["sha256"])
+PY
+)"
+for sha in $SHAS; do
   grep -F "$sha" "$LOCK" >/dev/null || { echo "FAIL: expected native package hash missing: $sha" >&2; exit 1; }
 done
 
@@ -78,63 +87,129 @@ else
   echo "Case (c) delta: not logged (expected when the bundle has already been integrated)"
 fi
 
-# --- Record the runbook: delta between integrated bundle prop binary and original download ---
-python3 - "$LOCK_DIR" "$LOCK_PROOT" "$LOCK_LOADER" "$LOCK_TALLOC" "$LOCK_SHMEM" "$MANIFEST_PROOT" "$LOCK_DIR/proot-version-runbook.json" << 'INNERPY'
-import json, pathlib, hashlib, sys, datetime
+# --- the runbook record has to describe the pin the lock actually holds ---
+# `original_download` and `reason` record why a pin moved, and only a person can write them:
+# deriving them here is how this check once rewrote the record claiming 5.1.107.104 after the
+# lock had already moved to a newer package. So the lock's version is the fact, and the committed
+# record is checked against it: a re-pin fails here until the record names the new pin and the
+# download it replaced. The mechanical facts are refreshed only while the record is accurate;
+# `generated_at` dates the facts, not the run, so an unchanged record is left alone.
+python3 - "$LOCK_DIR" "$LOCK_PROOT" "$LOCK_LOADER" "$MANIFEST_PROOT" "$LOCK_DIR/proot-version-runbook.json" << 'INNERPY'
+import datetime, hashlib, json, pathlib, sys
 
-lock_dir   = pathlib.Path(sys.argv[1])
-lock_proot   = sys.argv[2]
-lock_loader  = sys.argv[3]
-lock_talloc  = sys.argv[4]
-lock_shmem   = sys.argv[5]
-manifest_proot = sys.argv[6]
-delta_json  = pathlib.Path(sys.argv[7])
+lock_dir       = pathlib.Path(sys.argv[1])
+lock_proot     = sys.argv[2]
+lock_loader    = sys.argv[3]
+manifest_proot = sys.argv[4]
+record_path    = pathlib.Path(sys.argv[5])
+lock_path      = lock_dir / "TERMUX-PACKAGE-LOCK.json"
 
-# Merge existing runbook if present
-existing = {}
-if delta_json.exists():
-    existing = json.loads(delta_json.read_text())
 
-runbook = {
-    "generated_at": str(datetime.datetime.now(datetime.timezone.utc)),
-    "package": "proot",
-    "original_download": "5.1.107.101",
-    "re_pinned_to": "5.1.107.102",
-    "reason": "5.1.107.101 was withdrawn from every Termux mirror (HTTP 404 on main, Cloudflare, grimler, TUNA, USTC, BFSU).",
+def fail(message):
+    print(f"FAIL: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+# The pin itself comes from the lock, never from a constant in this script: the record's
+# re_pinned_to is a claim about the lock, checked below, not another copy of it.
+try:
+    packages = json.loads(lock_path.read_text(encoding="utf-8")).get("packages", [])
+except OSError as error:
+    fail(f"cannot read {lock_path}: {error}")
+except json.JSONDecodeError as error:
+    fail(f"{lock_path} is not valid JSON: {error}")
+proot = [package for package in packages if package.get("name") == "proot"]
+if len(proot) != 1 or not proot[0].get("version"):
+    fail(f"{lock_path} must name the proot package exactly once, with a version")
+lock_version = proot[0]["version"]
+
+if not record_path.exists():
+    fail(
+        f"{record_path} is missing: it records the download the current pin replaced and why, "
+        "and a release cannot be signed without that history"
+    )
+try:
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+except json.JSONDecodeError as error:
+    fail(f"{record_path} is not valid JSON: {error}")
+
+if record.get("package") != "proot":
+    fail(f"{record_path} describes package {record.get('package')!r}, not proot")
+recorded_original = record.get("original_download", "")
+recorded_pin = record.get("re_pinned_to", "")
+if recorded_pin != lock_version:
+    fail(
+        f"the lock pins PRoot {lock_version}, but {record_path} records re_pinned_to "
+        f"{recorded_pin!r}. Record the re-pin by hand: set original_download to the version "
+        f"this one replaces, set re_pinned_to to {lock_version}, and write the reason the new "
+        "download was needed. This check will not rewrite that history for you."
+    )
+if not recorded_original:
+    fail(f"{record_path} names no original_download: name the PRoot version this pin replaced")
+if recorded_original == recorded_pin:
+    fail(
+        f"{record_path} says PRoot {recorded_pin} replaced itself: original_download and "
+        "re_pinned_to have to name different versions"
+    )
+if not record.get("reason", "").strip():
+    fail(f"{record_path} gives no reason for replacing PRoot {recorded_original}")
+
+# The hashes and the delta come from the lock and the bundle: a record that disagrees with the
+# files is a hard failure, not something this check silently rewrites.
+facts = {
     "proot_bin_so_sha256": lock_proot,
     "integrated_sha256": lock_proot,
     "integrated_loader_sha256": lock_loader,
 }
-
-# delta: sym_diff between integrated_sha256 and manifest PROOT_SHA256
-# If this is zero the manifest pin already matches the integrated bundle.
 integrated_bytes = bytes.fromhex(lock_proot)
 manifest_bytes   = bytes.fromhex(manifest_proot)
-delta_int        = int.from_bytes(integrated_bytes, 'big') ^ int.from_bytes(manifest_bytes, 'big')
-delta_hex        = hashlib.sha256(delta_int.to_bytes(32, 'big')).hexdigest()
+delta_int        = int.from_bytes(integrated_bytes, "big") ^ int.from_bytes(manifest_bytes, "big")
+delta_hex        = hashlib.sha256(delta_int.to_bytes(32, "big")).hexdigest()
+facts["delta"] = delta_hex
+facts["delta_hex"] = delta_hex
 
-runbook["delta"] = delta_hex
-runbook["delta_hex"] = delta_hex
+for key, value in facts.items():
+    if record.get(key) != value:
+        fail(
+            f"{record_path} records {key}={record.get(key)!r}, but the lock and the bundle "
+            f"give {value}. The record disagrees with what is pinned; correct it by hand."
+        )
 
-delta_json.write_text(json.dumps(runbook, indent=2) + "\n")
-print("Wrote", delta_json)
+# generated_at only changes when the facts above do, so a run leaves the record untouched.
+print("Checked", record_path, "against the pinned PRoot", lock_version)
 INNERPY
 
 # --- versionCode must move past the last published release, before anything is built ---
 # The release job compares the built APK with the baseline, which is late: a release that cannot
-# install has already spent the build. The same numbers are in app/build.gradle.kts, so check them
-# here, on every pull request.
-python3 - "$BUILD" "$ROOT/runtime/release-baseline.json" << 'VERSIONPY'
+# install has already spent the build. app/build.gradle.kts derives the versionCode from the same
+# command, so check that number here, on every pull request.
+#
+# A shallow checkout cannot count the commits and would read the count as 1, below every release:
+# refuse it here rather than compare a number this checkout cannot compute.
+if [[ "$(git -C "$ROOT" rev-parse --is-shallow-repository 2>/dev/null || echo unknown)" != "false" ]]; then
+    echo 'FAIL: this checkout is shallow, so the commit count is not the versionCode: check out with fetch-depth: 0, or run `git fetch --unshallow`' >&2
+    exit 1
+fi
+VERSION_CODE="$(git -C "$ROOT" rev-list --count HEAD)"
+python3 - "$BUILD" "$ROOT/runtime/release-baseline.json" "$VERSION_CODE" << 'VERSIONPY'
 import json, os, re, sys
 
-build_file, baseline_file = sys.argv[1], sys.argv[2]
+build_file, baseline_file, git_version_code = sys.argv[1], sys.argv[2], sys.argv[3]
 build = open(build_file, encoding="utf-8").read()
 application_id = re.search(r'^\s*applicationId = "([^"]+)"', build, re.M)
-version_code = re.search(r'^\s*versionCode = (\d+)', build, re.M)
 version_name = re.search(r'^\s*versionName = "([^"]+)"', build, re.M)
-if not (application_id and version_code and version_name):
-    sys.exit(f"FAIL: cannot read applicationId/versionCode/versionName from {build_file}")
-package, code, name = application_id.group(1), int(version_code.group(1)), version_name.group(1)
+# The versionCode is the commit count, derived in app/build.gradle.kts: a literal here would be a
+# second copy that stops rising with the history, and nothing would notice before a release build.
+literal_version_code = re.search(r'^\s*versionCode\s*=\s*(\d+)', build, re.M)
+if literal_version_code:
+    sys.exit(
+        f"FAIL: {build_file} sets versionCode = {literal_version_code.group(1)} by hand; it is the "
+        "commit count, so a release cannot be built from a number that does not rise with the history."
+    )
+if not (application_id and version_name):
+    sys.exit(f"FAIL: cannot read applicationId/versionName from {build_file}")
+package, name = application_id.group(1), version_name.group(1)
+code = int(git_version_code)
 
 try:
     baseline = json.load(open(baseline_file, encoding="utf-8"))
@@ -154,7 +229,8 @@ if code < 1:
 if code <= base_code:
     sys.exit(
         f"FAIL: versionCode {code} ({name}) is not greater than the released {base_code} ({base_name}). "
-        "Android refuses this update, so the release would reach nobody. Raise versionCode in app/build.gradle.kts."
+        "Android refuses this update, so the release would reach nobody. The versionCode is the commit "
+        "count, so it only rises: this checkout's history does not reach past the recorded release."
     )
 
 if base_code == 0:

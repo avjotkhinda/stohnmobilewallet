@@ -41,6 +41,39 @@ class ScryptTest {
         )
     }
 
+    /**
+     * The password is encoded without a `String` detour, so this pins the bytes for a passphrase
+     * that is not ASCII - an umlaut, an emoji outside the basic plane, and a lone surrogate that
+     * both encoders replace with '?' - against the value the previous `String(password)` path
+     * produced. Containers written before that change must keep decrypting.
+     */
+    @Test
+    fun `a non ascii password derives the same key as its String encoding did`() {
+        val derived = Scrypt.derive(
+            password = "p\u00e4ssw\u00f6rd\ud83d\udd11\ud800".toCharArray(),
+            salt = "Salt1234".toByteArray(Charsets.US_ASCII),
+            n = 16, r = 1, p = 1, length = 32
+        )
+
+        assertEquals("0059e4ef4c7b61b6a60bdf0ddbdf5ea6ec5dcc5ddf5a11f73ea464a112420e8f", hex(derived))
+    }
+
+    /**
+     * The shared encoder replaces a malformed surrogate with '?', exactly as `String.getBytes(UTF_8)`
+     * did. A passphrase typed with an unpaired surrogate therefore still opens a container written by
+     * the release that encoded through a `String`, because both sides key on the replacement mark.
+     */
+    @Test
+    fun `a malformed surrogate derives the key of the replacing question mark`() {
+        val salt = byteArrayOf(1, 2, 3)
+        val lone = Scrypt.derive(charArrayOf('\uD800'), salt, n = 16, r = 1, p = 1, length = 32)
+        val replaced = Scrypt.derive(charArrayOf('?'), salt, n = 16, r = 1, p = 1, length = 32)
+        val other = Scrypt.derive(charArrayOf('x'), salt, n = 16, r = 1, p = 1, length = 32)
+
+        assertEquals("a lone surrogate must encode as the same bytes as '?'", hex(replaced), hex(lone))
+        assertTrue("the replacement rule must not collapse every passphrase", hex(other) != hex(lone))
+    }
+
     @Test
     fun `the same inputs always derive the same key`() {
         val first = Scrypt.derive("passphrase".toCharArray(), byteArrayOf(1, 2, 3), 16, 1, 1, 32)
@@ -77,6 +110,9 @@ class ScryptTest {
         assertTrue(refusal(p = 17)!!.contains("p is out of range"))
         assertTrue(refusal(length = 0)!!.contains("output length is out of range"))
         assertTrue(refusal(length = 1025)!!.contains("output length is out of range"))
+        // Individually legal N and r can still multiply into half a gigabyte; the budget is checked
+        // before the ROMix array is allocated.
+        assertTrue(refusal(n = 1 shl 18, r = 16)!!.contains("memory budget"))
     }
 
     @Test

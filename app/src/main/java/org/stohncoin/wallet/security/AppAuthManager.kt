@@ -2,6 +2,7 @@ package org.stohncoin.wallet.security
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.edit
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -38,6 +39,9 @@ object AppAuthManager {
     internal const val KEY_UNLOCK_PIN = "unlock_pin_hash"
     internal const val KEY_FAILURES = "unlock_failure_count"
     internal const val KEY_BLOCKED_UNTIL = "unlock_blocked_until"
+    internal const val KEY_BLOCKED_UNTIL_ELAPSED = "unlock_blocked_until_elapsed"
+    internal const val KEY_ELAPSED_ANCHOR = "unlock_elapsed_anchor"
+    internal const val KEY_ELAPSED_STALE = "unlock_elapsed_stale"
     internal const val KEY_LOCK_GRACE = "lock_grace_millis"
 
     const val MIN_PIN_LENGTH = 4
@@ -147,11 +151,22 @@ object AppAuthManager {
             "PIN must be $MIN_PIN_LENGTH-$MAX_PIN_LENGTH digits"
         }
         require(pin.all { it.isDigit() }) { "PIN must contain digits only" }
-        store.edit {
-            putString(KEY_UNLOCK_PIN, PinHasher.hash(pin))
-            putBoolean(KEY_APP_LOCK_ENABLED, true)
-            putInt(KEY_FAILURES, 0)
-            putLong(KEY_BLOCKED_UNTIL, 0L)
+        // The String is the caller's text-field value; the hashing path takes a writable copy so
+        // nothing it does leaves the PIN in an array that nobody can clear.
+        val secret = pin.toCharArray()
+        try {
+            val record = PinHasher.hash(secret)
+            store.edit {
+                putString(KEY_UNLOCK_PIN, record)
+                putBoolean(KEY_APP_LOCK_ENABLED, true)
+                putInt(KEY_FAILURES, 0)
+                putLong(KEY_BLOCKED_UNTIL, 0L)
+                putLong(KEY_BLOCKED_UNTIL_ELAPSED, 0L)
+                putLong(KEY_ELAPSED_ANCHOR, 0L)
+                putBoolean(KEY_ELAPSED_STALE, false)
+            }
+        } finally {
+            secret.fill('\u0000')
         }
     }
 
@@ -161,36 +176,69 @@ object AppAuthManager {
     internal fun hasPin(store: SharedPreferences): Boolean =
         !store.getString(KEY_UNLOCK_PIN, null).isNullOrBlank()
 
-    /** Verifies a PIN under the throttle policy and records the outcome. */
-    fun submitPin(context: Context, pin: String, now: Long = System.currentTimeMillis()): PinVerdict =
-        prefs(context)?.let { submitPin(it, pin, now) } ?: PinVerdict.Unavailable
+    /**
+     * Verifies a PIN under the throttle policy and records the outcome.
+     *
+     * [now] is the wall clock and [elapsedNow] the monotonic clock since boot. The latter is what
+     * keeps a block from being cut short by moving the device clock; see [PinThrottle].
+     */
+    fun submitPin(
+        context: Context,
+        pin: String,
+        now: Long = System.currentTimeMillis(),
+        elapsedNow: Long = SystemClock.elapsedRealtime()
+    ): PinVerdict = prefs(context)?.let { submitPin(it, pin, now, elapsedNow) } ?: PinVerdict.Unavailable
 
-    internal fun submitPin(store: SharedPreferences, pin: String, now: Long): PinVerdict {
-        val state = PinThrottle.State(
+    internal fun submitPin(store: SharedPreferences, pin: String, now: Long, elapsedNow: Long = now): PinVerdict {
+        val persisted = PinThrottle.State(
             failures = store.getInt(KEY_FAILURES, 0),
-            blockedUntil = store.getLong(KEY_BLOCKED_UNTIL, 0L)
+            blockedUntilWall = store.getLong(KEY_BLOCKED_UNTIL, 0L),
+            blockedUntilElapsed = store.getLong(KEY_BLOCKED_UNTIL_ELAPSED, 0L),
+            elapsedAnchor = store.getLong(KEY_ELAPSED_ANCHOR, 0L),
+            elapsedStale = store.getBoolean(KEY_ELAPSED_STALE, false)
         )
-        if (PinThrottle.isBlocked(state, now)) {
-            return PinVerdict.Blocked(PinThrottle.remainingMillis(state, now))
+        // The first attempt after a reboot sees the elapsed clock behind the instant the block was
+        // set. Record that once: from then on the persisted elapsed deadline describes a previous
+        // boot, and trusting it again when uptime passes the old anchor would re-arm a block that
+        // has already been served.
+        val state = if (persisted.blockedUntilElapsed > 0L && !persisted.elapsedStale && elapsedNow < persisted.elapsedAnchor) {
+            store.edit { putBoolean(KEY_ELAPSED_STALE, true) }
+            persisted.copy(elapsedStale = true)
+        } else {
+            persisted
+        }
+        if (PinThrottle.isBlocked(state, now, elapsedNow)) {
+            return PinVerdict.Blocked(PinThrottle.remainingMillis(state, now, elapsedNow))
         }
         val stored = store.getString(KEY_UNLOCK_PIN, null) ?: return PinVerdict.Incorrect
-        if (PinHasher.verify(pin, stored)) {
-            val success = PinThrottle.afterSuccess()
-            store.edit {
-                putInt(KEY_FAILURES, success.failures)
-                putLong(KEY_BLOCKED_UNTIL, success.blockedUntil)
-                // A correct PIN is the moment a legacy unsalted digest can be replaced safely.
-                if (PinHasher.isLegacy(stored)) putString(KEY_UNLOCK_PIN, PinHasher.hash(pin))
+        val secret = pin.toCharArray()
+        try {
+            if (PinHasher.verify(secret, stored)) {
+                val success = PinThrottle.afterSuccess()
+                store.edit {
+                    putInt(KEY_FAILURES, success.failures)
+                    putLong(KEY_BLOCKED_UNTIL, success.blockedUntilWall)
+                    putLong(KEY_BLOCKED_UNTIL_ELAPSED, success.blockedUntilElapsed)
+                    putLong(KEY_ELAPSED_ANCHOR, success.elapsedAnchor)
+                    putBoolean(KEY_ELAPSED_STALE, success.elapsedStale)
+                    // A correct PIN is the moment a legacy unsalted digest can be replaced safely.
+                    if (PinHasher.isLegacy(stored)) putString(KEY_UNLOCK_PIN, PinHasher.hash(secret))
+                }
+                return PinVerdict.Success
             }
-            return PinVerdict.Success
+        } finally {
+            secret.fill('\u0000')
         }
-        val next = PinThrottle.afterFailure(state, now)
+        val next = PinThrottle.afterFailure(state, now, elapsedNow)
         store.edit {
             putInt(KEY_FAILURES, next.failures)
-            putLong(KEY_BLOCKED_UNTIL, next.blockedUntil)
+            putLong(KEY_BLOCKED_UNTIL, next.blockedUntilWall)
+            putLong(KEY_BLOCKED_UNTIL_ELAPSED, next.blockedUntilElapsed)
+            putLong(KEY_ELAPSED_ANCHOR, next.elapsedAnchor)
+            putBoolean(KEY_ELAPSED_STALE, next.elapsedStale)
         }
-        return if (PinThrottle.isBlocked(next, now)) {
-            PinVerdict.Blocked(PinThrottle.remainingMillis(next, now))
+        return if (PinThrottle.isBlocked(next, now, elapsedNow)) {
+            PinVerdict.Blocked(PinThrottle.remainingMillis(next, now, elapsedNow))
         } else {
             PinVerdict.Incorrect
         }
@@ -207,6 +255,9 @@ object AppAuthManager {
             putBoolean(KEY_BIOMETRIC_ENABLED, false)
             putInt(KEY_FAILURES, 0)
             putLong(KEY_BLOCKED_UNTIL, 0L)
+            putLong(KEY_BLOCKED_UNTIL_ELAPSED, 0L)
+            putLong(KEY_ELAPSED_ANCHOR, 0L)
+            putBoolean(KEY_ELAPSED_STALE, false)
         }
     }
 

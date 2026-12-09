@@ -2,6 +2,7 @@ package org.stohncoin.wallet.wallet
 
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+import org.stohncoin.wallet.security.Utf8Chars
 
 /**
  * scrypt (RFC 7914), used as the backup-container key derivation function from container v2.
@@ -10,12 +11,24 @@ import javax.crypto.spec.SecretKeySpec
  * iterations cheaply, but each scrypt guess must also fill 128 * N * r bytes, which is why the
  * backup container uses N = 2^15, r = 8 (32 MiB per guess).
  *
+ * [derive] takes the passphrase as a caller-owned `CharArray` and encodes it to UTF-8 bytes without
+ * a `String` detour. That is depth, not protection: Compose hands the backup screen a `String` that
+ * cannot be wiped, and that `String` remains the master copy of the passphrase for as long as the
+ * field holds it. The encoder only keeps this path from adding another unwipeable copy.
+ *
  * JCE has no scrypt provider on Android, so the algorithm is implemented here and pinned by the
  * RFC 7914 test vectors in `ScryptTest`. Nothing else in the app depends on this class.
  */
 object Scrypt {
     private const val BLOCK_BYTES = 64
     private const val HMAC = "HmacSHA256"
+
+    /**
+     * Hard ceiling on the ROMix array (128 * N * r bytes), checked before a byte is allocated.
+     * The production profile uses 32 MiB, so the budget leaves room for a legitimate future bump
+     * while making a hostile parameter set fail instead of exhausting the heap.
+     */
+    private const val MAX_MEMORY_BYTES = 64L * 1024 * 1024
 
     /**
      * Derives [length] bytes from [password] and [salt]. [n] must be a power of two above 2.
@@ -27,7 +40,8 @@ object Scrypt {
         require(r in 1..32) { "scrypt r is out of range" }
         require(p in 1..16) { "scrypt p is out of range" }
         require(length in 1..1024) { "scrypt output length is out of range" }
-        val passwordBytes = String(password).toByteArray(Charsets.UTF_8)
+        require(128L * n * r <= MAX_MEMORY_BYTES) { "scrypt parameters exceed the memory budget" }
+        val passwordBytes = Utf8Chars.toBytes(password)
         val blockLength = 128 * r
         try {
             val blocks = pbkdf2(passwordBytes, salt, p * blockLength)

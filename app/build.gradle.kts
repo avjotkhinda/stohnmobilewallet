@@ -16,6 +16,25 @@ val signingReady =
         !releaseKeyAlias.isNullOrBlank() &&
         !releaseKeyPassword.isNullOrBlank()
 
+// The versionCode is how many commits are reachable from HEAD: it rises with every commit, so a
+// release needs no hand-edited bump, and two builds of the same commit get the same number.
+// scripts/release-preflight.sh and scripts/generate-sbom.sh read it the same way, and the preflight
+// refuses a literal versionCode here, so this stays the only copy.
+val shallowCheckout =
+    providers.exec {
+        commandLine("git", "rev-parse", "--is-shallow-repository")
+    }.standardOutput.asText.get().trim()
+
+check(shallowCheckout == "false") {
+    "This checkout is shallow, so the commit count is not the versionCode: check out with " +
+        "actions/checkout's fetch-depth: 0, or run `git fetch --unshallow`."
+}
+
+val gitVersionCode =
+    providers.exec {
+        commandLine("git", "rev-list", "--count", "HEAD")
+    }.standardOutput.asText.get().trim().toInt()
+
 android {
     namespace = "org.stohncoin.wallet"
     compileSdk = 37
@@ -36,8 +55,8 @@ android {
         applicationId = "org.stohncoin.wallet"
         minSdk = 26
         targetSdk = 36
-        versionCode = 26
-        versionName = "0.28"
+        versionCode = gitVersionCode
+        versionName = "0.33"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -125,9 +144,58 @@ dependencies {
 
 val robolectricRuntimeDir = layout.buildDirectory.dir("robolectric-runtime")
 
-val copyRobolectricRuntime by tasks.registering(Copy::class) {
-    from(robolectricRuntime) { include("*.jar") }
-    into(robolectricRuntimeDir)
+// Robolectric's runtime jar is ~190 MB and Maven Central (and its mirror) answer a cold fetch
+// with HTTP 429 often enough that a single attempt is not reliable. Gradle's in-process retry
+// does not cover a 429, and the Copy task below would otherwise fail on the first refusal, so
+// this task retries the whole resolve-and-copy up to five times with backoff. Each attempt
+// re-resolves the configuration, which re-attempts the download instead of reusing a cached
+// failure.
+abstract class CopyRobolectricRuntimeTask : DefaultTask() {
+    @get:Input
+    abstract val dependencyCoordinate: Property<String>
+
+    @get:OutputDirectory
+    abstract val destinationDir: DirectoryProperty
+
+    @TaskAction
+    fun run() {
+        val dest = destinationDir.get().asFile
+        var lastError: Throwable? = null
+        for (attempt in 1..5) {
+            try {
+                dest.deleteRecursively()
+                dest.mkdirs()
+                // A fresh detached configuration per attempt: Gradle caches a failed resolution
+                // on a single configuration instance, so reusing robolectricRuntime would just
+                // re-throw the cached 429. Detached configs also go through dependency
+                // verification, so the jar's bytes stay covered.
+                val config = project.configurations.detachedConfiguration(
+                    project.dependencies.create(dependencyCoordinate.get())
+                )
+                config.isTransitive = true
+                config.resolve().forEach { jar ->
+                    if (jar.isFile) jar.copyTo(File(dest, jar.name), overwrite = true)
+                }
+                if (dest.listFiles()?.none { it.isFile && it.name.endsWith(".jar") } == true) {
+                    throw IllegalStateException("no jar produced by $dependencyCoordinate")
+                }
+                return
+            } catch (error: Throwable) {
+                lastError = error
+                if (attempt < 5) {
+                    val backoff = (1L shl (attempt - 1)) * 1000L
+                    logger.warn("copyRobolectricRuntime: attempt $attempt of 5 failed ($error); retrying in ${backoff}ms")
+                    Thread.sleep(backoff.coerceAtMost(30_000L))
+                }
+            }
+        }
+        throw (lastError ?: IllegalStateException("copyRobolectricRuntime failed without an error"))
+    }
+}
+
+val copyRobolectricRuntime by tasks.registering(CopyRobolectricRuntimeTask::class) {
+    dependencyCoordinate.set("org.robolectric:android-all-instrumented:15-robolectric-13954326-i7")
+    destinationDir.set(robolectricRuntimeDir)
 }
 
 tasks.withType<Test>().configureEach {

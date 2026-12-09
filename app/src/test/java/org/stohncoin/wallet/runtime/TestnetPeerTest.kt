@@ -75,7 +75,11 @@ class TestnetPeerTest {
     fun networkArgumentsSkipASavedPeerThatNoLongerValidates() {
         // Both were accepted before the host rules tightened (underscore, leading dash).
         assertEquals(listOf("-testnet"), RuntimeBackend.networkArguments(RuntimeBackend.Network.TESTNET, "node_bad.example:47218"))
-        assertTrue(RuntimeBackend.networkArguments(RuntimeBackend.Network.MAINNET, "-node.example").isEmpty())
+        // A dropped custom peer does not take the bundled fixed peer with it.
+        assertEquals(
+            listOf("-addnode=38.183.46.128"),
+            RuntimeBackend.networkArguments(RuntimeBackend.Network.MAINNET, "-node.example")
+        )
         assertEquals(
             "Skipping saved Testnet peer that is no longer valid: node_bad.example:47218",
             RuntimeBackend.peerArgumentWarning(RuntimeBackend.Network.TESTNET, "node_bad.example:47218")
@@ -91,8 +95,26 @@ class TestnetPeerTest {
     }
 
     @Test
+    fun mainnetDialsTheBundledFixedPeerWhenNoCustomPeerIsSaved() {
+        assertEquals("38.183.46.128", RuntimeBackend.fixedPeer(RuntimeBackend.Network.MAINNET))
+        assertNull(RuntimeBackend.fixedPeer(RuntimeBackend.Network.TESTNET))
+        assertEquals(
+            listOf("-addnode=38.183.46.128"),
+            RuntimeBackend.networkArguments(RuntimeBackend.Network.MAINNET)
+        )
+        // The fixed address passes the same validation as a typed peer, so Core never skips it.
+        assertNull(
+            RuntimeBackend.peerArgumentWarning(
+                RuntimeBackend.Network.MAINNET,
+                RuntimeBackend.FIXED_MAINNET_PEER
+            )
+        )
+    }
+
+    @Test
     fun mainnetAlsoAcceptsACustomPeer() {
         val args = RuntimeBackend.networkArguments(RuntimeBackend.Network.MAINNET, "node.example.org")
-        assertEquals(listOf("-addnode=node.example.org"), args)
+        // The saved peer is added beside the fixed one, not instead of it: both stay dialable.
+        assertEquals(listOf("-addnode=38.183.46.128", "-addnode=node.example.org"), args)
     }
 }

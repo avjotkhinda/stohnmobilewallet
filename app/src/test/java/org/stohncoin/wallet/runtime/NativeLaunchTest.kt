@@ -133,7 +133,9 @@ class NativeLaunchTest {
                 "-datadir=/data/user/0/app/files/fullmode/stohn-data",
                 "-rpcport=42123",
                 "-daemon=0",
-                "-prune=550"
+                "-prune=550",
+                // Mainnet offers the bundled fixed peer on every launch.
+                "-addnode=38.183.46.128"
             ),
             args
         )

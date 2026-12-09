@@ -9,7 +9,7 @@ set -euo pipefail
 # looking for a job that was renamed - and no compiler, link checker or test notices. ALERTS.md's
 # workflow table and step list already have their own checker; this is the same idea for the rest.
 #
-# Two kinds of check:
+# Three kinds of check:
 #   * script names. Every "scripts/..." or "tools/..." path has to exist, and every bare
 #     "foo.sh"/"foo.py" has to resolve under scripts/ or tools/, because a page that says
 #     "run verify-restore-path.sh" is just as broken when the file is gone. This covers all pages,
@@ -20,6 +20,10 @@ set -euo pipefail
 #     has it. Free prose is deliberately not guessed at - "Keystore decode" in BUILD.md describes a
 #     step without being its name - so only the names a reader would search the Actions tab for are
 #     here.
+#   * job completeness for the android-build workflow. Every job that workflow defines has
+#     to be named by each page that lists android-build jobs, so a page that drops one (a
+#     stale "two jobs" row, a missing list item) fails too.
+
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
@@ -65,6 +69,27 @@ for name, text in docs.items():
             fail(f"{name} links {path}, which does not exist")
 
 
+# Some scripts are the only way to check something a page describes, and nothing imports them, so a
+# page that stops naming one leaves the reader with no route to the check at all - and the loops
+# above would pass, because they only test the names a page still has. These have to be named by at
+# least one page and to exist, so a rename has to update the page and this list together.
+REQUIRED_SCRIPTS = [
+    # The offline identity archive check, described in BUILD.md: the archive is the only copy of the
+    # keystore and signing key, and this is the one script that lists it instead of trusting a note.
+    "scripts/verify-identity-archive.sh",
+    # The same check for a passphrase the operator holds, which keeps it off the command line.
+    "scripts/verify-identity-archive-prompt.sh",
+]
+for required in REQUIRED_SCRIPTS:
+    checked += 1
+    if not os.path.isfile(required):
+        fail(f"{required} is required by this check but does not exist; a rename has to update both "
+             f"this list and the page that names it")
+    elif not any(required in text for text in docs.values()):
+        fail(f"no page under docs/ names {required}, so a reader is never pointed at it and this "
+             f"check would keep passing after the pages dropped the name")
+
+
 def job_names(workflow):
     """The job ids under `jobs:`, stopping at the next top-level key.
 
@@ -101,7 +126,15 @@ EXPECTED = [
     ("BUILD.md", "alert-test", "alert-test.yml", "workflow"),
     ("BUILD.md", "build", "android-build.yml", "job"),
     ("BUILD.md", "release", "android-build.yml", "job"),
+    ("BUILD.md", "metadata-minimal", "android-build.yml", "job"),
+    ("BUILD.md", "release-smoke", "android-build.yml", "job"),
+    ("BUILD.md", "reproducibility", "android-build.yml", "job"),
+    ("BUILD.md", "reproducibility-compare", "android-build.yml", "job"),
     ("BUILD.md", "Build pinned PRoot Android bundle", "android-build.yml", "step"),
+    ("ROADMAP.md", "build", "android-build.yml", "job"),
+    ("ROADMAP.md", "release", "android-build.yml", "job"),
+    ("ROADMAP.md", "metadata-minimal", "android-build.yml", "job"),
+    ("ROADMAP.md", "release-smoke", "android-build.yml", "job"),
     ("ROADMAP.md", "reproducibility", "android-build.yml", "job"),
     ("ROADMAP.md", "reproducibility-compare", "android-build.yml", "job"),
 ]
@@ -135,6 +168,25 @@ for doc, literal, workflow, kind in EXPECTED:
     elif kind == "step":
         if literal not in step_names(body):
             fail(f"{doc} quotes {workflow} step {literal!r}, but no step has that name")
+
+
+# Every job the android-build workflow defines has to be named by each page that lists
+# android-build jobs, so a page that drops one (a stale "two jobs" row, a missing list
+# item) fails too.
+android_build_path = os.path.join(".github", "workflows", "android-build.yml")
+job_list_pages = sorted(
+    {doc for doc, literal, workflow, kind in EXPECTED if workflow == "android-build.yml" and kind == "job"}
+)
+if os.path.isfile(android_build_path):
+    android_build_jobs = job_names(open(android_build_path, encoding="utf-8").read())
+    for page in job_list_pages:
+        text = docs.get(page)
+        if text is None:
+            continue
+        for job in sorted(android_build_jobs):
+            checked += 1
+            if re.search(r"(?<![\w-])" + re.escape(job) + r"(?![\w-])", text) is None:
+                fail(f"{page} does not name the android-build job {job!r}, so it lists fewer android-build jobs than the workflow defines")
 
 if failures:
     print(f"DOC NAMES: FAIL: {len(failures)} name(s) do not resolve:", file=sys.stderr)

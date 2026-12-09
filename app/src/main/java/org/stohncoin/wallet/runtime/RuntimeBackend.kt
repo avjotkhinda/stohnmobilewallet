@@ -35,11 +35,25 @@ interface RuntimeBackend {
     val rpcPort: Int
 
     /**
+     * True while the Core process [start] launched is still running. A backend that never launched
+     * one answers false, so a start that gives up can tell "Core is still initializing" apart from
+     * "Core exited without opening RPC" instead of waiting out the same timeout for both.
+     */
+    val isAlive: Boolean get() = false
+
+    /**
      * How Core sees [file]. The glibc runtime bind-mounts the data directory into its chroot, so a
      * path on this side of the boundary is not the same path on Core's side; a native runtime has
      * no boundary to cross and answers with the real path.
      */
     fun corePath(file: File): String
+
+    /**
+     * How Core spells [dataDir] on its side of the runtime, which is what its `-datadir` argument
+     * carries. The glibc backend binds the directory into its chroot at a fixed path; a native
+     * runtime has no boundary to cross and answers with the real path.
+     */
+    fun coreDataDir(): String = dataDir.absolutePath
 
     suspend fun start()
     suspend fun stop()
@@ -114,10 +128,38 @@ interface RuntimeBackend {
         /** The node data directory, shared with the controller so both sides measure the same tree. */
         fun dataDirectory(context: Context): File = File(File(context.filesDir, "fullmode"), "stohn-data")
 
-        /** Network selection plus the optional user-supplied peer. */
-        fun networkArguments(network: Network, peer: String? = null): List<String> = buildList {
+        /**
+         * The operator's own mainnet node, dialled as `-addnode` whenever no custom peer is saved.
+         * The address is fixed on purpose: this build is meant to talk to that node.
+         */
+        const val FIXED_MAINNET_PEER = "38.183.46.128"
+
+        /** The bundled fixed peer for [network], or null on a network that bundles none. */
+        fun fixedPeer(network: Network): String? =
+            if (network == Network.MAINNET) FIXED_MAINNET_PEER else null
+
+        /**
+         * Network selection plus every peer Core is told to dial: the compiled-in fixed peer, the
+         * saved one, and whatever the signed manifest pins for this network.
+         *
+         * All of them are offered on every start and none replaces another, because a single dead
+         * address must not be the whole bootstrap: Core dials every `-addnode` and keeps retrying,
+         * so one that answers is enough. The manifest entries are the only ones a release can add
+         * without an APK, and they are verified with the same signature as the runtime pins.
+         */
+        fun networkArguments(
+            network: Network,
+            peer: String? = null,
+            pinnedPeers: List<String> = emptyList()
+        ): List<String> = buildList {
             network.cliFlag()?.let(::add)
-            TestnetPeer.normalizedOrNull(peer)?.let { add("-addnode=$it") }
+            val dialled = LinkedHashSet<String>()
+            fixedPeer(network)?.let(dialled::add)
+            TestnetPeer.normalizedOrNull(peer)?.let(dialled::add)
+            // A manifest entry that no longer validates is skipped, never fatal: the rest of the
+            // list still starts the node, exactly like a saved peer from older rules.
+            pinnedPeers.mapNotNull(TestnetPeer::normalizedOrNull).forEach(dialled::add)
+            dialled.forEach { add("-addnode=$it") }
         }
 
         /**
@@ -131,17 +173,32 @@ interface RuntimeBackend {
             return "Skipping saved ${network.label} peer that is no longer valid: $peer"
         }
 
-        /** Core's configuration: loopback-only RPC, single instance, no daemon fork. */
+        /**
+         * Core's configuration: loopback-only RPC, single instance, no daemon fork.
+         *
+         * `rpcbind` is one of Core's network-only options. Left at the top level it applies to
+         * mainnet alone, and Core refuses to start on `-testnet` with "Config setting for
+         * -rpcbind only applied on test network when in [test] section." — which is what broke
+         * every testnet start. Each network's section carries the bind instead, so RPC stays
+         * loopback-only on both chains.
+         */
         fun coreConfig() = """
             server=1
             daemon=0
             listen=1
-            dnsseed=1
+            # No dnsseed: Stohn mainnet names no DNS seeds and testnet ships none at all, so the
+            # option has nothing to resolve. Every peer this app dials comes from -addnode.
             discover=1
             txindex=1
-            rpcbind=127.0.0.1
             rpcallowip=127.0.0.1
             # RPC port is chosen randomly per start and passed with -rpcport on the CLI.
+            # rpcbind is network-only, so it belongs under each network, never at the top.
+
+            [main]
+            rpcbind=127.0.0.1
+
+            [test]
+            rpcbind=127.0.0.1
         """.trimIndent()
 
         /** Binds loopback port 0 so the kernel picks a free private port, then releases it for Core. */
@@ -177,9 +234,18 @@ fun artifactSha256(file: File): String {
  * nobody notices is exactly what the pins exist to prevent.
  */
 object RuntimeBackendFactory {
-    fun create(context: Context, pruneMiB: Int = 0, network: RuntimeBackend.Network = RuntimeBackend.Network.MAINNET, testnetPeer: String? = null): RuntimeBackend {
+    fun create(
+        context: Context,
+        pruneMiB: Int = 0,
+        network: RuntimeBackend.Network = RuntimeBackend.Network.MAINNET,
+        testnetPeer: String? = null,
+        pinnedPeers: List<String>? = null
+    ): RuntimeBackend {
         val nativeDir = File(context.applicationInfo.nativeLibraryDir)
         val pins = SignedRuntimeManifest.effective(context)
+        // The caller may have resolved and recorded the peers already; reuse that exact list so
+        // the backend dials what the screen reports. A null list keeps the old behaviour.
+        val peers = pinnedPeers ?: pins.peersFor(network)
         val decision = NativeLaunch.decide(
             core = File(nativeDir, NativeLaunch.CORE_LIB),
             walletTool = File(nativeDir, NativeLaunch.WALLET_TOOL_LIB),
@@ -187,8 +253,9 @@ object RuntimeBackendFactory {
             walletToolPin = pins.nativeWalletToolSha256
         )
         return when (decision) {
-            is NativeLaunch.Ready -> NativeRuntime(context, pruneMiB, pins, network, testnetPeer)
-            NativeLaunch.NoNativeBuild -> EmbeddedLinuxRuntime(context, pruneMiB, network, testnetPeer)
+            is NativeLaunch.Ready -> NativeRuntime(context, pruneMiB, pins, network, testnetPeer, peers)
+            NativeLaunch.NoNativeBuild ->
+                EmbeddedLinuxRuntime(context, pruneMiB, network, testnetPeer, peers)
             else -> error(decision.refusal)
         }
     }

@@ -21,10 +21,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.stohncoin.wallet.runtime.CoreLog
 import org.stohncoin.wallet.runtime.RuntimeBackend
 import org.stohncoin.wallet.runtime.RuntimeBackendFactory
 import org.stohncoin.wallet.runtime.RuntimeInstaller
 import org.stohncoin.wallet.runtime.RuntimeManifest
+import org.stohncoin.wallet.runtime.RuntimePins
+import org.stohncoin.wallet.runtime.SignedRuntimeManifest
+import org.stohncoin.wallet.runtime.StaleCore
 import org.stohncoin.wallet.runtime.TestnetPeer
 import org.stohncoin.wallet.wallet.BackupManifest
 import org.stohncoin.wallet.wallet.CoreWalletMigration
@@ -59,11 +63,31 @@ class NodeController private constructor(context: Context) : SendGateway {
     private var startJob: Job? = null
     // Wall-clock start of the current Core run, kept here so a reopened screen measures the run.
     @Volatile private var runningSinceMillis: Long? = null
+    // When this run first reported zero peers, and whether it has explained that once already.
+    @Volatile private var zeroPeerSinceMillis: Long? = null
+    @Volatile private var peerProbeLogged = false
+    // The automatic probe's answer for this run, kept beside the state so a poll cannot drop it.
+    @Volatile private var zeroPeerProbe: String? = null
     // The peer the current Core run started without, recorded where Core's arguments are decided.
     @Volatile private var skippedInRun: SkippedPeer? = null
+    // The manifest peers that same run was launched with, recorded at the same point.
+    @Volatile private var manifestPeersInRun: ManifestPeers? = null
+    // Cached document pins for the active network, so the Node Status screen does not re-verify
+    // the signed manifest (and fsync its version file) on every recomposition/poll. Invalidated
+    // on network change and refreshed when a run starts.
+    @Volatile private var cachedPinnedPeers: Pair<Network, List<String>>? = null
+    // Resolves the document's pins for [pinnedPeers]; a field so a test can count resolutions
+    // instead of signing a document it would then have to make unreadable to prove the cache works.
+    @Volatile internal var documentPins: (Context) -> RuntimePins = { SignedRuntimeManifest.effective(it) }
 
     /** The peer one Core run was launched without, and the network that run belongs to. */
     private data class SkippedPeer(val network: Network, val peer: String)
+
+    /** The manifest peers one Core run was launched with, and the network that run belongs to. */
+    private data class ManifestPeers(val network: Network, val peers: List<String>)
+
+    /** Core exited because another Core still holds the data directory lock. */
+    private class DataDirectoryLocked(message: String) : IllegalStateException(message)
 
     data class State(
         val status: Status = Status.STOPPED,
@@ -73,7 +97,13 @@ class NodeController private constructor(context: Context) : SendGateway {
         val initialBlockDownload: Boolean = true,
         /** Whole percent of headers validated, or null before Core reports any headers. */
         val syncPercent: Int? = null,
-        val message: String = "Node stopped"
+        val message: String = "Node stopped",
+        /**
+         * What this run's own probe of the peers it was given found, once it had none for long
+         * enough to be the answer. Null before that, after a peer connects, and for a run that has
+         * not probed, so the screen only ever shows an answer about the run it is looking at.
+         */
+        val peerProbe: String? = null
     ) {
         /** True while the node is up, which is when the user may ask it to stop. */
         val isRunning: Boolean
@@ -97,7 +127,14 @@ class NodeController private constructor(context: Context) : SendGateway {
             }
     }
 
-    internal fun startCoreFromService() {
+    internal fun startCoreFromService(
+        install: suspend (Context) -> Unit = { RuntimeInstaller.installIfNeeded(it) },
+        resolvePins: (Context) -> RuntimePins = { SignedRuntimeManifest.effective(it) },
+        createBackend: (Context, Int, Network, String?, List<String>) -> RuntimeBackend =
+            { context, pruneMiB, network, peer, peers ->
+                RuntimeBackendFactory.create(context, pruneMiB, network, peer, peers)
+            }
+    ) {
         logDiagnostic("startCoreFromService", "enter; startJobActive=${startJob?.isActive == true} backendPresent=${backend != null}")
         if (startJob?.isActive == true || backend != null) return
         startJob = scope.launch {
@@ -106,24 +143,32 @@ class NodeController private constructor(context: Context) : SendGateway {
                 var started: RuntimeBackend? = null
                 try {
                     runningSinceMillis = System.currentTimeMillis()
+                    zeroPeerSinceMillis = null
+                    peerProbeLogged = false
+                    zeroPeerProbe = null
                     _state.value = State(status = Status.STARTING, message = "Installing Full Mode runtime…")
-                    RuntimeInstaller.installIfNeeded(appContext)
+                    install(appContext)
                     _state.value = State(status = Status.STARTING, message = "Starting Stohn Core…")
                     val storedPeer = peer()
                     // Recorded here, next to the arguments Core is launched with: the stored value
                     // can be replaced while this run keeps going, and the screen must not describe
                     // a skip this run never made.
                     recordRunPeer(activeNetwork, storedPeer)
+                    // The bootstrap this run is given. Resolved once, recorded, and then handed to
+                    // the backend unchanged, so a refresh that stages a new document while this run
+                    // is up belongs to the next run and cannot rewrite what Core was told to dial.
+                    val pinnedPeers = pinnedPeersFor(activeNetwork, resolvePins)
+                    recordRunPinnedPeers(activeNetwork, pinnedPeers)
                     RuntimeBackend.peerArgumentWarning(activeNetwork, storedPeer)?.let { warning ->
                         // A saved peer from an older, looser rule set is skipped, never fatal.
                         Log.w("NodeController", warning)
                         logDiagnostic("startCoreFromService", warning)
                     }
-                    started = RuntimeBackendFactory.create(appContext, pruneMode().pruneMiB, activeNetwork, storedPeer)
+                    started = createBackend(appContext, pruneMode().pruneMiB, activeNetwork, storedPeer, pinnedPeers)
                     started.start()
                     backend = started
                     logDiagnostic("startCoreFromService", "backend created on ${activeNetwork.name}")
-                    waitForRpc(started)
+                    waitForRpcWithLockRecovery(started)
                     restoreWallet(started)
                     poll(started)
                 } catch (c: CancellationException) {
@@ -131,8 +176,8 @@ class NodeController private constructor(context: Context) : SendGateway {
                     // the switch install the new backend instead of reporting an ERROR state.
                     logDiagnostic("startCoreFromService", "cancelled", c)
                     runningSinceMillis = null
-                    // Core never got going, so this run skipped nothing.
-                    skippedInRun = null
+                    // Core never got going, so this run skipped nothing and dialled no pins.
+                    forgetRunPeers()
                     withContext(NonCancellable) { runCatching { started?.stop() } }
                     if (backend === started) backend = null
                     throw c
@@ -141,7 +186,7 @@ class NodeController private constructor(context: Context) : SendGateway {
                     logDiagnostic("startCoreFromService", "failed", t)
                     runningSinceMillis = null
                     // A run that failed to start skipped nothing the screen should name.
-                    skippedInRun = null
+                    forgetRunPeers()
                     runCatching { started?.stop() }
                     if (backend === started) backend = null
                     _state.value = State(status = Status.ERROR, message = t.message ?: "Unable to start Core")
@@ -150,16 +195,72 @@ class NodeController private constructor(context: Context) : SendGateway {
         }
     }
 
+    /**
+     * Waits for Core's RPC to answer, then reports what stopped it when it never does.
+     *
+     * Core opens the port only after it has loaded its chain index, which takes longer on a cold
+     * start and longer still on a slow device, so a fixed 30 seconds used to kill a node that was
+     * still starting. The wait now follows the process instead of only the clock: a Core that exited
+     * is reported at once, and a Core that is still running is given [RPC_READY_TIMEOUT_MILLIS].
+     * The failure names what this run's Core printed, because "RPC did not become ready" alone
+     * says nothing about why. Earlier runs share the same log file, and quoting its tail used to
+     * bury the cause under a previous run's wallet loading, so only this run's lines are quoted.
+     */
     private suspend fun waitForRpc(b: RuntimeBackend) {
-        repeat(60) {
+        val deadline = System.currentTimeMillis() + RPC_READY_TIMEOUT_MILLIS
+        while (true) {
             try {
                 b.status()
                 return
             } catch (_: Throwable) {
-                delay(500)
+                // Not up yet: Core writes the cookie and the port when it is ready, not before.
             }
+            if (!b.isAlive) break
+            if (System.currentTimeMillis() >= deadline) break
+            delay(RPC_READY_POLL_MILLIS)
         }
-        error("Stohn Core RPC did not become ready")
+        val alive = b.isAlive
+        val output = CoreLog.tailSinceRunStart(appContext, RPC_FAILURE_OUTPUT_BYTES)
+        val message = rpcNotReadyMessage(alive, output)
+        logDiagnostic("waitForRpc", message)
+        if (isDataDirectoryLockFailure(alive, output)) throw DataDirectoryLocked(message)
+        error(message)
+    }
+
+    /** The spellings of this app's data directory a Core of this runtime is started with. */
+    private fun staleCoreDataDirectories(b: RuntimeBackend): Set<String> =
+        setOf(b.dataDir.absolutePath, b.coreDataDir())
+
+    /**
+     * Waits for [b]'s RPC, clearing a data directory lock and retrying the start once.
+     *
+     * A lock failure means a Core from an earlier run is still alive: it owns the lock, no launcher
+     * tracks it any more, and left alone it keeps the node in ERROR until the app is force-stopped.
+     * The stale Core is stopped first, because retrying while it lives would only fail again.
+     * Anything else about the failure is reported exactly as it was.
+     */
+    internal suspend fun waitForRpcWithLockRecovery(
+        b: RuntimeBackend,
+        stopStaleCores: suspend (Set<String>) -> StaleCore.Outcome = { StaleCore.stopStaleCores(it) }
+    ) {
+        try {
+            waitForRpc(b)
+        } catch (locked: DataDirectoryLocked) {
+            logDiagnostic(
+                "startCoreFromService",
+                "core reports the data directory is locked; stopping the stale Core and retrying once"
+            )
+            val directories = staleCoreDataDirectories(b)
+            // Written before anything is signalled: the pids and argv the match rule found are the
+            // only proof a device can give that the rule still recognises Core under PRoot, where
+            // the launcher's own command line names the binary too.
+            logDiagnostic("staleCoreDryRun", StaleCore.dryRun(directories))
+            val outcome = stopStaleCores(directories)
+            logDiagnostic("startCoreFromService", staleCoreRecoveryMessage(outcome))
+            if (!outcome.exited) throw locked
+            b.start()
+            waitForRpc(b)
+        }
     }
 
     internal suspend fun restoreWallet(b: RuntimeBackend) {
@@ -236,6 +337,7 @@ class NodeController private constructor(context: Context) : SendGateway {
             failures = 0
             logDiagnostic("poll", "blocks=${info.blocks} headers=${info.headers} peers=${info.peers} ibd=${info.ibd}")
             val ready = info.headers > 0 && info.blocks >= info.headers && !info.ibd
+            explainZeroPeersOnce(info)
             _state.value = State(
                 status = if (ready) Status.READY else Status.SYNCING,
                 blocks = info.blocks,
@@ -243,9 +345,41 @@ class NodeController private constructor(context: Context) : SendGateway {
                 peers = info.peers,
                 initialBlockDownload = info.ibd,
                 syncPercent = if (ready) 100 else SyncProgress.percent(info.blocks, info.headers),
-                message = if (ready) "Stohn Core is synchronized" else "Synchronizing Stohn blockchain…"
+                message = syncMessage(info, ready),
+                // A probe answer belongs to the zero-peer stretch it was measured in.
+                peerProbe = if (info.peers == 0) zeroPeerProbe else null
             )
             delay(3000)
+        }
+    }
+
+    /**
+     * Probes the peers this run was given, once, when it has sat at zero peers long enough for that
+     * to be the answer rather than a slow start. A node with no peer downloads nothing, and only a
+     * probe can say whether that is DNS, a refused port, or an address that never answers — which
+     * is the thing the user needs to know, whether or not they open Node Status.
+     */
+    private fun explainZeroPeersOnce(info: RuntimeBackend.NodeInfo) {
+        if (info.peers > 0) {
+            zeroPeerSinceMillis = null
+            zeroPeerProbe = null
+            return
+        }
+        val now = System.currentTimeMillis()
+        val since = zeroPeerSinceMillis ?: now.also { zeroPeerSinceMillis = it }
+        if (peerProbeLogged || now - since < NO_PEER_PROBE_DELAY_MILLIS) return
+        peerProbeLogged = true
+        scope.launch {
+            val answer = runCatching { SeedConnectionSelfTest.probe(activeNetwork, peer()) }
+            answer.onSuccess { result -> logDiagnostic("SeedSelfTest", SeedConnectionSelfTest.report(result)) }
+                .onFailure { failure -> logDiagnostic("SeedSelfTest", "automatic peer probe failed", failure) }
+            // Shown on Node Status without the user pressing anything, so it is written to the state
+            // as well as the log. A run that started another one has already replaced the state.
+            zeroPeerProbe = answer.fold(
+                onSuccess = { SeedConnectionSelfTest.summary(it) },
+                onFailure = { "Automatic connection test failed: ${it.message ?: "unknown error"}" }
+            )
+            _state.value = _state.value.copy(peerProbe = zeroPeerProbe)
         }
     }
 
@@ -265,29 +399,39 @@ class NodeController private constructor(context: Context) : SendGateway {
     confTarget: Int?,
     inputs: List<WalletRpc.Utxo> = emptyList()
 ): String {
+        val secret = passphrase?.takeIf { it.isNotEmpty() }
         var delayMs = 500L
-        for (attempt in 1..4) {
-            try {
-                return walletMutex.withLock {
-                    val rpc = walletRpc()
-                    try {
-                        if (passphrase != null && passphrase.isNotEmpty()) rpc.unlock(passphrase)
-                        val txid = rpc.send(address, amountSatoshis, subtractFeeFromAmount, confTarget = confTarget, inputs = inputs)
-                        // A spend is when a stale backup starts losing real money, so count it.
-                        recordSend()
-                        txid
-                    } finally {
-                        if (passphrase != null && passphrase.isNotEmpty()) runCatching { rpc.lock() }
-                        passphrase?.fill('\u0000')
+        try {
+            for (attempt in 1..4) {
+                try {
+                    return walletMutex.withLock {
+                        val rpc = walletRpc()
+                        // WalletRpc.unlock wipes the array it is given, so each attempt hands over
+                        // its own writable copy. Passing the caller's array directly let the first
+                        // attempt destroy the passkey the retries still needed, and left the UI no
+                        // way to retry without turning the String it holds into another copy.
+                        val attemptSecret = secret?.copyOf()
+                        try {
+                            if (attemptSecret != null) rpc.unlock(attemptSecret)
+                            val txid = rpc.send(address, amountSatoshis, subtractFeeFromAmount, confTarget = confTarget, inputs = inputs)
+                            // A spend is when a stale backup starts losing real money, so count it.
+                            recordSend()
+                            txid
+                        } finally {
+                            if (attemptSecret != null) runCatching { rpc.lock() }
+                        }
                     }
+                } catch (e: Exception) {
+                    if (attempt == 4) throw e
+                    Thread.sleep(delayMs)
+                    delayMs = Math.min(delayMs * 2, 8000L)
                 }
-            } catch (e: Exception) {
-                if (attempt == 4) throw e
-                Thread.sleep(delayMs)
-                delayMs = Math.min(delayMs * 2, 8000L)
             }
+            error("Unreachable")
+        } finally {
+            // One wipe for the caller-owned copy, after the last attempt that could need it.
+            secret?.fill('\u0000')
         }
-        error("Unreachable")
     }
 
     override suspend fun send(address: String, amountSatoshis: Long, passphrase: CharArray?, subtractFeeFromAmount: Boolean, confTarget: Int?, inputs: List<WalletRpc.Utxo>): String =
@@ -323,8 +467,8 @@ class NodeController private constructor(context: Context) : SendGateway {
         startJob?.cancel()
         startJob = null
         backend = null
-        // This run is being replaced; the next start records what it does with the saved peer.
-        skippedInRun = null
+        // This run is being replaced; the next start records its own peers.
+        forgetRunPeers()
         _state.value = State(status = Status.STARTING, message = message)
         runCatching { b.stop() }
         delay(1200)
@@ -460,6 +604,59 @@ class NodeController private constructor(context: Context) : SendGateway {
     fun peer(): String? = if (activeNetwork == RuntimeBackend.Network.TESTNET) testnetPeer() else mainnetPeer()
 
     /**
+     * The peers the signed runtime manifest pins for the active network, in dial order.
+     *
+     * Once a run is up this is the list that run was launched with, for the same reason
+     * [skippedPeer] reads its own record: a refresh can stage a new document while Core keeps
+     * running on the old peers, and the screen has to describe the run in front of it. Before any
+     * run it falls back to what the document says now, so a pin is visible before a probe has
+     * anything to report. An unreadable staged document yields no peers here because the start path
+     * is where such a document is fatal — this must not take the screen down with it.
+     */
+    fun pinnedPeers(): List<String> {
+        manifestPeersInRun?.takeIf { it.network == activeNetwork }?.let { return it.peers }
+        val cached = cachedPinnedPeers
+        if (cached != null && cached.first == activeNetwork) return cached.second
+        val peers = runCatching { documentPins(appContext).peersFor(activeNetwork) }.getOrDefault(emptyList())
+        cachedPinnedPeers = activeNetwork to peers
+        return peers
+    }
+
+    /** [pinnedPeers] with the pin resolution replaced, so a test need not sign a document. */
+    internal fun pinnedPeers(resolve: (Context) -> RuntimePins): List<String> {
+        manifestPeersInRun?.takeIf { it.network == activeNetwork }?.let { return it.peers }
+        return runCatching { resolve(appContext).peersFor(activeNetwork) }.getOrDefault(emptyList())
+    }
+
+    /** Records the manifest peers a run is launched with; [forgetRunPeers] ends the record. */
+    internal fun recordRunPinnedPeers(network: Network, peers: List<String>) {
+        manifestPeersInRun = ManifestPeers(network, peers)
+    }
+
+    /** The document's pins as they stand, which is what the next start will dial. */
+    private fun pinnedPeersFor(network: Network, resolve: (Context) -> RuntimePins): List<String> {
+        val peers = runCatching { resolve(appContext).peersFor(network) }.getOrDefault(emptyList())
+        if (network == activeNetwork) cachedPinnedPeers = network to peers
+        return peers
+    }
+
+    /** Drop the cached document pins so a freshly staged manifest is picked up. */
+    fun invalidatePinnedPeersCache() {
+        cachedPinnedPeers = null
+    }
+
+    /**
+     * Both records describe one run, so they are dropped together, and so is the pin cache: the
+     * next start resolves the document afresh, and a manifest staged while this run was up must be
+     * visible as soon as the run ends rather than only after the next one re-caches its peers.
+     */
+    private fun forgetRunPeers() {
+        skippedInRun = null
+        manifestPeersInRun = null
+        cachedPinnedPeers = null
+    }
+
+    /**
      * Records the peer a run starts without. Called from [startCoreFromService] before Core is
      * launched, so every call belongs to one run and replaces the last record, including with null
      * when the saved peer is usable.
@@ -506,6 +703,7 @@ class NodeController private constructor(context: Context) : SendGateway {
         if (wasRunning) stopCoreInPlace("Switching network…")
         prefs.edit(commit = true) { putString(KEY_NETWORK, network.name) }
         activeNetwork = network
+        cachedPinnedPeers = null
         // Each network has its own wallet namespace; do not carry a mainnet wallet name onto testnet.
         activeWalletName = prefs.getString(walletNameKey(activeNetwork), null)
         if (wasRunning) {
@@ -527,14 +725,15 @@ class NodeController private constructor(context: Context) : SendGateway {
     private suspend fun stopCoreInPlace(message: String) {
         val oldBackend = backend
         backend = null
-        // The run is over before the next one starts; a skip belongs to the run that made it.
-        skippedInRun = null
+        // The run is over before the next one starts; a record belongs to the run that made it.
+        forgetRunPeers()
         _state.value = State(status = Status.STOPPING, message = message)
         startJob?.cancelAndJoin()
         startJob = null
         try {
             oldBackend?.stop()
         } catch (t: Throwable) {
+            if (t is CancellationException) throw t
             Log.e("NodeController", "Failed to stop Core", t)
         }
         delay(500)
@@ -592,7 +791,7 @@ class NodeController private constructor(context: Context) : SendGateway {
         if (!_state.value.isRunning) return
         userStopped = true
         // Core is on its way out, so it is not running without a peer any more.
-        skippedInRun = null
+        forgetRunPeers()
         _state.value = _state.value.copy(status = Status.STOPPING, message = "Stopping the local node…")
         val stopped = runCatching { appContext.stopService(Intent(appContext, NodeService::class.java)) }
             .getOrDefault(false)
@@ -615,7 +814,7 @@ class NodeController private constructor(context: Context) : SendGateway {
         startJob?.cancel()
         startJob = null
         runningSinceMillis = null
-        skippedInRun = null
+        forgetRunPeers()
         val b = backend
         backend = null
         scope.launch { runCatching { b?.stop() } }
@@ -632,6 +831,16 @@ class NodeController private constructor(context: Context) : SendGateway {
         private const val KEY_MAINNET_PEER = "mainnet_peer"
         private const val DEFAULT_WALLET_NAME = "stohn-wallet"
         private const val DIAGNOSTICS_FILE = "node_diagnostics.log"
+        // Long enough for a cold start that has to load and verify its chain index on a slow device.
+        private const val RPC_READY_TIMEOUT_MILLIS = 120_000L
+        // Core's own line when another Core still owns the data directory: the one start failure
+        // the app can clear by itself.
+        private const val DATADIR_LOCK_FAILURE = "Cannot obtain a lock on data directory"
+        private const val RPC_READY_POLL_MILLIS = 500L
+        // How long a run may report zero peers before it explains itself, unprompted, once.
+        private const val NO_PEER_PROBE_DELAY_MILLIS = 30_000L
+        private const val RPC_FAILURE_OUTPUT_BYTES = 4096
+        private const val RPC_FAILURE_OUTPUT_CHARS = 1500
         private const val DIAGNOSTICS_MAX_BYTES = 512L * 1024L
         private val DIAGNOSTICS_LOCK = Any()
 
@@ -658,6 +867,65 @@ class NodeController private constructor(context: Context) : SendGateway {
                     file.appendText(line)
                 }
             } catch (_: Throwable) {
+            }
+        }
+
+        /**
+         * The failure shown and recorded when Core never opened its RPC port. Names whether Core
+         * exited or was still initializing, then quotes what Core itself printed, which is the only
+         * description of the cause that exists.
+         */
+        /**
+         * True when Core exited because another Core still holds the data directory lock, which is
+         * the one start failure the app can clear without the user force-stopping it.
+         */
+        internal fun isDataDirectoryLockFailure(alive: Boolean, output: String): Boolean =
+            !alive && output.contains(DATADIR_LOCK_FAILURE)
+
+        /**
+         * What the lock recovery did, for the node diagnostics: the pids it signalled, the ones
+         * that needed SIGKILL, and whether any of them was still alive afterwards. The recovery
+         * fires rarely, so the log has to say what it actually did on the run it fired.
+         */
+        internal fun staleCoreRecoveryMessage(outcome: StaleCore.Outcome): String = buildString {
+            if (!outcome.found) {
+                append("data directory lock recovery: no stale Core process was found")
+                return@buildString
+            }
+            append("data directory lock recovery: SIGTERM to pids ")
+            append(outcome.pids.joinToString(", "))
+            if (outcome.forced.isNotEmpty()) {
+                append("; SIGKILL to pids ")
+                append(outcome.forced.joinToString(", "))
+            }
+            if (outcome.exited) {
+                append("; all exited, so the lock is free")
+            } else {
+                append("; still alive: ")
+                append(outcome.survivors.joinToString(", "))
+            }
+        }
+
+        /**
+         * What the node is doing, in terms the screen can stand behind: a run with no peers cannot
+         * download the chain however long it waits, so it must not be described as progress.
+         */
+        internal fun syncMessage(info: RuntimeBackend.NodeInfo, ready: Boolean): String = when {
+            ready -> "Stohn Core is synchronized"
+            info.peers == 0 && info.headers == 0L ->
+                "No peers yet — the node cannot download the chain until one connects."
+            info.peers == 0 ->
+                "No peers — waiting for one to connect; ${info.blocks} of ${info.headers} blocks are stored."
+            else -> "Synchronizing Stohn blockchain…"
+        }
+
+        internal fun rpcNotReadyMessage(alive: Boolean, output: String): String = buildString {
+            append("Stohn Core RPC did not become ready")
+            append(if (alive) " while Core was still starting" else "; Core exited")
+            val quoted = output.trim().takeLast(RPC_FAILURE_OUTPUT_CHARS)
+            if (quoted.isNotEmpty()) {
+                append(". Core reported:\n")
+                append(quoted)
             }
         }
 

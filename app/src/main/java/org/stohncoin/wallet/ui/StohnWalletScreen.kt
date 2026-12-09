@@ -458,7 +458,8 @@ fun StohnWalletScreen(node: NodeController) {
                                 pruneMode = pruneMode,
                                 testnetPeer = node.testnetPeer(),
                                 mainnetPeer = node.mainnetPeer(),
-                                skippedPeer = node.skippedPeer()
+                                skippedPeer = node.skippedPeer(),
+                                pinnedPeers = node.pinnedPeers()
                             ),
                             storage = NodeStatusStorage(usage = chainUsage, freeBytes = freeSpace),
                             actions = NodeStatusActions(

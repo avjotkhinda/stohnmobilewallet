@@ -16,6 +16,9 @@ internal class LocalRpc(private val dataDir: File, private val rpcPort: Int, pri
         val guardedMethod = KeyExportGuard.requireRpcMethod(method)
         val cookie = File(dataDir, ".cookie")
         check(cookie.isFile && cookie.length() > 0L) { "Core RPC cookie not available yet" }
+        // A cookie is a few dozen bytes of random text. Refusing an oversized file before reading
+        // it keeps a replaced cookie from setting how much this reads.
+        check(cookie.length() <= MAX_COOKIE_BYTES) { "Core RPC cookie is too large" }
         val endpoint = walletName?.let { "/wallet/" + java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") } ?: "/"
         check(rpcPort in 1024..65535) { "Core RPC port is not available" }
         val connection = (URL("http://localhost:$rpcPort$endpoint").openConnection() as HttpURLConnection)
@@ -36,7 +39,9 @@ internal class LocalRpc(private val dataDir: File, private val rpcPort: Int, pri
             connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val response = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            // Bounded: a wedged or hostile node on loopback cannot make this read until the heap
+            // runs out. One byte past the cap is refused rather than buffered.
+            val response = stream?.use { readLimited(it, MAX_RESPONSE_BYTES) } ?: ""
             val json = org.json.JSONObject(response)
             if (json.has("error") && !json.isNull("error")) {
                 error(json.optJSONObject("error")?.optString("message") ?: "RPC error")
@@ -60,5 +65,29 @@ internal class LocalRpc(private val dataDir: File, private val rpcPort: Int, pri
         val response = request(method, params)
         require(response.has("result")) { "RPC response for $method has no result field" }
         require(response.isNull("result")) { "RPC result for $method was expected to be null" }
+    }
+
+    /** Reads at most [limit] bytes of UTF-8 text; a longer response is refused, not truncated. */
+    private fun readLimited(input: java.io.InputStream, limit: Int): String {
+        val buffer = ByteArray(8192)
+        val text = java.io.ByteArrayOutputStream()
+        var total = 0
+        while (true) {
+            val room = limit - total
+            if (room == 0) {
+                check(input.read() < 0) { "Core RPC response is too large" }
+                break
+            }
+            val n = input.read(buffer, 0, minOf(buffer.size, room))
+            if (n < 0) break
+            text.write(buffer, 0, n)
+            total += n
+        }
+        return String(text.toByteArray(), Charsets.UTF_8)
+    }
+
+    private companion object {
+        const val MAX_COOKIE_BYTES = 4096L
+        const val MAX_RESPONSE_BYTES = 8 * 1024 * 1024
     }
 }

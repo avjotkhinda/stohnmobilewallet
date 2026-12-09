@@ -4,9 +4,9 @@
   "packages": [
     {
       "name": "proot",
-      "version": "5.1.107.102",
-      "path": "pool/main/p/proot/proot_5.1.107.102_aarch64.deb",
-      "sha256": "10a394b585c2fc2b2c8502544f4e5f1be581dc8bfff79e8ba62f16207423e030"
+      "version": "5.1.107.104",
+      "path": "pool/main/p/proot/proot_5.1.107.104_aarch64.deb",
+      "sha256": "deecd14c8f2e05f2235d9edddc211ba288033091e10dbc06c0619a5af6f064db"
     },
     {
       "name": "libandroid-shmem",

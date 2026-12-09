@@ -28,6 +28,23 @@ mkdir -p "$DL_DIR"
 
 [[ -f "$LOCK" ]] || { echo "FAIL: package lock missing at $LOCK" >&2; exit 1; }
 
+# The pinned bundle hash is patchelf's output, so the version that patches here has to be the one
+# the pins were recorded with. A different version either fails the manifest comparison or, if the
+# pins are bumped to match, ships a binary nobody chose. Fail here, before downloading anything.
+PATCHELF_VERSION="0.18.0"
+actual_patchelf="$(patchelf --version 2>/dev/null || true)"
+if [[ "$actual_patchelf" != "patchelf ${PATCHELF_VERSION}" ]]; then
+  {
+    echo "=== ✗  patchelf version mismatch ==="
+    echo "    expected: patchelf ${PATCHELF_VERSION}"
+    echo "    actual:   ${actual_patchelf:-not found on PATH}"
+    echo "    The bundle's sha256 is this tool's output. Install the pinned version with"
+    echo "    scripts/install-patchelf.sh, or re-pin the bundle deliberately."
+    echo "=== ✗  patchelf version mismatch ==="
+  } >&2
+  exit 1
+fi
+
 # name|path|sha256, straight from the lock file so the script cannot drift.
 PACKAGES="$(python3 - "$LOCK" <<'PY'
 import json, sys

@@ -58,8 +58,12 @@ trap 'rm -f "$certs"' EXIT
     cat "$certs"
     exit 1
 }
-signer=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$certs" | head -1 | tr 'A-F' 'a-f')
-[ -n "$signer" ] || { echo "no signer certificate found in $apk" >&2; exit 1; }
+# Match the certificate field, not the label before it: build-tools 37 prints "V2 Signer:" or
+# "V3.0 Signer:" where earlier releases print "Signer #1", and the same APK has to be read by
+# whichever build-tools the SDK happens to hold. The output is shown when nothing matches, so a
+# label this cannot read is visible in the failure instead of looking like an unsigned APK.
+signer=$(sed -n 's/.*certificate SHA-256 digest: //p' "$certs" | head -1 | tr 'A-F' 'a-f')
+[ -n "$signer" ] || { echo "no signer certificate found in $apk" >&2; cat "$certs"; exit 1; }
 
 badging=$("$aapt2" dump badging "$apk")
 package=$(printf '%s\n' "$badging" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -1)
@@ -91,8 +95,15 @@ try:
 except FileNotFoundError:
     sys.exit(f"FAIL: missing {path}; it is tracked, so this is a checkout problem")
 
-# Re-emitting the same APK replaces its entry instead of recording the release twice.
-releases = [release for release in history.get("releases", []) if release.get("versionCode") != code]
+# One entry per release: re-emitting the same APK, or building the same version again after a
+# later commit, replaces its entry instead of recording the version twice. The versionCode rises
+# with every commit while the versionName only changes when a release is cut, so matching the code
+# alone would leave two entries for one version, and tools/check-release-history.py refuses a
+# versionName that appears twice.
+releases = [
+    release for release in history.get("releases", [])
+    if release.get("versionCode") != code and release.get("versionName") != name
+]
 releases.append({"versionCode": code, "versionName": name, "signerSha256": signer})
 releases.sort(key=lambda release: release["versionCode"])
 history["releases"] = releases
@@ -126,7 +137,7 @@ if [ "$package" != "$base_package" ]; then
     failed=1
 fi
 if [ "$version_code" -le "$base_code" ]; then
-    echo "versionCode ${version_code} is not greater than the released ${base_code} (${base_name}): the store and the device both refuse this update. Raise versionCode in app/build.gradle.kts." >&2
+    echo "versionCode ${version_code} is not greater than the released ${base_code} (${base_name}): the store and the device both refuse this update. The versionCode is the commit count, so this history does not reach past the release that was recorded." >&2
     failed=1
 fi
 if [ -n "$base_signer" ] && [ "$signer" != "$base_signer" ]; then

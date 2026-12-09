@@ -29,7 +29,19 @@ data class RuntimePins(
     /** Blank means no native build is published, exactly as [RuntimeManifest] states it. */
     val nativeCoreSha256: String,
     val nativeWalletToolSha256: String,
-)
+    /**
+     * Extra peers the release side pins for each network, dialled as `-addnode` next to the
+     * compiled-in peer. Empty unless a signed manifest names any: this is how a peer that works can
+     * be published without shipping an APK, and how a fresh run gets a second address to try when
+     * the bundled one is down.
+     */
+    val mainnetPeers: List<String> = emptyList(),
+    val testnetPeers: List<String> = emptyList(),
+) {
+    /** The pinned peers for [network], in the order the manifest names them. */
+    fun peersFor(network: RuntimeBackend.Network): List<String> =
+        if (network == RuntimeBackend.Network.TESTNET) testnetPeers else mainnetPeers
+}
 
 /**
  * The runtime update path: new pins, shipped together with a signature check.
@@ -49,6 +61,8 @@ data class RuntimePins(
  * debian-sha256 <64 hex>
  * native-core-sha256 <64 hex or ->
  * native-wallet-tool-sha256 <64 hex or ->
+ * mainnet-peer 38.183.46.128            (zero or more; optional, order kept)
+ * testnet-peer node.example.org:47218   (zero or more; optional, order kept)
  * signature <base64 ECDSA P-256 signature over every byte above>
  * ```
  *
@@ -114,6 +128,15 @@ object SignedRuntimeManifest {
     /** The two native pins are legitimately blank while no native build is published. */
     private val BLANKABLE = setOf("native-core-sha256", "native-wallet-tool-sha256")
 
+    /**
+     * The only fields that may repeat. Each names peers for one network, in the order they are
+     * dialled; a document without them starts the node with just its compiled-in peer.
+     */
+    private val PEER_FIELDS = listOf("mainnet-peer", "testnet-peer")
+
+    /** Bounds what one manifest can add to a Core command line. */
+    const val MAX_PINNED_PEERS = 8
+
     /** The pins this APK was compiled with — the default answer, and the fallback after a stale read. */
     fun builtin(): RuntimePins = RuntimePins(
         version = RuntimeManifest.BUILTIN_MANIFEST_VERSION,
@@ -143,6 +166,8 @@ object SignedRuntimeManifest {
         append("debian-sha256 ").append(pins.debianSha256).append('\n')
         append("native-core-sha256 ").append(pins.nativeCoreSha256.ifBlank { "-" }).append('\n')
         append("native-wallet-tool-sha256 ").append(pins.nativeWalletToolSha256.ifBlank { "-" }).append('\n')
+        pins.mainnetPeers.forEach { append("mainnet-peer ").append(it).append('\n') }
+        pins.testnetPeers.forEach { append("testnet-peer ").append(it).append('\n') }
     }.toByteArray(Charsets.US_ASCII)
 
     /**
@@ -315,6 +340,7 @@ object SignedRuntimeManifest {
         if (lines[0] != HEADER) fail("Unrecognised runtime manifest format")
 
         val values = LinkedHashMap<String, String>()
+        val peers = LinkedHashMap<String, MutableList<String>>()
         for (line in lines.drop(1)) {
             if (SIGNATURE_FIELD == line.substringBefore(' ')) {
                 fail("Runtime manifest carries more than one signature")
@@ -323,6 +349,20 @@ object SignedRuntimeManifest {
 
             val key = line.substringBefore(' ')
             val value = line.substringAfter(' ')
+            if (key in PEER_FIELDS) {
+                // A peer is dialled with Core's own `-addnode` parser, so it must be exactly what
+                // the app would accept from the user: no spaces, no flags, no address tricks.
+                if (TestnetPeer.normalizedOrNull(value) != value) {
+                    fail("Runtime manifest $key is not a usable peer address")
+                }
+                val list = peers.getOrPut(key) { mutableListOf() }
+                if (list.contains(value)) fail("Duplicate runtime manifest field '$key'")
+                if (list.size >= MAX_PINNED_PEERS) {
+                    fail("Runtime manifest pins more than $MAX_PINNED_PEERS $key entries")
+                }
+                list += value
+                continue
+            }
             if (key !in FIELDS) fail("Unknown runtime manifest field '$key'")
             if (values.containsKey(key)) fail("Duplicate runtime manifest field '$key'")
             if (value.isBlank()) fail("Runtime manifest field '$key' has no value")
@@ -365,7 +405,9 @@ object SignedRuntimeManifest {
             debianUrl = values.getValue("debian-url"),
             debianSha256 = debianSha256,
             nativeCoreSha256 = nativePins.getValue("native-core-sha256"),
-            nativeWalletToolSha256 = nativePins.getValue("native-wallet-tool-sha256")
+            nativeWalletToolSha256 = nativePins.getValue("native-wallet-tool-sha256"),
+            mainnetPeers = peers["mainnet-peer"].orEmpty(),
+            testnetPeers = peers["testnet-peer"].orEmpty()
         )
     }
 

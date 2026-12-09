@@ -7,11 +7,13 @@ import org.json.JSONObject
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.stohncoin.wallet.runtime.RuntimeBackend
+import org.stohncoin.wallet.runtime.SignedRuntimeManifest
 
 @RunWith(RobolectricTestRunner::class)
 class NodeControllerNetworkTest {
@@ -30,6 +32,40 @@ class NodeControllerNetworkTest {
     }
 
     private fun node(): NodeController = NodeController.get(context)
+
+    @Test
+    fun applyNetworkPropagatesCancellationFromStop() {
+        val node = node()
+        val fakeBackend = object : RuntimeBackend {
+            override val dataDir: java.io.File get() = java.io.File("/tmp/fake")
+            override val rpcPort: Int get() = 0
+            override fun corePath(file: java.io.File): String = file.absolutePath
+            override suspend fun start() = Unit
+            override suspend fun stop() { throw kotlinx.coroutines.CancellationException("cancelled") }
+            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
+                RuntimeBackend.ToolResult(0, "", "")
+        }
+        val backendField = NodeController::class.java.getDeclaredField("backend")
+        backendField.isAccessible = true
+        val stateField = NodeController::class.java.getDeclaredField("_state")
+        stateField.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        val stateFlow = stateField.get(node) as kotlinx.coroutines.flow.MutableStateFlow<NodeController.State>
+        val previousBackend = backendField.get(node)
+        backendField.set(node, fakeBackend)
+        stateFlow.value = NodeController.State(status = NodeController.Status.READY)
+        try {
+            kotlinx.coroutines.runBlocking {
+                node.applyNetwork(RuntimeBackend.Network.TESTNET)
+            }
+            org.junit.Assert.fail("expected CancellationException to propagate")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // expected: cancellation must not be swallowed as a stop failure
+        } finally {
+            backendField.set(node, previousBackend)
+            stateFlow.value = NodeController.State(status = NodeController.Status.STOPPED)
+        }
+    }
 
     private fun prefs(node: NodeController): android.content.SharedPreferences {
         val field = NodeController::class.java.getDeclaredField("prefs")
@@ -249,6 +285,255 @@ class NodeControllerNetworkTest {
 
         node.recordRunPeer(RuntimeBackend.Network.TESTNET, "other_bad.example:47218")
         assertEquals("other_bad.example:47218", node.skippedPeer())
+    }
+
+    @Test
+    fun pinnedPeersFollowTheSelectedNetwork() {
+        // The screen names what a release pinned for the chain in use; carrying the other chain's
+        // addresses over would describe peers Core is not dialling.
+        val pins = SignedRuntimeManifest.builtin().copy(
+            mainnetPeers = listOf("198.51.100.7"),
+            testnetPeers = listOf("node.example.org:47218")
+        )
+        val node = node()
+
+        assertEquals(listOf("198.51.100.7"), node.pinnedPeers { pins })
+
+        kotlinx.coroutines.runBlocking { node.applyNetwork(RuntimeBackend.Network.TESTNET) }
+
+        assertEquals(listOf("node.example.org:47218"), node.pinnedPeers { pins })
+    }
+
+    @Test
+    fun aRunReportsTheManifestPeersItWasStartedWith() {
+        // A refresh can stage a new document while Core keeps running, so the screen names the list
+        // this run was launched with rather than whatever the manifest says by the time it renders.
+        val node = node()
+        val current = SignedRuntimeManifest.builtin().copy(mainnetPeers = listOf("203.0.113.9"))
+
+        node.recordRunPinnedPeers(RuntimeBackend.Network.MAINNET, listOf("198.51.100.7"))
+
+        assertEquals(listOf("198.51.100.7"), node.pinnedPeers { current })
+    }
+
+    @Test
+    fun aRecordFromAnotherNetworkNeverDescribesThisRun() {
+        val node = node()
+        val pins = SignedRuntimeManifest.builtin().copy(testnetPeers = listOf("node.example.org:47218"))
+
+        node.recordRunPinnedPeers(RuntimeBackend.Network.MAINNET, listOf("198.51.100.7"))
+        kotlinx.coroutines.runBlocking { node.applyNetwork(RuntimeBackend.Network.TESTNET) }
+
+        assertEquals(listOf("node.example.org:47218"), node.pinnedPeers { pins })
+    }
+
+    @Test
+    fun aStoppedRunHandsTheScreenBackToTheManifest() {
+        // The record belongs to the run that made it: a stopped node is not dialling anything, and
+        // leaving the list up would read as news about a bootstrap that does not exist.
+        val node = node()
+        val current = SignedRuntimeManifest.builtin().copy(mainnetPeers = listOf("203.0.113.9"))
+
+        node.recordRunPinnedPeers(RuntimeBackend.Network.MAINNET, listOf("198.51.100.7"))
+        node.stopCoreFromService()
+
+        assertEquals(listOf("203.0.113.9"), node.pinnedPeers { current })
+    }
+
+    @Test
+    fun anUnreadableStagedManifestLeavesTheScreenWithNoPins() {
+        // A staged document that does not verify is fatal where a start resolves it; the screen
+        // must still render, so the list is simply empty rather than taking the screen down.
+        val node = node()
+
+        assertEquals(emptyList<String>(), node.pinnedPeers { error("invalid staged manifest") })
+    }
+
+    @Test
+    fun startRecordsTheResolvedManifestPeersAndHandsTheSameListToTheBackend() {
+        // Nothing here calls recordRunPinnedPeers: the list has to come from the start path's own
+        // resolution, be recorded for the screen, and reach the backend boundary unchanged.
+        val node = node()
+        val expected = listOf("198.51.100.7", "node.example.org:37218")
+        val pins = SignedRuntimeManifest.builtin().copy(mainnetPeers = expected)
+        val handed = java.util.concurrent.atomic.AtomicReference<List<String>>()
+        val recorded = java.util.concurrent.atomic.AtomicReference<List<String>>()
+        val created = java.util.concurrent.CountDownLatch(1)
+
+        node.startCoreFromService(
+            install = {},
+            resolvePins = { pins },
+            createBackend = { _, _, _, _, peers ->
+                handed.set(peers)
+                recorded.set(node.pinnedPeers())
+                created.countDown()
+                error("stop once the wiring is observed")
+            }
+        )
+
+        assertTrue(
+            "the backend was never created",
+            created.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        )
+        assertEquals(expected, handed.get())
+        assertEquals(expected, recorded.get())
+    }
+
+    @Test
+    fun pinnedPeersResolveOnceAndAreReusedUntilTheNetworkChanges() {
+        // The screen reads this on every recomposition. It must not re-verify the signed document
+        // each time: the per-network cache is what keeps a frame from becoming a signature check.
+        val node = node()
+        node.stopCoreFromService() // drop any run record: this test exercises the document path
+        node.invalidatePinnedPeersCache()
+        val pins = SignedRuntimeManifest.builtin().copy(
+            mainnetPeers = listOf("198.51.100.7"),
+            testnetPeers = listOf("node.example.org:47218")
+        )
+        var resolutions = 0
+        val previous = node.documentPins
+        node.documentPins = {
+            resolutions++
+            pins
+        }
+        try {
+            assertEquals(listOf("198.51.100.7"), node.pinnedPeers())
+            assertEquals(listOf("198.51.100.7"), node.pinnedPeers())
+            assertEquals("repeated reads must resolve the document once", 1, resolutions)
+
+            kotlinx.coroutines.runBlocking { node.applyNetwork(RuntimeBackend.Network.TESTNET) }
+            assertEquals(listOf("node.example.org:47218"), node.pinnedPeers())
+            assertEquals(listOf("node.example.org:47218"), node.pinnedPeers())
+            assertEquals("a network change resolves once for the new network", 2, resolutions)
+        } finally {
+            node.documentPins = previous
+            kotlinx.coroutines.runBlocking { node.applyNetwork(RuntimeBackend.Network.MAINNET) }
+            node.stopCoreFromService()
+        }
+    }
+
+    @Test
+    fun stoppingARunDropsTheCachedPinsSoTheRowShowsWhatTheNextStartWouldDial() {
+        // A document staged while Core keeps running belongs to the next start. Once the run ends,
+        // the row must read that document, not the peers cached before the run began.
+        val node = node()
+        node.stopCoreFromService()
+        node.invalidatePinnedPeersCache()
+        val old = SignedRuntimeManifest.builtin().copy(mainnetPeers = listOf("198.51.100.7"))
+        val newer = SignedRuntimeManifest.builtin().copy(version = 4, mainnetPeers = listOf("203.0.113.9"))
+        var current = old
+        var resolutions = 0
+        val previous = node.documentPins
+        node.documentPins = {
+            resolutions++
+            current
+        }
+        try {
+            assertEquals(listOf("198.51.100.7"), node.pinnedPeers())
+            assertEquals(1, resolutions)
+
+            // Staged mid-run: the cached row still names the peers this run was started with.
+            current = newer
+            assertEquals(listOf("198.51.100.7"), node.pinnedPeers())
+            assertEquals(1, resolutions)
+
+            // The run ends, so the next start would resolve the newer document; the row must too.
+            node.stopCoreFromService()
+            assertEquals(listOf("203.0.113.9"), node.pinnedPeers())
+            assertEquals("the cached peers must be re-resolved after the run ends", 2, resolutions)
+        } finally {
+            node.documentPins = previous
+            node.stopCoreFromService()
+            node.invalidatePinnedPeersCache()
+        }
+    }
+
+    @Test
+    fun invalidatingTheCacheResolvesTheStagedDocumentWithoutWaitingForTheRunToEnd() {
+        // The refresh path (MainActivity, after a signed document lands) only calls
+        // invalidatePinnedPeersCache(), with no run record and no stop behind it. If the drop is
+        // ever lost, the row keeps naming the peers of the superseded document until something
+        // else clears the cache, which is exactly the silent regression this covers.
+        val node = node()
+        node.stopCoreFromService() // this test exercises the document path, not a run's record
+        node.invalidatePinnedPeersCache()
+        val old = SignedRuntimeManifest.builtin().copy(mainnetPeers = listOf("198.51.100.7"))
+        val staged = SignedRuntimeManifest.builtin().copy(version = 4, mainnetPeers = listOf("203.0.113.9"))
+        var current = old
+        var resolutions = 0
+        val previous = node.documentPins
+        node.documentPins = {
+            resolutions++
+            current
+        }
+        try {
+            assertEquals(listOf("198.51.100.7"), node.pinnedPeers())
+            assertEquals(1, resolutions)
+
+            // Cached, so the row cannot see the staged document on its own.
+            current = staged
+            assertEquals(listOf("198.51.100.7"), node.pinnedPeers())
+            assertEquals(1, resolutions)
+
+            // The refresh drops the cache; the very next read must resolve the staged document.
+            node.invalidatePinnedPeersCache()
+            assertEquals(listOf("203.0.113.9"), node.pinnedPeers())
+            assertEquals("an invalidation must force a fresh resolution", 2, resolutions)
+
+            // The fresh result is cached again, so the refresh does not turn every frame into a
+            // signature check.
+            assertEquals(listOf("203.0.113.9"), node.pinnedPeers())
+            assertEquals(2, resolutions)
+        } finally {
+            node.documentPins = previous
+            node.invalidatePinnedPeersCache()
+        }
+    }
+
+    @Test
+    fun aFailedSendRetriesWithTheSamePasskeyAndWipesOnlyItsOwnCopies() {
+        // A passkey that survived the first attempt only as NULs in the caller's array is the bug
+        // this covers: WalletRpc.unlock wipes what it is handed, so a retry has to unlock with a
+        // fresh writable copy rather than letting the UI rebuild one from its String.
+        val node = node()
+        val unlocked = mutableListOf<String>()
+        var sends = 0
+        val fakeBackend = object : RuntimeBackend {
+            override val dataDir: java.io.File get() = java.io.File("/tmp/fake-send")
+            override val rpcPort: Int get() = 10800
+            override fun corePath(file: java.io.File): String = file.absolutePath
+            override suspend fun start() = Unit
+            override suspend fun stop() = Unit
+            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
+                RuntimeBackend.ToolResult(0, "", "")
+            override suspend fun rpcVoid(method: String, params: JSONArray, walletName: String?) {
+                if (method == "walletpassphrase") unlocked += params.getString(0)
+            }
+            override suspend fun rpcString(method: String, params: JSONArray, walletName: String?): String {
+                if (method != "sendtoaddress") return ""
+                sends++
+                if (sends == 1) error("node is busy")
+                return "txid-after-retry"
+            }
+        }
+        val backendField = NodeController::class.java.getDeclaredField("backend")
+        backendField.isAccessible = true
+        val previousBackend = backendField.get(node)
+        backendField.set(node, fakeBackend)
+        val passkey = "hunter2".toCharArray()
+        try {
+            val txid = kotlinx.coroutines.runBlocking {
+                node.send("Srecipient", 10_000L, passkey, false, null, emptyList())
+            }
+            assertEquals("txid-after-retry", txid)
+            assertEquals("each attempt must unlock with the same passkey", listOf("hunter2", "hunter2"), unlocked)
+            assertTrue(
+                "the caller's passkey must be wiped once the send is over",
+                passkey.all { it == '\u0000' }
+            )
+        } finally {
+            backendField.set(node, previousBackend)
+        }
     }
 
     @Test

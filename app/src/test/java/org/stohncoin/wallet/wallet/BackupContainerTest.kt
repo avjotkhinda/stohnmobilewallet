@@ -366,7 +366,7 @@ class BackupContainerTest {
             write(ByteArray(1024 * 1024 + 1))
             closeEntry()
         }
-        refusedBy("labels.json is too large") { BackupContainer.restore(hugeLabels, staged(), 1024L) }
+        refusedBy("Backup labels.json exceeds safety limit") { BackupContainer.restore(hugeLabels, staged(), 1024L) }
 
         val hugeManifest = newArchive("huge-manifest-${System.nanoTime()}.zip") {
             putNextEntry(ZipEntry(BackupContainer.ENTRY_WALLET))
@@ -377,6 +377,29 @@ class BackupContainerTest {
             closeEntry()
         }
         refusedBy("Backup manifest is too large") { BackupContainer.restore(hugeManifest, staged(), 1024L) }
+    }
+
+    @Test
+    fun `restore accepts labels exactly at the limit and refuses the next byte`() {
+        fun archiveWithLabels(bytes: ByteArray) = newArchive("labels-${bytes.size}-${System.nanoTime()}.zip") {
+            putNextEntry(ZipEntry(BackupContainer.ENTRY_WALLET))
+            write(walletData(8))
+            closeEntry()
+            writeSha256Entry(this, walletData(8))
+            putNextEntry(ZipEntry(BackupContainer.ENTRY_LABELS))
+            write(bytes)
+            closeEntry()
+        }
+        // The cap is enforced while the entry streams: a valid book padded to exactly 1 MiB is
+        // accepted, and one more byte is refused rather than buffered first.
+        val padded = "{\"labels\":[]}".toByteArray(Charsets.UTF_8) +
+            ByteArray(1024 * 1024 - 13) { ' '.code.toByte() }
+        assertEquals(1024 * 1024, padded.size)
+        val contents = BackupContainer.restore(archiveWithLabels(padded), staged(), 1024L)
+        assertTrue(contents.labels.isEmpty())
+        refusedBy("Backup labels.json exceeds safety limit") {
+            BackupContainer.restore(archiveWithLabels(padded + ' '.code.toByte()), staged(), 1024L)
+        }
     }
 
     @Test

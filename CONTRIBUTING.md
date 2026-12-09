@@ -80,7 +80,10 @@ git ls-files | sed 's|^|./|' | LC_ALL=C sort > FILES.txt
   shared libraries, and for the rootfs and Stohn Core. Changing a version means re-pinning **and**
   proving the new artifact reproduces the hash — see
   `runtime/proot/proot-version-runbook.json` for the shape of that record. Never accept a
-  "close enough" binary.
+  "close enough" binary. The preflight reads that record and fails when it disagrees with the lock:
+  a re-pin updates `original_download`, `re_pinned_to` and `reason` by hand, and the check only
+  refreshes the recorded hashes while `re_pinned_to` still matches the lock. `generated_at` dates
+  the recorded facts, not the last run.
 - **No plaintext key material.** Key export is restricted by `KeyExportGuard` to `info`, `dump` and
   `createfromdump`. A change that reaches `dumpwallet`, `dumpprivkey`, `dumphdinfo` or their
   relatives is rejected regardless of the reason.
@@ -247,9 +250,19 @@ before releasing. The history is not bookkeeping — the app-version guard rejec
 found there, so a copy of a release from three versions ago is caught, not just a copy of the current
 one. A release that only reaches the baseline leaves those copies undetected.
 
-The same rule runs earlier, in `scripts/release-preflight.sh`, which reads `applicationId`,
-`versionCode` and `versionName` straight out of `app/build.gradle.kts` and is part of the `build` job.
-Forgetting to bump `versionCode` therefore fails on the pull request, not after a release build.
+The same rule runs earlier, in `scripts/release-preflight.sh`, which reads `applicationId` and
+`versionName` straight out of `app/build.gradle.kts` and counts the commits for `versionCode`; it is
+part of the `build` job, so a release that could not install fails on the pull request rather than
+after a release build.
+
+`versionCode` is not hand-edited: it is the number of commits reachable from `HEAD`, the same
+`git rev-list --count HEAD` in `app/build.gradle.kts`, `scripts/release-preflight.sh` and
+`scripts/generate-sbom.sh`. It rises with every commit, so the release after a release is already
+higher, and two builds of the same commit get the same number. The preflight refuses a literal
+`versionCode` in the build file, so the derivation cannot quietly be replaced by a number that stops
+rising. A shallow checkout cannot count the commits — it would read 1 — so every job that runs
+Gradle in `android-build.yml` checks out with `fetch-depth: 0`, and the build itself refuses a
+shallow checkout with the same explanation.
 
 `versionName` is also the single source of the app version: `RuntimeManifest.APP_VERSION` reads
 `BuildConfig.VERSION_NAME` (which is why `buildConfig` is enabled in `app/build.gradle.kts`), so the
@@ -258,15 +271,21 @@ config file, the user agent and backup manifests all follow a one-line bump. Bot
 copy is exactly what goes stale.
 
 The release step also writes `release-baseline.json` for the APK being released, appends the same
-release to `runtime/release-history.json`, and uploads both with the artifact. Forgetting to commit
-them is caught: before building anything, `scripts/verify-baseline-committed.sh` compares the
-committed baseline with the one inside the previous release's artifact, and fails when the tree still
-records an older release. That comparison is why the baseline must be committed after publishing —
-the artifact expires, and the record of the version goes with it. After publishing,
-replace the tracked files with those, otherwise the next release is only checked for its package
-name. The history already records the first release, `0.1` (`versionCode` 1), with an empty signer:
-fill it from the key that APK was signed with — `--emit` on the published APK does it — because until
-it is set a release signed by a different key is not caught.
+release to `runtime/release-history.json`, and uploads both with the artifact. The `release` job commits that record itself: its last step copies the emitted
+`release-baseline.json` into `runtime/`, commits it with `runtime/release-history.json`, and pushes
+with the runner's `GITHUB_TOKEN`, whose pushes do not start another workflow run — recording a
+release is not a manual step. Before building anything, `scripts/verify-baseline-committed.sh`
+compares the committed baseline with the one inside the previous release's artifact and fails when
+the tree records an older release, so the record has to be there for the next push; it also has to
+survive the artifact, which expires and takes the record of that version with it. When a release is
+built outside this pipeline, run
+`scripts/record-release-baseline.sh app-release.apk` on the APK that went out — the release download,
+or the copy inside that run's artifact — then commit the two files it rewrites; otherwise the next
+release is only checked for its package name. The artifact also carries the `release-baseline.json`
+and `release-history.json` the release job emitted, so a machine without the Android SDK can copy
+those two in instead. The script refuses a build it cannot read a certificate from, so an unsigned release
+cannot be recorded as one, and it replaces the exemption the first release, `0.1` (`versionCode` 1),
+carries: once the baseline names a certificate, the preflight's "not pinned" warning stops for good.
 
 ## Reproducible releases
 

@@ -7,6 +7,14 @@
 # configuration needs an artifact the committed file does not pin, or pins with the wrong checksum.
 # Gradle's own verification does the work while resolving, so a failure names the artifact.
 #
+# A note on the silent pass: a knocked-out repository that is only tried after the working ones
+# never raises here - every configuration still resolves from the live repos, so the task exits 0
+# and this wrapper never sees a failure to retry. That is not a network failure this script can
+# catch; it is a repository-liveness problem. tools/resolve-all-configurations.init.gradle guards
+# the other half: it collects unresolvedModuleDependencies (with their causes) in a lenient phase
+# and fails when any remain, and refuses to pass when zero configurations resolved. Strict
+# resolution still rethrows on a verification failure, so retries never turn a real pin drift green.
+#
 # --refresh-dependencies sends every request to the network, and CI deliberately has no setup-gradle
 # cache before this step, so a flaky Maven Central or Plugin Portal fetch fails a job whose commit
 # builds fine - which is how the step went red twice in three runs (a missing jar, then the Kotlin
@@ -34,7 +42,16 @@ log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/resolve-every-configuration.log"
 # would spend three resolutions on an artifact that does not exist. This is the same distinction
 # Gradle's NetworkingIssueVerifier draws when deciding to retry in-process. Kept identical to the copy
 # in verify-metadata-minimal.sh, since both resolutions fail in the same ways.
-network_failure='Read timed out|connect timed out|Connection (reset|refused)|Remote host terminated|SSLException|unexpected end of stream|Received status code 5[0-9][0-9]|Temporary failure in name resolution|Network is unreachable|is disabled due to earlier error'
+#
+# The plugin-marker cause is the one artifact-shaped line in the list, and it is here because at default
+# logging it is the only failure that does not say which kind of failure it was: a Gradle Plugin Portal
+# 429, a repository Gradle disabled and a mirror blip all print the same "could not resolve plugin
+# artifact" as an unpublished marker, with no status code anywhere in the log. That is how three
+# metadata runs went red on a marker the live repositories do serve (a missing jar, then the Kotlin
+# Compose marker, then detekt's). A marker that really is unpublished fails all three attempts, and this
+# exits with the last attempt's status, so the retry can only turn a blip green: it never skips the pin
+# check above and can never make a missing marker resolve.
+network_failure='Read timed out|connect timed out|Connection (reset|refused)|Remote host terminated|SSLException|unexpected end of stream|Received status code 5[0-9][0-9]|Received status code 429|Temporary failure in name resolution|Network is unreachable|is disabled due to earlier error|could not resolve plugin artifact'
 
 for ((attempt = 1; attempt <= attempts; attempt++)); do
   echo "::group::resolveEveryConfiguration (attempt $attempt of $attempts)"

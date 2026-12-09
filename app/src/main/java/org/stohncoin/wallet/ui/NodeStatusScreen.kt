@@ -72,7 +72,13 @@ data class NodeStatusTarget(
      * The peer the current Core run started without, as NodeController recorded it when Core was
      * launched. Null before a run has dropped one; this screen never re-derives it from the config.
      */
-    val skippedPeer: String? = null
+    val skippedPeer: String? = null,
+    /**
+     * The peers the signed runtime manifest pinned for the run in front of the user, in the order
+     * Core dials them, resolved by the wallet for [network] — the other chain's pins never show
+     * here, and a pin staged after the run started does not claim to be part of it.
+     */
+    val pinnedPeers: List<String> = emptyList()
 ) {
     /** The peer Core would dial on [network]; the other network's saved value never applies. */
     val activePeer: String? get() = if (network == RuntimeBackend.Network.TESTNET) testnetPeer else mainnetPeer
@@ -233,6 +239,24 @@ fun NodeStatusPage(
                         else -> activeCustomPeer
                     }
                 )
+                // Dialled on every mainnet start, with or without a saved peer, so it is named
+                // here rather than showing up as an unexplained extra connection.
+                RuntimeBackend.fixedPeer(network)?.let { fixed ->
+                    NodeFact("Fixed peer", fixed)
+                }
+                // The bootstrap this run was given: a signed manifest can add peers without an
+                // APK, and those are dialled beside the fixed one. Naming them here is what makes
+                // a stale or dead pin visible without opening diagnostics; a pin that no longer
+                // validates is marked, because the launcher skips it rather than refusing to
+                // start, so it must not read as an address Core is dialling.
+                if (target.pinnedPeers.isNotEmpty()) {
+                    NodeFact(
+                        "Manifest peers",
+                        target.pinnedPeers.joinToString(", ") { pinned ->
+                            if (TestnetPeer.normalizedOrNull(pinned) == pinned) pinned else "$pinned (ignored)"
+                        }
+                    )
+                }
                 // The one control for setting or replacing the peer; the label says which. A second
                 // button in the warning below would open this same dialog and split the user's choice.
                 TextButton(onClick = { dialogs.openPeer(activeCustomPeer) }) {
@@ -258,6 +282,17 @@ fun NodeStatusPage(
                                 }
                             }
                         ) { Text("Clear saved peer", color = Electric, fontSize = 11.sp) }
+                    }
+                }
+                // The controller probes the peers itself once a run has had none for half a minute,
+                // so this is here without the user pressing Test connection. A manual test of the
+                // same stretch supersedes it, so the two answers never sit side by side.
+                if (running && peers == 0 && connectionTest == null) {
+                    state.peerProbe?.let { probe ->
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Automatic connection test", color = Color(0xFFE9B455), fontSize = 11.sp)
+                            Text(probe, color = DarkMuted, fontSize = 11.sp)
+                        }
                     }
                 }
                 if (showNoPeerHint && peers == 0) {
@@ -390,7 +425,10 @@ internal fun CustomPeerDialogBody(network: RuntimeBackend.Network, state: Custom
             if (network == RuntimeBackend.Network.TESTNET) {
                 "Stohn Core's testnet has no DNS or fixed seeds, so it stays at 0 peers unless you supply one. Enter a reachable testnet node as host or host:port. Leave blank to clear it."
             } else {
-                "Stohn mainnet has no DNS seeds and its bundled fixed seeds may be stale. If the node stays at 0 peers, enter a reachable mainnet node as host or host:port. Leave blank to clear it."
+                "Stohn mainnet has no DNS seeds: Core dials this build's fixed peer " +
+                    "${RuntimeBackend.FIXED_MAINNET_PEER} plus its bundled seeds. If the node stays at " +
+                    "0 peers, enter a reachable mainnet node as host or host:port. Leave blank to fall " +
+                    "back to the fixed peer."
             },
             color = DarkMuted,
             fontSize = 11.sp
