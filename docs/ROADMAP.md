@@ -4,7 +4,7 @@ Current status, remaining work, and the order to do it in.
 
 | Field | Value |
 | --- | --- |
-| App version | `0.28.2-fullmode` |
+| App version | `0.33` |
 | Platform | Android, `arm64-v8a` only, minSdk 26 / targetSdk 36 |
 | Toolchain | AGP 9.4.0, Gradle 9.6.0 (wrapper), JDK 17 |
 | Maturity | Pre-release prototype. **Not for real funds.** |
@@ -119,6 +119,17 @@ Small, self-contained, and the current weak point.
 | **M4** | Test + CI depth | Instrumented tests and static analysis gate in CI |
 | **M5** | Signed, reproducible release | Signed APK from CI with published checksums |
 | **M6** | Docs complete | `docs/` restored and `FILES.txt` accurate |
+
+## Planned: legacy PIN migration deadline (SMA-07)
+
+The app still accepts the old unsalted SHA-256 PIN verifier and upgrades it to PBKDF2-HMAC-SHA256 on the next successful login. Records that never log in again stay on the weaker format, so plan a controlled end to that support.
+
+- **Trigger.** Keep the legacy reader in every release until a chosen version (target: the release after the next signed one). Track it with a single constant, `LEGACY_PIN_DEADLINE_VERSION`, compared against `RuntimeManifest.APP_VERSION`.
+- **Before the deadline.** On unlock, if the stored verifier is legacy, show a one-time in-app notice that asks the user to unlock once to migrate. Log the migration in the existing test coverage; do not change the storage format.
+- **At the deadline release.** Remove the legacy reader. An account that still holds a legacy verifier is treated as having no PIN: the user sets a new one on next launch. No funds are at risk, because the PIN protects local access only.
+- **Tests.** A valid legacy PIN still authenticates and migrates exactly once; an invalid legacy PIN never triggers migration; after the deadline, a legacy record is refused and reported as unset.
+- **Rollback.** If a problem appears, re-enable the reader behind a build flag for one more release rather than reverting the whole change.
+- **Docs.** `SECURITY.md` records the deadline version once it is chosen and the date it takes effect.
 
 ## Explicitly out of scope for now
 

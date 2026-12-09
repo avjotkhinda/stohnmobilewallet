@@ -104,4 +104,9 @@ grep -F 'copyLimited(zip, baos, MAX_LABELS_BYTES, "Backup labels.json")' "$BACKU
 readonly_jobs=$(grep -c '^      contents: read$' "$WORKFLOW" || true)
 (( readonly_jobs == 5 )) || fail "only $readonly_jobs of the five read-only jobs declare permissions: contents: read"
 grep -F 'contents: write' "$WORKFLOW" >/dev/null || fail "release job lost its contents: write"
+# The new gates (doc names and script modes) are only effective if the workflow still runs them;
+# a step dropped from android-build.yml would let a renamed or non-executable script land uncaught.
+for required_gate in tools/security-audit.sh tools/verify-doc-names.sh tools/verify-script-modes.sh; do
+  grep -F "$required_gate" "$WORKFLOW" >/dev/null || fail "$required_gate is not wired into android-build.yml"
+done
 pass "security and containment checks"
