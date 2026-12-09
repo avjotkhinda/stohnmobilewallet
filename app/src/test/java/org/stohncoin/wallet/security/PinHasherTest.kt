@@ -1,5 +1,6 @@
 package org.stohncoin.wallet.security
 
+import java.security.MessageDigest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -45,6 +46,23 @@ class PinHasherTest {
         val stored = "a1fb4e703a9ef1fa4936801721ff285a97ac85330856674412e054892afe6972"
         assertEquals(stored, PinHasher.legacySha256Hex("2468".toCharArray()))
         assertTrue("a legacy record from the field must still verify", PinHasher.verify("2468".toCharArray(), stored))
+    }
+
+    /**
+     * The legacy digest hashed `String(pin).getBytes(UTF_8)`. A PIN is digits today, so the malformed
+     * path is unreachable from the lock screen, but the digest is what an older release recorded: this
+     * compares the helper against the String path instead of against itself.
+     */
+    @Test
+    fun theLegacyDigestOfAMalformedPinMatchesTheStringDigest() {
+        val loneSurrogate = charArrayOf('\uD800')
+        val asTheOldReleaseHashed = MessageDigest.getInstance("SHA-256")
+            .digest(String(loneSurrogate).toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+        assertEquals(asTheOldReleaseHashed, PinHasher.legacySha256Hex(loneSurrogate))
+        assertEquals(PinHasher.legacySha256Hex(charArrayOf('?')), PinHasher.legacySha256Hex(loneSurrogate))
+        assertTrue("a record written for that PIN must still verify", PinHasher.verify(loneSurrogate, asTheOldReleaseHashed))
     }
 
     @Test

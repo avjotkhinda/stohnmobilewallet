@@ -58,6 +58,22 @@ class ScryptTest {
         assertEquals("0059e4ef4c7b61b6a60bdf0ddbdf5ea6ec5dcc5ddf5a11f73ea464a112420e8f", hex(derived))
     }
 
+    /**
+     * The shared encoder replaces a malformed surrogate with '?', exactly as `String.getBytes(UTF_8)`
+     * did. A passphrase typed with an unpaired surrogate therefore still opens a container written by
+     * the release that encoded through a `String`, because both sides key on the replacement mark.
+     */
+    @Test
+    fun `a malformed surrogate derives the key of the replacing question mark`() {
+        val salt = byteArrayOf(1, 2, 3)
+        val lone = Scrypt.derive(charArrayOf('\uD800'), salt, n = 16, r = 1, p = 1, length = 32)
+        val replaced = Scrypt.derive(charArrayOf('?'), salt, n = 16, r = 1, p = 1, length = 32)
+        val other = Scrypt.derive(charArrayOf('x'), salt, n = 16, r = 1, p = 1, length = 32)
+
+        assertEquals("a lone surrogate must encode as the same bytes as '?'", hex(replaced), hex(lone))
+        assertTrue("the replacement rule must not collapse every passphrase", hex(other) != hex(lone))
+    }
+
     @Test
     fun `the same inputs always derive the same key`() {
         val first = Scrypt.derive("passphrase".toCharArray(), byteArrayOf(1, 2, 3), 16, 1, 1, 32)
