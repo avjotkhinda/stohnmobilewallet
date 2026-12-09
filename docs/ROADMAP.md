@@ -4,7 +4,7 @@ Current status, remaining work, and the order to do it in.
 
 | Field | Value |
 | --- | --- |
-| App version | `0.28.2-fullmode` |
+| App version | `0.33` |
 | Platform | Android, `arm64-v8a` only, minSdk 26 / targetSdk 36 |
 | Toolchain | AGP 9.4.0, Gradle 9.6.0 (wrapper), JDK 17 |
 | Maturity | Pre-release prototype. **Not for real funds.** |
