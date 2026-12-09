@@ -182,6 +182,9 @@ object BackupContainer {
     internal const val ENTRY_MANIFEST = "MANIFEST.sha256"
     internal const val ENTRY_LABELS = "labels.json"
 
+    /** The largest `labels.json` a restore reads, enforced as the entry streams. */
+    internal const val MAX_LABELS_BYTES = 1024L * 1024
+
     data class Contents(
         val wallet: File,
         val walletSha256: String,
@@ -202,7 +205,7 @@ object BackupContainer {
         maxWalletBytes: Long,
         manifest: String? = null,
         labels: File? = null,
-        maxLabelsBytes: Long = 1024L * 1024
+        maxLabelsBytes: Long = MAX_LABELS_BYTES
     ) {
         require(snapshot.isFile) { "Backup snapshot does not exist" }
         require(maxWalletBytes > 0L) { "Backup wallet size limit must be positive" }
@@ -248,14 +251,10 @@ object BackupContainer {
                     }
                     ENTRY_LABELS -> {
                         require(labelsJson == null) { "Backup contains duplicate labels.json entries" }
-                        val buf = ByteArray(64 * 1024)
+                        // Enforced while the entry streams: reading it all first lets a crafted
+                        // entry grow the heap as far as the ZIP allows before any check runs.
                         val baos = java.io.ByteArrayOutputStream()
-                        while (true) {
-                            val n = zip.read(buf)
-                            if (n < 0) break
-                            baos.write(buf, 0, n)
-                        }
-                        require(baos.size() <= 1024 * 1024L) { "Backup labels.json is too large" }
+                        copyLimited(zip, baos, MAX_LABELS_BYTES, "Backup labels.json")
                         labelsJson = String(baos.toByteArray(), Charsets.UTF_8)
                     }
                     else -> {
@@ -279,7 +278,12 @@ object BackupContainer {
         return Contents(stagedWallet, walletSha256, labels, manifest)
     }
 
-    private fun copyLimited(input: java.io.InputStream, output: java.io.OutputStream, limit: Long): Long {
+    private fun copyLimited(
+        input: java.io.InputStream,
+        output: java.io.OutputStream,
+        limit: Long,
+        what: String = "Restored wallet"
+    ): Long {
         require(limit >= 0L) { "Invalid copy limit" }
         val buffer = ByteArray(64 * 1024)
         var total = 0L
@@ -287,7 +291,7 @@ object BackupContainer {
             val maxRead = minOf(buffer.size.toLong(), limit - total).toInt()
             if (maxRead == 0) {
                 // A further byte means the entry exceeds the limit.
-                require(input.read() < 0) { "Restored wallet exceeds safety limit" }
+                require(input.read() < 0) { "$what exceeds safety limit" }
                 break
             }
             val n = input.read(buffer, 0, maxRead)

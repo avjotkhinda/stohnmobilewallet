@@ -91,6 +91,7 @@
 ./app/src/test/java/org/stohncoin/wallet/runtime/CoreConfigTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/CoreShutdownTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/KeyExportGuardTest.kt
+./app/src/test/java/org/stohncoin/wallet/runtime/LocalRpcTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/NativeLaunchTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/PeerPublishSigningTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/RuntimeBackendNetworkTest.kt

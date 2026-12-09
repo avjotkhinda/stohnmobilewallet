@@ -87,4 +87,21 @@ grep -F 'SignedRuntimeManifest.verifyDocument' "$TRANSPORT" >/dev/null || fail "
 grep -F 'SignedRuntimeManifest.stage' "$TRANSPORT" >/dev/null || fail "manifest transport bypasses the verified staging path"
 ! grep -F 'UPDATE_FILE' "$TRANSPORT" >/dev/null || fail "manifest transport writes the staged manifest itself"
 grep -F 'RuntimeManifestTransport.refresh' "$MAIN" >/dev/null || fail "app never attempts a runtime manifest update"
+
+# Findings SMA-04, SMA-05, SMA-06 and SMA-08 from the 2026-12-09 repeat audit. Each guard reads the
+# line that makes the control real, so a rewrite that drops it fails here rather than in the next
+# audit: the read limits are applied while reading, the encoder buffer is cleared, and the ordinary
+# jobs declare read-only permissions instead of inheriting whatever the repository default is.
+LOCALRPC="$ROOT/app/src/main/java/org/stohncoin/wallet/runtime/LocalRpc.kt"
+UTF8="$ROOT/app/src/main/java/org/stohncoin/wallet/security/Utf8Chars.kt"
+BACKUPFILE="$ROOT/app/src/main/java/org/stohncoin/wallet/wallet/WalletBackupManager.kt"
+WORKFLOW="$ROOT/.github/workflows/android-build.yml"
+grep -F 'MAX_COOKIE_BYTES' "$LOCALRPC" >/dev/null || fail "RPC cookie size cap missing"
+grep -F 'readLimited(it, MAX_RESPONSE_BYTES)' "$LOCALRPC" >/dev/null || fail "RPC response size cap is not applied"
+grep -F 'wipe(encoded)' "$UTF8" >/dev/null || fail "UTF-8 encoder buffer is not cleared"
+grep -F 'copyLimited(zip, baos, MAX_LABELS_BYTES, "Backup labels.json")' "$BACKUPFILE" >/dev/null \
+  || fail "labels size limit is not enforced while streaming"
+readonly_jobs=$(grep -c '^      contents: read$' "$WORKFLOW" || true)
+(( readonly_jobs == 5 )) || fail "only $readonly_jobs of the five read-only jobs declare permissions: contents: read"
+grep -F 'contents: write' "$WORKFLOW" >/dev/null || fail "release job lost its contents: write"
 pass "security and containment checks"

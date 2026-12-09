@@ -46,7 +46,9 @@ immutable copy. This is depth, not protection: the `String` that Compose's text 
 still the master copy of a typed passkey or PIN, it cannot be wiped, and it lives as long as the
 field holds it. The helper only stops the derivations from making the count of unwipeable copies
 worse, and keeps the malformed-input rule identical on both paths, so records and backup containers
-written by earlier releases still derive the same bytes.
+written by earlier releases still derive the same bytes. After copying the bytes out, the helper
+wipes the encoder's own intermediate buffer, so that second copy does not sit in the heap until the
+collector happens to reclaim it.
 
 Some boundaries unavoidably hold a `String`, and they are listed here rather than left to be
 rediscovered:
@@ -69,6 +71,10 @@ rediscovered:
 - **The request body.** `LocalRpc` serialises the request to JSON text and then to UTF-8 bytes, so
   the passkey also exists inside that body `String` and its byte array for the duration of the
   call.
+
+What the client reads back is bounded: an RPC cookie over 4 KiB is refused before it is read, and a
+response over 8 MiB is refused rather than buffered, so a wedged or replaced node on loopback cannot
+set how much memory the app spends per call.
 
 None of those copies can be wiped: a `String` is immutable and survives until the garbage
 collector reclaims it, and the request body is owned by the HTTP client. The mitigation is to keep
@@ -110,6 +116,9 @@ shares it deliberately:
 - The payload is `wallet.dat` plus the address book, and only those. `BackupManifest` walks the
   archive on restore and refuses any entry outside a three-name allowlist, so a crafted container
   cannot plant a file somewhere else in app storage.
+- Every entry is read against its size limit while it streams, not after it is buffered. A
+  `labels.json` past 1 MiB is refused before the extra bytes are held in memory, so a crafted
+  archive cannot decide how much a restore allocates.
 - Encryption is AES-GCM with a 128-bit tag. Format v2 derives the key with scrypt, which costs
   roughly 32 MiB of memory per guess on top of a 16-byte random salt; the legacy v1 path used
   PBKDF2-HMAC-SHA256 at 600k iterations and is still readable so existing backups do not brick.

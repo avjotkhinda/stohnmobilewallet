@@ -1,5 +1,6 @@
 package org.stohncoin.wallet.security
 
+import java.nio.ByteBuffer
 import java.nio.CharBuffer
 import java.nio.charset.CodingErrorAction
 
@@ -20,6 +21,24 @@ internal object Utf8Chars {
             .onMalformedInput(CodingErrorAction.REPLACE)
             .onUnmappableCharacter(CodingErrorAction.REPLACE)
             .encode(CharBuffer.wrap(chars))
-        return ByteArray(encoded.remaining()).also { encoded.get(it) }
+        return try {
+            ByteArray(encoded.remaining()).also { encoded.get(it) }
+        } finally {
+            wipe(encoded)
+        }
+    }
+
+    /**
+     * Clears the encoder's own buffer after its bytes are copied. The copy above is the one the
+     * caller wipes; this is the second copy the encoder makes for itself, which would otherwise
+     * hold the encoded PIN or passphrase in the heap until the collector happens to reclaim it.
+     */
+    private fun wipe(buffer: ByteBuffer) {
+        if (buffer.hasArray()) {
+            buffer.array().fill(0)
+        } else {
+            for (index in 0 until buffer.capacity()) buffer.put(index, 0)
+        }
+        buffer.clear()
     }
 }

@@ -11,6 +11,11 @@ jobs:
     # deliberate change. The PRoot bundle's patchelf is pinned by scripts/install-patchelf.sh
     # rather than taken from the image.
     runs-on: ubuntu-24.04
+    # Declared rather than inherited: a repository default that grants write would otherwise be
+    # the ceiling for every job that only reads the checkout and runs tools. `release` is the one
+    # job that asks for more, and asks for it explicitly.
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
@@ -138,6 +143,8 @@ jobs:
   metadata-minimal:
     name: Verification metadata is minimal and complete
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
@@ -170,6 +177,8 @@ jobs:
   release-smoke:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
@@ -442,6 +451,8 @@ jobs:
     if: needs.release.outputs.signed == 'true'
     needs: [build, release]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
@@ -498,6 +509,9 @@ jobs:
     if: needs.release.outputs.signed == 'true'
     needs: [release, reproducibility]
     runs-on: ubuntu-24.04
+    # Downloads the two artifacts through the runner's own token; nothing here needs write.
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
