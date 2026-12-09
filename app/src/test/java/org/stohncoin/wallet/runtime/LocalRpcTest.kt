@@ -39,6 +39,52 @@ class LocalRpcTest {
     }
 
     @Test
+    fun `rejects a malformed JSON response instead of returning it`() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            val body = "this is not json".toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val failure = runCatching {
+                LocalRpc(dataDir(), server.address.port).stringResult("getblockchaininfo")
+            }.exceptionOrNull()
+            org.junit.Assert.assertTrue(
+                "expected a JSON parse failure but got $failure",
+                failure is org.json.JSONException
+            )
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `times out instead of waiting forever on a slow response`() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            // Headers go out at once so the connect timeout is not the one that fires; the read
+            // timeout is, because the body never arrives within the five-second window.
+            exchange.sendResponseHeaders(200, 0)
+            Thread.sleep(6000)
+            exchange.responseBody.use { }
+        }
+        server.start()
+        try {
+            val failure = runCatching {
+                LocalRpc(dataDir(), server.address.port).stringResult("getblockchaininfo")
+            }.exceptionOrNull()
+            org.junit.Assert.assertTrue(
+                "expected a read timeout but got $failure",
+                failure is java.net.SocketTimeoutException
+            )
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun `refuses a response past the size cap instead of buffering it`() {
         val chunk = ByteArray(8192) { ' '.code.toByte() }
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
