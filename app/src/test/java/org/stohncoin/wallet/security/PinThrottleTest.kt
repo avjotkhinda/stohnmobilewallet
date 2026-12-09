@@ -148,6 +148,36 @@ class PinThrottleTest {
     }
 
     @Test
+    fun aRebootedBlockIsNotReArmedWhenUptimePassesTheOldAnchor() {
+        // Blocked after 20 seconds of uptime, for the base 30 second delay.
+        val anchor = 20_000L
+        var state = PinThrottle.State()
+        repeat(PinThrottle.FREE_ATTEMPTS) { state = PinThrottle.afterFailure(state, now, anchor) }
+        // AppAuthManager records the reboot the first time it sees the clock go backwards.
+        val stale = state.copy(elapsedStale = true)
+        val movedForward = now + 24L * 60L * 60L * 1_000L
+
+        assertEquals(PinThrottle.BASE_BACKOFF_MILLIS - 1L, PinThrottle.remainingMillis(stale, movedForward, 1L))
+        // At the old anchor the deadline must not be believed again: 20 seconds of uptime means
+        // 10 seconds left, not a fresh 30 second block.
+        assertEquals(10_000L, PinThrottle.remainingMillis(stale, movedForward, anchor))
+        assertEquals(5_000L, PinThrottle.remainingMillis(stale, movedForward, 25_000L))
+        assertEquals(0L, PinThrottle.remainingMillis(stale, movedForward, PinThrottle.BASE_BACKOFF_MILLIS))
+        assertFalse(PinThrottle.isBlocked(stale, movedForward, PinThrottle.BASE_BACKOFF_MILLIS))
+
+        // Never grows across the crossing, and never beyond the delay it recorded.
+        var previous = Long.MAX_VALUE
+        var uptimeSoFar = 0L
+        while (uptimeSoFar <= 60_000L) {
+            val remaining = PinThrottle.remainingMillis(stale, movedForward, uptimeSoFar)
+            assertTrue("remaining grew at uptime $uptimeSoFar", remaining <= previous)
+            assertTrue("remaining exceeded the delay at uptime $uptimeSoFar", remaining <= PinThrottle.BASE_BACKOFF_MILLIS)
+            previous = remaining
+            uptimeSoFar += 1_000L
+        }
+    }
+
+    @Test
     fun aRebootNeverHoldsTheBlockLongerThanTheDelayItRecorded() {
         val uptime = 600_000L
         var state = PinThrottle.State()

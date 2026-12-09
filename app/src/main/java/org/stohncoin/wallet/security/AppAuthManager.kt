@@ -41,6 +41,7 @@ object AppAuthManager {
     internal const val KEY_BLOCKED_UNTIL = "unlock_blocked_until"
     internal const val KEY_BLOCKED_UNTIL_ELAPSED = "unlock_blocked_until_elapsed"
     internal const val KEY_ELAPSED_ANCHOR = "unlock_elapsed_anchor"
+    internal const val KEY_ELAPSED_STALE = "unlock_elapsed_stale"
     internal const val KEY_LOCK_GRACE = "lock_grace_millis"
 
     const val MIN_PIN_LENGTH = 4
@@ -162,6 +163,7 @@ object AppAuthManager {
                 putLong(KEY_BLOCKED_UNTIL, 0L)
                 putLong(KEY_BLOCKED_UNTIL_ELAPSED, 0L)
                 putLong(KEY_ELAPSED_ANCHOR, 0L)
+                putBoolean(KEY_ELAPSED_STALE, false)
             }
         } finally {
             secret.fill('\u0000')
@@ -188,12 +190,23 @@ object AppAuthManager {
     ): PinVerdict = prefs(context)?.let { submitPin(it, pin, now, elapsedNow) } ?: PinVerdict.Unavailable
 
     internal fun submitPin(store: SharedPreferences, pin: String, now: Long, elapsedNow: Long = now): PinVerdict {
-        val state = PinThrottle.State(
+        val persisted = PinThrottle.State(
             failures = store.getInt(KEY_FAILURES, 0),
             blockedUntilWall = store.getLong(KEY_BLOCKED_UNTIL, 0L),
             blockedUntilElapsed = store.getLong(KEY_BLOCKED_UNTIL_ELAPSED, 0L),
-            elapsedAnchor = store.getLong(KEY_ELAPSED_ANCHOR, 0L)
+            elapsedAnchor = store.getLong(KEY_ELAPSED_ANCHOR, 0L),
+            elapsedStale = store.getBoolean(KEY_ELAPSED_STALE, false)
         )
+        // The first attempt after a reboot sees the elapsed clock behind the instant the block was
+        // set. Record that once: from then on the persisted elapsed deadline describes a previous
+        // boot, and trusting it again when uptime passes the old anchor would re-arm a block that
+        // has already been served.
+        val state = if (persisted.blockedUntilElapsed > 0L && !persisted.elapsedStale && elapsedNow < persisted.elapsedAnchor) {
+            store.edit { putBoolean(KEY_ELAPSED_STALE, true) }
+            persisted.copy(elapsedStale = true)
+        } else {
+            persisted
+        }
         if (PinThrottle.isBlocked(state, now, elapsedNow)) {
             return PinVerdict.Blocked(PinThrottle.remainingMillis(state, now, elapsedNow))
         }
@@ -207,6 +220,7 @@ object AppAuthManager {
                     putLong(KEY_BLOCKED_UNTIL, success.blockedUntilWall)
                     putLong(KEY_BLOCKED_UNTIL_ELAPSED, success.blockedUntilElapsed)
                     putLong(KEY_ELAPSED_ANCHOR, success.elapsedAnchor)
+                    putBoolean(KEY_ELAPSED_STALE, success.elapsedStale)
                     // A correct PIN is the moment a legacy unsalted digest can be replaced safely.
                     if (PinHasher.isLegacy(stored)) putString(KEY_UNLOCK_PIN, PinHasher.hash(secret))
                 }
@@ -221,6 +235,7 @@ object AppAuthManager {
             putLong(KEY_BLOCKED_UNTIL, next.blockedUntilWall)
             putLong(KEY_BLOCKED_UNTIL_ELAPSED, next.blockedUntilElapsed)
             putLong(KEY_ELAPSED_ANCHOR, next.elapsedAnchor)
+            putBoolean(KEY_ELAPSED_STALE, next.elapsedStale)
         }
         return if (PinThrottle.isBlocked(next, now, elapsedNow)) {
             PinVerdict.Blocked(PinThrottle.remainingMillis(next, now, elapsedNow))
@@ -242,6 +257,7 @@ object AppAuthManager {
             putLong(KEY_BLOCKED_UNTIL, 0L)
             putLong(KEY_BLOCKED_UNTIL_ELAPSED, 0L)
             putLong(KEY_ELAPSED_ANCHOR, 0L)
+            putBoolean(KEY_ELAPSED_STALE, false)
         }
     }
 

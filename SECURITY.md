@@ -18,9 +18,12 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   After a reboot the monotonic clock restarts, so the block is re-served from boot: uptime counts
   towards it regardless of what the wall clock says, which means rebooting and then moving the
   clock cannot cut a lockout short. The re-served block is capped at the delay the failure
-  recorded, so a clock moved backwards cannot stretch it either. The cost is that a reboot during
-  a block makes the user wait out that block again (at most 15 minutes). Biometric unlock cannot
-  be enabled unless a PIN backs it (clearing the PIN clears biometric too).
+  recorded, so a clock moved backwards cannot stretch it either. A reboot is recorded when it is
+  first seen, so the pre-reboot elapsed deadline is never trusted again - not even once today's
+  uptime passes the old anchor, which would otherwise re-arm the block part-way through being
+  served and make one reboot cost two lockouts. The cost is that a reboot during a block makes the
+  user wait out that block again (at most 15 minutes). Biometric unlock cannot be enabled unless a
+  PIN backs it (clearing the PIN clears biometric too).
 - The lock gates cold start and every return from background after a configurable grace period
   (immediately / 30 seconds by default / 2 minutes), so a pocketed phone re-locks while a short trip
   into the biometric prompt, scanner or file picker does not bounce the user back to the lock.

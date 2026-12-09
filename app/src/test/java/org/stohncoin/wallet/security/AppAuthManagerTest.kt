@@ -202,6 +202,30 @@ class AppAuthManagerTest {
     }
 
     @Test
+    fun `uptime passing the pre boot anchor does not re-arm a rebooted block`() {
+        AppAuthManager.setPin(store, "1234")
+        // Blocked after 20 seconds of uptime: 30 second delay, so the anchor is 20000.
+        repeat(PinThrottle.FREE_ATTEMPTS) { AppAuthManager.submitPin(store, "9999", NOW, 20_000L) }
+        assertFalse(store.getBoolean(AppAuthManager.KEY_ELAPSED_STALE, false))
+
+        // Reboot, then move the clock a day forward: the first attempt records the reboot.
+        val movedForward = NOW + 86_400_000L
+        assertTrue(AppAuthManager.submitPin(store, "1234", movedForward, 1L) is AppAuthManager.PinVerdict.Blocked)
+        assertTrue("the reboot must be recorded", store.getBoolean(AppAuthManager.KEY_ELAPSED_STALE, false))
+
+        // Past the old 20 s anchor, 25 s of uptime leaves 5 s; the stale deadline must not be
+        // believed again and hand out a fresh 30 s block.
+        assertEquals(
+            AppAuthManager.PinVerdict.Blocked(5_000L),
+            AppAuthManager.submitPin(store, "1234", movedForward, 25_000L)
+        )
+        assertEquals(
+            AppAuthManager.PinVerdict.Success,
+            AppAuthManager.submitPin(store, "1234", movedForward, PinThrottle.BASE_BACKOFF_MILLIS)
+        )
+    }
+
+    @Test
     fun `a rebooted elapsed clock serves the block again from boot`() {
         AppAuthManager.setPin(store, "1234")
         repeat(PinThrottle.FREE_ATTEMPTS) { AppAuthManager.submitPin(store, "9999", NOW, NOW) }
@@ -282,6 +306,7 @@ class AppAuthManagerTest {
         assertEquals("biometric_enabled", AppAuthManager.KEY_BIOMETRIC_ENABLED)
         assertEquals("unlock_failure_count", AppAuthManager.KEY_FAILURES)
         assertEquals("unlock_blocked_until", AppAuthManager.KEY_BLOCKED_UNTIL)
+        assertEquals("unlock_elapsed_stale", AppAuthManager.KEY_ELAPSED_STALE)
         assertEquals("lock_grace_millis", AppAuthManager.KEY_LOCK_GRACE)
     }
 
