@@ -13,7 +13,7 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
 - App lock: the PIN is stored only as a salted PBKDF2-HMAC-SHA256 verifier (210k iterations, 16-byte
   random salt) inside `EncryptedSharedPreferences`; the old unsalted digest is still accepted but is
   rewritten on the first correct entry. Failed attempts are throttled with an exponential backoff
-  after five failures, persisted across restarts, and measured against the monotonic clock as well
+  after eight failures, persisted across restarts, and measured against the monotonic clock as well
   as the wall clock, so winding the device clock forward or backward does not shorten a lockout.
   After a reboot the monotonic clock restarts, so the block is re-served from boot: uptime counts
   towards it regardless of what the wall clock says, which means rebooting and then moving the
@@ -22,8 +22,9 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   first seen, so the pre-reboot elapsed deadline is never trusted again - not even once today's
   uptime passes the old anchor, which would otherwise re-arm the block part-way through being
   served and make one reboot cost two lockouts. The cost is that a reboot during a block makes the
-  user wait out that block again (at most 15 minutes). Biometric unlock cannot be enabled unless a
-  PIN backs it (clearing the PIN clears biometric too).
+  user wait out that block again (at most one hour). The delays start at one minute and double to
+  a one-hour cap; `docs/APP_LOCK_DEVICE_MATRIX.md` records the review those values come from.
+  Biometric unlock cannot be enabled unless a PIN backs it (clearing the PIN clears biometric too).
 - The lock gates cold start and every return from background after a configurable grace period
   (immediately / 30 seconds by default / 2 minutes), so a pocketed phone re-locks while a short trip
   into the biometric prompt, scanner or file picker does not bounce the user back to the lock.
@@ -95,9 +96,9 @@ home to. The supported responses are local:
   Clear storage) or uninstall the app, then restore the encrypted backup with the backup
   passphrase. The PIN protects local access only; it is not a wallet passphrase and it cannot
   recover funds.
-- **Lost or stolen device:** the throttle allows five free attempts and then caps an attacker at
-  roughly four attempts per hour, so a 4-digit PIN is months of continuous effort and a 6-digit one
-  is out of reach. The verifier itself lives in `EncryptedSharedPreferences` under an Android
+- **Lost or stolen device:** the throttle allows eight free attempts and then caps an attacker at
+  one attempt per hour, so a 4-digit PIN is over a year of continuous effort and a 6-digit one is
+  out of reach. The verifier itself lives in `EncryptedSharedPreferences` under an Android
   Keystore key, so copying the preference file off a non-rooted device yields nothing usable.
   Re-importing the backup from a fresh install is the recovery path; consider the device's own
   remote-wipe facility for the hardware.
@@ -119,13 +120,22 @@ shares it deliberately:
 - Every entry is read against its size limit while it streams, not after it is buffered. A
   `labels.json` past 1 MiB is refused before the extra bytes are held in memory, so a crafted
   archive cannot decide how much a restore allocates.
-- Encryption is AES-GCM with a 128-bit tag. Format v2 derives the key with scrypt, which costs
-  roughly 32 MiB of memory per guess on top of a 16-byte random salt; the legacy v1 path used
-  PBKDF2-HMAC-SHA256 at 600k iterations and is still readable so existing backups do not brick.
-- A v2 header names its own KDF parameters, so they are hostile input. Only the single profile this
-  app writes (N=2^15, r=8, p=1) is accepted, and `Scrypt` refuses any parameter set above a 64 MiB
-  budget before allocating, so a crafted backup cannot choose the work a restore does before the
-  passphrase is checked.
+- Encryption is AES-GCM with a 128-bit tag. Format v3 derives the key with scrypt at N=2^16, so
+  each guess costs 64 MiB of memory on top of a 16-byte random salt. Format v2 (32 MiB, N=2^15)
+  stays readable so backups from the previous release keep restoring, and the legacy v1 path
+  (PBKDF2-HMAC-SHA256, 600k iterations) stays readable too so no backup is bricked.
+- Migration is explicit rather than silent, and it is reachable: `BackupCrypto.containerVersion`
+  reads the format without the passphrase and `needsMigration` says whether a file is older than
+  v3. Test Backup reports the format of the file it just checked, and for an older file it offers
+  **Save Upgraded Copy**, which calls `WalletBackupVerifier.upgrade` → `BackupCrypto.migrateToLatest`:
+  the checked file is re-encrypted under the same passphrase as v3 and written where the user
+  chooses, while the file they picked is left unchanged. A wrong passphrase fails before the new
+  file is touched. Every export the app makes is already v3, so a re-export also upgrades the cost.
+- A chunked header names its own KDF parameters, so they are hostile input. Only the profile of the
+  container's own version is accepted (v3: N=2^16; v2: N=2^15; r=8, p=1 in both), the magic and the
+  version byte must agree, and `Scrypt` refuses any parameter set above a 128 MiB budget before
+  allocating, so a crafted backup cannot choose the work a restore does before the passphrase is
+  checked.
 - The stream is chunked, each chunk bound to the header and its own index as additional
   authenticated data, and the file ends with an explicit terminal chunk. Truncating or reordering
   a container therefore fails authentication rather than yielding a shorter wallet.
@@ -143,8 +153,12 @@ The controls above describe what the source does, not what has been proven. The 
 
 - No independent security review, and no on-device validation of the runtime, backup or app lock.
 - Legacy unsalted PIN verifiers are still readable for compatibility; a controlled migration deadline is planned (see `docs/ROADMAP.md`).
-- App lock uses five free attempts then exponential backoff capped at fifteen minutes; those values are pinned by `PinThrottle` tests and are not raised without a device-matrix review.
-- Backup scrypt uses N=2^15 (32 MiB) in v2; raising it to N=2^16 (64 MiB) needs a v3 container format while keeping v2 readable, and is tracked as the next hardening step.
+- App lock uses eight free attempts then exponential backoff from one minute capped at one hour.
+  Those values were raised after the review in `docs/APP_LOCK_DEVICE_MATRIX.md`, and they are
+  pinned by `PinThrottle` tests. That review is a review of the matrix and of the code against it,
+  not a run of it: the two-device matrix in `docs/ROADMAP.md` is still open, so the one-hour wait
+  and the block behaviour after a reboot have not been measured on hardware.
+- Backup scrypt uses N=2^16 (64 MiB) in v3, and a v2 container keeps its 32 MiB cost until it is migrated. The 64 MiB derivation is the largest allocation the app makes, and its cost on a low-memory phone has not been measured, because no device is available here.
 - No instrumented or device tests, so unlock, send and restore are exercised only by unit tests
   against fakes.
 - The runtime update path (`RuntimeManifestTransport` plus `SignedRuntimeManifest`) is live:

@@ -389,7 +389,8 @@ fun BackupPage(
     onPasswordChange: (String) -> Unit,
     onExport: () -> Unit,
     onRestore: () -> Unit,
-    onVerify: () -> Unit
+    onVerify: () -> Unit,
+    onUpgrade: () -> Unit
 ) {
     LazyColumn(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Text("Backup Wallet", fontSize = 25.sp, fontWeight = FontWeight.Bold); Text("Export or restore an encrypted wallet backup", color = DarkMuted, fontSize = 12.sp) }
@@ -469,8 +470,34 @@ fun BackupPage(
                         } else {
                             Text("No wallet details recorded: this backup predates them.", color = DarkMuted, fontSize = 11.sp)
                         }
+                        Text(
+                            if (v.needsUpgrade) {
+                                "Backup format v${v.containerVersion}: an older app wrote this file. It still restores, but a guess against it is cheaper than it should be."
+                            } else {
+                                "Backup format v${v.containerVersion} (current) · 64 MiB per guess."
+                            },
+                            color = if (v.needsUpgrade) Color(0xFFE9B455) else DarkMuted,
+                            fontSize = 11.sp
+                        )
                         v.notes.forEach { note ->
                             Text(note, color = Color(0xFFE9B455), fontSize = 11.sp)
+                        }
+                        if (v.needsUpgrade) {
+                            OutlinedButton(
+                                onClick = onUpgrade,
+                                enabled = password.length >= 8,
+                                modifier = Modifier.fillMaxWidth().height(46.dp),
+                                shape = RoundedCornerShape(15.dp)
+                            ) {
+                                Icon(Icons.Default.FileDownload, null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Save Upgraded Copy")
+                            }
+                            Text(
+                                "Writes a new file under the same password with the current format. The file you picked is not changed.",
+                                color = DarkMuted,
+                                fontSize = 10.sp
+                            )
                         }
                         Text("This backup is good. Restore it only after a real loss.", color = DarkMuted, fontSize = 10.sp)
                     }

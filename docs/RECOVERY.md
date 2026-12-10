@@ -2,7 +2,8 @@
 
 ## Backup container format
 
-The wallet backup is an encrypted container stored at `filesDir/backup/`. Two versions exist:
+The wallet backup is an encrypted container stored at `filesDir/backup/`. Three versions exist.
+Every export writes the current one; the older two still restore.
 
 ### Version 1 (`STOHN-BACKUP-1`)
 
@@ -13,15 +14,36 @@ The wallet backup is an encrypted container stored at `filesDir/backup/`. Two ve
   - `labels.json` (address‑book labels, included since M2)
   - `MANIFEST.sha256` (first line: `app_version wallet_name creation_height checksum`)
 
-### Version 2 (`STOHN-BACKUP-2`) — current
+### Version 2 (`STOHN-BACKUP-2`) — readable, no longer written
 
-- KDF: scrypt N=2^15/r=8 (RFC 7914 vectors), 1 MiB AES‑256‑GCM chunks
+- KDF: scrypt N=2^15/r=8 (RFC 7914 vectors, 32 MiB per guess), 1 MiB AES‑256‑GCM chunks
 - AAD per chunk: header || chunk-index || chunk-length
 - Terminal chunk authenticates trailing data (truncation‑resistant)
 - Payload structure:
-  - Header: `magic` + `version` (2) + `salt_len` + `kdf_id` + `params`
+  - Header: `magic` + `version` (2) + `kdf_id` + `logN` + `r` + `p` + `salt_len` + `salt`
   - Chunks: `length||ciphertext||tag` (AAD = header||index||length)
   - `MANIFEST.sha256` (same format as v1)
+
+### Version 3 (`STOHN-BACKUP-3`) — current
+
+- Same layout as v2, with two changes: the magic says `-3`, and the KDF cost is scrypt N=2^16/r=8,
+  which costs 64 MiB per guess instead of 32 MiB
+- A v3 file must name the v3 cost; a v2 file must name the v2 cost. A version byte that disagrees
+  with the magic is refused
+- The rest is unchanged: 1 MiB AES‑256‑GCM chunks, per-chunk AAD, terminal chunk, `MANIFEST.sha256`
+
+### Migrating an older backup
+
+A v2 (or v1) backup restores as it is. To raise it to the v3 cost without changing the passphrase:
+
+1. Open **Settings → Backup**, enter the backup password and tap **Test Backup**.
+2. Pick the older file. The result shows its format: v2 (or v1) instead of v3.
+3. Tap **Save Upgraded Copy** and choose where the new file goes.
+
+The upgrade uses `BackupCrypto.migrateToLatest`: it checks the format with `containerVersion`,
+decrypts to a temporary file and re-encrypts as v3 under the same password. A wrong password leaves
+the new file unwritten, and the file you picked is never changed - delete the old copy yourself once
+the upgraded one is stored. Every new export is already v3, so exporting again also migrates.
 
 ## Creating a backup
 
@@ -103,6 +125,7 @@ The recovery writes its outcome as one line in the node diagnostics log (**Setti
 
 ## Known limitations
 
-- Pre‑v2 backups (v1) still restore, but they lack the chunked‑AEAD authenticity of `STOHN-BACKUP-2`.
+- v1 and v2 backups still restore. A v2 file keeps the 32 MiB KDF cost until it is migrated; a v1
+  file lacks the chunked‑AEAD authenticity of `STOHN-BACKUP-2` and later.
 - The PIN is required to both create and verify a backup. If the PIN is forgotten, there is no backdoor — the backup is unrecoverable without the PIN.
 - Restore does NOT require the node to be running; it works offline. If the node IS running, `CoreWalletMigration.inspect` provides an extra validity check.

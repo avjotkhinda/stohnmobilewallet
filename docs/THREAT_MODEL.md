@@ -8,7 +8,7 @@
 | **Keystore PIN verifier** | High | Salted PBKDF2-HMAC-SHA256 with ≥200k iterations; brute-force is infeasible on unmodified hardware. The verifier never leaves Keystore; only the verification result is returned. |
 | **Runtime backend (PRoot / native)** | Medium | The PRoot binary and all supporting `.so` files are hash-pinned in `RuntimeManifest`. A hash mismatch is a hard failure. However, PRoot runs with the same UID as the app; a root device can intercept its I/O. |
 | **Network/RPC** | Low | RPC traffic travels over loopback only. The cookie-based auth scheme prevents unauthorized access, but a kernel-level network attacker on the same host could potentially intercept. |
-| **Backup container** | Medium | AES-GCM (or Argon2id/scrypt for v2) encrypted; the encryption key derives from the user's PIN via PBKDF2/SKLearn. Backup container format is versioned (`STOHN-BACKUP-1` / `STOHN-BACKUP-2`). Truncation and trailing-data authentication are enforced in `BackupVerifier`. |
+| **Backup container** | Medium | AES-GCM encrypted; the encryption key derives from the user's backup passphrase with scrypt (N=2^16, 64 MiB per guess, in v3; N=2^15 in the readable v2, PBKDF2 600k in the readable v1). The format is versioned (`STOHN-BACKUP-1` / `-2` / `-3`), and a header may only name the cost of its own version. Truncation and trailing-data authentication are enforced in `BackupVerifier`. |
 | **Signing key** | Offline | Release signing keys are never stored on the device. They exist only in the CI environment and are never checked into version control. |
 
 ## Attack surface summary

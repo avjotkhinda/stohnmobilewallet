@@ -89,10 +89,19 @@ data class BackupVerification(
     val creationHeight: Long? = null,
     val appVersion: String? = null,
     /** Differences between this backup and this device, e.g. a different wallet or app version. */
-    val notes: List<String> = emptyList()
+    val notes: List<String> = emptyList(),
+    /** Container format of the checked file: 1, 2 or 3. See [BackupCrypto.containerVersion]. */
+    val containerVersion: Int = 3
 ) {
     /** True only when Core itself read the unpacked wallet; false means the structure alone was checked. */
     val coreChecked: Boolean get() = walletFormat != null
+
+    /**
+     * True when an older app wrote this file, so it can be re-encrypted under the current cost with
+     * [WalletBackupVerifier.upgrade]. Saying so is the point: a v2 backup still restores, it just
+     * costs a guess 32 MiB instead of 64 MiB.
+     */
+    val needsUpgrade: Boolean get() = containerVersion < 3
 
     /** One line for a toast or card: which wallet, from when, made by which build. */
     val summary: String? = when {
@@ -113,6 +122,9 @@ class WalletBackupVerifier(private val context: Context, private val runtime: Ru
     suspend fun verify(input: File, password: CharArray): BackupVerification = withContext(Dispatchers.IO) {
         require(input.isFile) { "Backup file does not exist" }
         require(input.length() <= MAX_CONTAINER_BYTES) { "Backup file exceeds safety limit" }
+        // Read the format before decrypting: it costs one header read and lets the report say that
+        // an older file can be upgraded, without holding anything up if it cannot be read.
+        val containerVersion = BackupCrypto.containerVersion(input)
         val workspace = File(context.cacheDir, "backup-verify")
         try {
             workspace.deleteRecursively()
@@ -139,10 +151,33 @@ class WalletBackupVerifier(private val context: Context, private val runtime: Ru
                 walletEncrypted = report.walletEncrypted,
                 walletName = report.walletName,
                 creationHeight = report.creationHeight,
-                appVersion = report.appVersion
+                appVersion = report.appVersion,
+                containerVersion = containerVersion
             )
         } finally {
             workspace.deleteRecursively()
+        }
+    }
+
+    /**
+     * Rewrites [input], an older backup, as a current container at [output].
+     *
+     * This is what makes the migration reachable from the app: Test Backup already has the file in
+     * cache and the password in hand, so the user only chooses where the upgraded copy goes. The
+     * original is left untouched, and an already-current container is refused so the caller can say
+     * there is nothing to do instead of writing a pointless second copy.
+     *
+     * Returns the container version of [output], so a caller can report what it produced.
+     */
+    suspend fun upgrade(input: File, output: File, password: CharArray): Int = withContext(Dispatchers.IO) {
+        require(input.isFile) { "Backup file does not exist" }
+        require(password.isNotEmpty()) { "Backup password is required" }
+        require(input.length() <= MAX_CONTAINER_BYTES) { "Backup file exceeds safety limit" }
+        try {
+            BackupCrypto.migrateToLatest(input, output, password)
+            BackupCrypto.containerVersion(output)
+        } finally {
+            password.fill('\u0000')
         }
     }
 

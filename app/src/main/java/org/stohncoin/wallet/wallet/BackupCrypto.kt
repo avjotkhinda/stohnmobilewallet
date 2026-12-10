@@ -18,9 +18,9 @@ import javax.crypto.spec.SecretKeySpec
 /**
  * Password-encrypted backup container. Plain wallet snapshots never leave this boundary.
  *
- * Container v2 (what [encrypt] writes):
+ * Container v3 (what [encrypt] writes):
  * ```
- * magic "STOHN-BACKUP-2" | version | kdf | logN | r | p | saltLen | salt | noncePrefix | chunkSize | plaintextLength
+ * magic "STOHN-BACKUP-3" | version | kdf | logN | r | p | saltLen | salt | noncePrefix | chunkSize | plaintextLength
  * chunk i        : AES-GCM(key, nonce = noncePrefix|i, plaintext = chunk, aad = header|i|0|len)
  * terminal chunk : AES-GCM(key, nonce = noncePrefix|n, plaintext = empty, aad = header|n|1|0)
  * ```
@@ -29,16 +29,21 @@ import javax.crypto.spec.SecretKeySpec
  * decrypt. The terminal chunk authenticates the header even for an empty payload and makes
  * "nothing follows the last chunk" a verified fact.
  *
- * The key comes from scrypt ([Scrypt]) instead of PBKDF2, so each guess also costs 32 MiB.
+ * The key comes from scrypt ([Scrypt]) instead of PBKDF2, so each guess also costs 64 MiB.
  *
- * Container v1 stays readable through [decrypt] so backups from earlier releases keep restoring:
+ * Container v2 is the same layout with the magic `STOHN-BACKUP-2` and a work factor of 32 MiB.
+ * It stays readable through [decrypt] so backups from the previous release keep restoring, and
+ * [migrateToLatest] re-encrypts one under the current cost. Container v1 stays readable too:
  * PBKDF2-HMAC-SHA256 (600k iterations) and one AES-GCM stream.
  */
 object BackupCrypto {
     private val MAGIC_V1 = "STOHN-BACKUP-1".toByteArray(Charsets.US_ASCII)
     private val MAGIC_V2 = "STOHN-BACKUP-2".toByteArray(Charsets.US_ASCII)
+    private val MAGIC_V3 = "STOHN-BACKUP-3".toByteArray(Charsets.US_ASCII)
 
+    private const val VERSION_V1 = 1
     private const val VERSION_V2 = 2
+    private const val VERSION_V3 = 3
     private const val KDF_SCRYPT = 1
     private const val SALT_BYTES = 16
     private const val NONCE_PREFIX_BYTES = 8
@@ -48,9 +53,16 @@ object BackupCrypto {
     private const val TAG_BITS = 128
     private const val TAG_BYTES = 16
 
-    /** scrypt N = 2^15, r = 8 costs 32 MiB per guess: hostile to attackers, affordable on a phone. */
-    // LOG_N/SCRYPT_R/SCRYPT_P are also the only parameters accepted on restore; see decryptV2.
-    private const val LOG_N = 15
+    /**
+     * scrypt N = 2^16, r = 8 costs 64 MiB per guess: twice the work of a v2 guess, and still
+     * affordable on a phone because the cost is memory it already has to touch.
+     */
+    private const val LOG_N_V3 = 16
+
+    /** The work factor every container v2 wrote. Read-only now, never written again. */
+    private const val LOG_N_V2 = 15
+
+    // The block size and parallelism of both profiles; only the memory cost differs between them.
     private const val SCRYPT_R = 8
     private const val SCRYPT_P = 1
 
@@ -60,10 +72,13 @@ object BackupCrypto {
     private const val MAX_CHUNK_BYTES = 4 * 1024 * 1024
 
     /** magic + version + kdf + logN + r + p + saltLen + salt + noncePrefix + chunkSize + length. */
-    private val HEADER_V2_BYTES = MAGIC_V2.size + 1 + 1 + 1 + 1 + 1 + 1 + SALT_BYTES +
+    private val HEADER_CHUNKED_BYTES = MAGIC_V3.size + 1 + 1 + 1 + 1 + 1 + 1 + SALT_BYTES +
         NONCE_PREFIX_BYTES + 4 + 8
 
-    /** Writes a v2 container atomically; a failed export never leaves a partial file in place. */
+    /** Default cap on how much a restore may write; callers pass their own in the app. */
+    private const val DEFAULT_MAX_OUTPUT_BYTES = 600L * 1024 * 1024
+
+    /** Writes a v3 container atomically; a failed export never leaves a partial file in place. */
     fun encrypt(input: File, output: File, password: CharArray) {
         require(password.isNotEmpty()) { "Backup password must not be empty" }
         require(input.isFile) { "Backup input does not exist" }
@@ -71,8 +86,8 @@ object BackupCrypto {
         val length = input.length()
         val salt = ByteArray(SALT_BYTES).also(SecureRandom()::nextBytes)
         val noncePrefix = ByteArray(NONCE_PREFIX_BYTES).also(SecureRandom()::nextBytes)
-        val header = headerV2(salt, noncePrefix, CHUNK_BYTES, length)
-        val key = Scrypt.derive(password, salt, 1 shl LOG_N, SCRYPT_R, SCRYPT_P, KEY_BYTES)
+        val header = headerChunked(MAGIC_V3, VERSION_V3, LOG_N_V3, salt, noncePrefix, CHUNK_BYTES, length)
+        val key = Scrypt.derive(password, salt, 1 shl LOG_N_V3, SCRYPT_R, SCRYPT_P, KEY_BYTES)
         val temp = File(output.parentFile ?: File("."), ".${output.name}.${java.util.UUID.randomUUID()}.part")
         try {
             temp.parentFile?.mkdirs()
@@ -100,7 +115,12 @@ object BackupCrypto {
     }
 
     /** Decrypts atomically: authentication failure can never leave plaintext at the requested path. */
-    fun decrypt(input: File, output: File, password: CharArray, maxOutputBytes: Long = 600L * 1024 * 1024) {
+    fun decrypt(
+        input: File,
+        output: File,
+        password: CharArray,
+        maxOutputBytes: Long = DEFAULT_MAX_OUTPUT_BYTES
+    ) {
         require(password.isNotEmpty()) { "Backup password must not be empty" }
         require(input.isFile) { "Backup input does not exist" }
         require(input.canonicalFile != output.canonicalFile) { "Backup input and output must differ" }
@@ -110,7 +130,10 @@ object BackupCrypto {
             DataInputStream(FileInputStream(input)).use { raw ->
                 val magic = ByteArray(MAGIC_V1.size).also(raw::readFully)
                 when {
-                    magic.contentEquals(MAGIC_V2) -> decryptV2(raw, password, temp, maxOutputBytes)
+                    magic.contentEquals(MAGIC_V3) ->
+                        decryptChunked(raw, magic, password, temp, maxOutputBytes, VERSION_V3, LOG_N_V3)
+                    magic.contentEquals(MAGIC_V2) ->
+                        decryptChunked(raw, magic, password, temp, maxOutputBytes, VERSION_V2, LOG_N_V2)
                     magic.contentEquals(MAGIC_V1) -> decryptV1(raw, password, temp, maxOutputBytes)
                     else -> error("Invalid Stohn backup")
                 }
@@ -121,24 +144,82 @@ object BackupCrypto {
         }
     }
 
-    private fun decryptV2(raw: DataInputStream, password: CharArray, target: File, maxOutputBytes: Long) {
+    /**
+     * The container format of [input]: 1, 2 or 3. Only the 14-byte magic is read, so this is cheap
+     * and works without the passphrase. A file that is not a Stohn backup is refused.
+     */
+    fun containerVersion(input: File): Int {
+        require(input.isFile) { "Backup input does not exist" }
+        DataInputStream(FileInputStream(input)).use { raw ->
+            val magic = ByteArray(MAGIC_V1.size).also(raw::readFully)
+            return when {
+                magic.contentEquals(MAGIC_V3) -> VERSION_V3
+                magic.contentEquals(MAGIC_V2) -> VERSION_V2
+                magic.contentEquals(MAGIC_V1) -> VERSION_V1
+                else -> error("Invalid Stohn backup")
+            }
+        }
+    }
+
+    /** True when [input] can be opened but is not yet written under the current KDF cost. */
+    fun needsMigration(input: File): Boolean = containerVersion(input) < VERSION_V3
+
+    /**
+     * Rewrites an older container as a v3 container, so a backup taken by an earlier release gets
+     * the higher scrypt cost without the user picking a new passphrase.
+     *
+     * The input is decrypted to a temporary file beside [output] and encrypted again under the same
+     * passphrase. A wrong passphrase or a damaged file fails before [output] is touched, and the
+     * temporary plaintext is deleted on every path. A container that is already v3 is refused: the
+     * caller can treat that as "nothing to do".
+     */
+    fun migrateToLatest(
+        input: File,
+        output: File,
+        password: CharArray,
+        maxOutputBytes: Long = DEFAULT_MAX_OUTPUT_BYTES
+    ) {
+        require(password.isNotEmpty()) { "Backup password must not be empty" }
+        require(input.isFile) { "Backup input does not exist" }
+        require(input.canonicalFile != output.canonicalFile) { "Backup input and output must differ" }
+        require(maxOutputBytes > 0L) { "Backup output limit must be positive" }
+        require(containerVersion(input) < VERSION_V3) { "Backup is already the newest container format" }
+        val plaintext = File(output.parentFile ?: File("."), ".${output.name}.${java.util.UUID.randomUUID()}.migrate")
+        try {
+            decrypt(input, plaintext, password, maxOutputBytes)
+            encrypt(plaintext, output, password)
+        } finally {
+            if (plaintext.exists()) plaintext.delete()
+        }
+    }
+
+    private fun decryptChunked(
+        raw: DataInputStream,
+        magic: ByteArray,
+        password: CharArray,
+        target: File,
+        maxOutputBytes: Long,
+        expectedVersion: Int,
+        acceptedLogN: Int
+    ) {
         // The AAD has to be byte-identical to what was written, so the header is re-read verbatim
         // and only then parsed.
-        val rest = ByteArray(HEADER_V2_BYTES - MAGIC_V2.size).also(raw::readFully)
-        val header = MAGIC_V2 + rest
+        val rest = ByteArray(HEADER_CHUNKED_BYTES - magic.size).also(raw::readFully)
+        val header = magic + rest
         val fields = ByteBuffer.wrap(rest)
         val version = fields.get().toInt() and 0xFF
-        require(version == VERSION_V2) { "Unsupported Stohn backup version $version" }
+        require(version == expectedVersion) { "Unsupported Stohn backup version $version" }
         val kdf = fields.get().toInt() and 0xFF
         require(kdf == KDF_SCRYPT) { "Unsupported Stohn backup key derivation" }
         val logN = fields.get().toInt() and 0xFF
         val r = fields.get().toInt() and 0xFF
         val p = fields.get().toInt() and 0xFF
         // The header names its own work factor, so it is attacker input. Only the profile this app
-        // writes is accepted: a permissive range let a crafted file ask for 512 MiB (logN 18, r 16)
-        // and derive a key with it before the passphrase was ever checked. No release has written
-        // anything else, so refusing every other profile costs no compatibility.
-        require(logN == LOG_N && r == SCRYPT_R && p == SCRYPT_P) { "Invalid backup KDF parameters" }
+        // writes for this container version is accepted: a permissive range let a crafted file ask
+        // for 512 MiB (logN 18, r 16) and derive a key with it before the passphrase was ever
+        // checked. A v2 file must still name the v2 cost and a v3 file the v3 cost, so neither
+        // version can be relabelled to make a guess cheaper or a restore heavier than it should be.
+        require(logN == acceptedLogN && r == SCRYPT_R && p == SCRYPT_P) { "Invalid backup KDF parameters" }
         val saltLength = fields.get().toInt() and 0xFF
         require(saltLength == SALT_BYTES) { "Invalid backup salt length" }
         val salt = ByteArray(saltLength).also { fields.get(it) }
@@ -200,12 +281,20 @@ object BackupCrypto {
         }
     }
 
-    private fun headerV2(salt: ByteArray, noncePrefix: ByteArray, chunkBytes: Int, length: Long): ByteArray =
-        ByteBuffer.allocate(HEADER_V2_BYTES)
-            .put(MAGIC_V2)
-            .put(VERSION_V2.toByte())
+    private fun headerChunked(
+        magic: ByteArray,
+        version: Int,
+        logN: Int,
+        salt: ByteArray,
+        noncePrefix: ByteArray,
+        chunkBytes: Int,
+        length: Long
+    ): ByteArray =
+        ByteBuffer.allocate(HEADER_CHUNKED_BYTES)
+            .put(magic)
+            .put(version.toByte())
             .put(KDF_SCRYPT.toByte())
-            .put(LOG_N.toByte())
+            .put(logN.toByte())
             .put(SCRYPT_R.toByte())
             .put(SCRYPT_P.toByte())
             .put(SALT_BYTES.toByte())

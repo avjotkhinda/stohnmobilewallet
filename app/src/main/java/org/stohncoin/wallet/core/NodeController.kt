@@ -515,6 +515,13 @@ class NodeController private constructor(context: Context) : SendGateway {
      * Test-restore: proves a backup decrypts and holds a wallet Core can open, without touching
      * the live wallet or loading anything. Safe to run before a real restore.
      */
+    /**
+     * Writes an older backup under the current container cost. The wallet itself is not touched:
+     * this re-encrypts the file the user picked and never loads or replaces anything.
+     */
+    suspend fun upgradeWalletBackup(input: File, output: File, password: CharArray): Int =
+        walletMutex.withLock { WalletBackupVerifier(appContext, backend).upgrade(input, output, password) }
+
     suspend fun verifyWalletBackup(input: File, password: CharArray): BackupVerification =
         walletMutex.withLock {
             val verification = WalletBackupVerifier(appContext, backend).verify(input, password)

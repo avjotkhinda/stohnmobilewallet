@@ -9,7 +9,8 @@ import org.stohncoin.wallet.security.Utf8Chars
  *
  * The point of scrypt over PBKDF2 is memory hardness: an attacker with a GPU can run PBKDF2
  * iterations cheaply, but each scrypt guess must also fill 128 * N * r bytes, which is why the
- * backup container uses N = 2^15, r = 8 (32 MiB per guess).
+ * backup container uses N = 2^16, r = 8 (64 MiB per guess) from container v3, and N = 2^15 for the
+ * v2 containers that stay readable.
  *
  * [derive] takes the passphrase as a caller-owned `CharArray` and encodes it to UTF-8 bytes without
  * a `String` detour. That is depth, not protection: Compose hands the backup screen a `String` that
@@ -25,10 +26,10 @@ object Scrypt {
 
     /**
      * Hard ceiling on the ROMix array (128 * N * r bytes), checked before a byte is allocated.
-     * The production profile uses 32 MiB, so the budget leaves room for a legitimate future bump
+     * The production profile uses 64 MiB, so the budget leaves room for a legitimate future bump
      * while making a hostile parameter set fail instead of exhausting the heap.
      */
-    private const val MAX_MEMORY_BYTES = 64L * 1024 * 1024
+    private const val MAX_MEMORY_BYTES = 128L * 1024 * 1024
 
     /**
      * Derives [length] bytes from [password] and [salt]. [n] must be a power of two above 2.

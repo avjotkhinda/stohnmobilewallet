@@ -7,6 +7,10 @@ package org.stohncoin.wallet.security
  * attempts for a doubling backoff starting at [BASE_BACKOFF_MILLIS] and capped at
  * [MAX_BACKOFF_MILLIS]. A single success clears the counter.
  *
+ * The three values are a security decision and are pinned by `PinThrottleTest`. They were last
+ * raised after the device-matrix review in `docs/APP_LOCK_DEVICE_MATRIX.md`, which explains each
+ * number and what the on-device matrix still has to prove.
+ *
  * Kept as a pure state machine so the policy can be unit-tested and persisted verbatim.
  *
  * A block is recorded against two clocks. The wall clock survives a reboot but can be moved by
@@ -28,9 +32,9 @@ package org.stohncoin.wallet.security
  * block is measured from uptime until it runs out, so one reboot costs one block, not two.
  */
 object PinThrottle {
-    const val FREE_ATTEMPTS = 5
-    const val BASE_BACKOFF_MILLIS = 30_000L
-    const val MAX_BACKOFF_MILLIS = 15L * 60_000L
+    const val FREE_ATTEMPTS = 8
+    const val BASE_BACKOFF_MILLIS = 60_000L
+    const val MAX_BACKOFF_MILLIS = 60L * 60_000L
 
     data class State(
         val failures: Int = 0,

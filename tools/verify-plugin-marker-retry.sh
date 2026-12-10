@@ -8,13 +8,13 @@ set -euo pipefail
 # nothing, a Plugin Portal blip reddens the metadata job again, and nothing in the tree notices -
 # the two lists still agree with each other, and no test reads a Gradle message.
 #
-# The fixture below is copied verbatim from the two runs that reddened that job, both on Gradle 9.6.0:
-#   * run 47542748549, 16:34:28 - the Kotlin Compose marker, before the pluginManagement mirror
-#   * run 47544428997, 16:52:10 - detekt's marker, after the mirror was added
+# The fixture below is copied verbatim from two red metadata jobs, both on Gradle 9.9.3:
+#   * a local Gradle 9.9.3 run with the compose plugin pointed at a nonexistent version
+#   * a local Gradle 9.9.3 run with the detekt plugin pointed at a nonexistent version
 # The fixture is tied to the wrapper's Gradle version on purpose: a fixture checked against an older
 # distribution says nothing about the messages the new one prints, so an upgrade fails here until
 # the wording is captured again from a real red metadata job.
-recorded_gradle=${PLUGIN_MARKER_RECORDED_GRADLE:-9.6.0}
+recorded_gradle=${PLUGIN_MARKER_RECORDED_GRADLE:-9.9.3}
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
@@ -41,13 +41,14 @@ negative="$work/negative.txt"
 
 cat > "$fixture" <<'EOF'
 * What went wrong:
-Plugin [id: 'org.jetbrains.kotlin.plugin.compose', version: '2.3.21', apply: false] was not found in any of the following sources:
+Plugin [id: 'org.jetbrains.kotlin.plugin.compose', version: '2.4.21', apply: false] was not found in any of the following sources:
 
 - Gradle Core Plugins (plugin is not in 'org.gradle' namespace)
 - Included Builds (No included builds contain this plugin)
-- Plugin Repositories (could not resolve plugin artifact 'org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:2.3.21')
+- Plugin Repositories (could not resolve plugin artifact 'org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:2.4.21')
   Searched in the following repositories:
     Google
+    maven(https://maven-central.storage-download.googleapis.com/maven2)
     MavenRepo
     Gradle Central Plugin Repository
 

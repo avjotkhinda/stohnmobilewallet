@@ -135,6 +135,41 @@ class WalletBackupVerifierTest {
     }
 
     @Test
+    fun `the report names the container format, so an older backup is visible`() {
+        val backup = buildBackup("format", walletData())
+
+        val result = runBlocking { WalletBackupVerifier(context, null).verify(backup, password.toCharArray()) }
+
+        assertEquals("a fresh export must be reported as v3", 3, result.containerVersion)
+        assertFalse(result.needsUpgrade)
+    }
+
+    @Test
+    fun `an older container is reported as upgradable`() {
+        // The crypto layer proves a v2 file restores and can be migrated; this pins the app layer's
+        // half - that such a file is not reported as current, which is what offers the upgrade.
+        val older = BackupVerification(walletBytes = 1L, walletSha256 = "x", labelCount = 0, walletFormat = null, walletEncrypted = null, containerVersion = 2)
+        val current = older.copy(containerVersion = 3)
+
+        assertTrue(older.needsUpgrade)
+        assertFalse(current.needsUpgrade)
+    }
+
+    @Test
+    fun `upgrading a current container is refused instead of writing a second copy`() {
+        val backup = buildBackup("already-current", walletData())
+        val out = File(temporaryFolder.root, "upgraded.stohnbackup")
+
+        val failure = runCatching {
+            runBlocking { WalletBackupVerifier(context, null).upgrade(backup, out, password.toCharArray()) }
+        }.exceptionOrNull()
+
+        assertTrue("expected the already-current refusal but got $failure", failure is IllegalArgumentException)
+        assertTrue(failure!!.message!!.contains("already the newest"))
+        assertFalse("a refused upgrade left a file behind", out.exists())
+    }
+
+    @Test
     fun `with no runtime the container is proven but nothing pretends Core opened it`() {
         val wallet = walletData()
         val backup = buildBackup("no-runtime", wallet)
