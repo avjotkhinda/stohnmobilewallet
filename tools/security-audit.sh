@@ -101,6 +101,17 @@ grep -F 'readLimited(it, MAX_RESPONSE_BYTES)' "$LOCALRPC" >/dev/null || fail "RP
 grep -F 'wipe(encoded)' "$UTF8" >/dev/null || fail "UTF-8 encoder buffer is not cleared"
 grep -F 'copyLimited(zip, baos, MAX_LABELS_BYTES, "Backup labels.json")' "$BACKUPFILE" >/dev/null \
   || fail "labels size limit is not enforced while streaming"
+# Container v3 is the scrypt N=2^16 (64 MiB) work factor. A drop back to 2^15, a v2 file the reader
+# no longer dispatches on, or a lost migration path would silently undo the hardening.
+BACKUPCRYPTO="$ROOT/app/src/main/java/org/stohncoin/wallet/wallet/BackupCrypto.kt"
+grep -F 'private const val LOG_N_V3 = 16' "$BACKUPCRYPTO" >/dev/null || fail "backup container v3 work factor is not 2^16"
+grep -F 'private const val LOG_N_V2 = 15' "$BACKUPCRYPTO" >/dev/null || fail "backup container v2 work factor changed"
+grep -F 'magic.contentEquals(MAGIC_V2)' "$BACKUPCRYPTO" >/dev/null || fail "v2 backup containers are no longer readable"
+grep -F 'fun migrateToLatest(' "$BACKUPCRYPTO" >/dev/null || fail "older backup containers can no longer be migrated"
+# A migration nothing can reach is dead code: an old v2 file on a phone would stay at 32 MiB per
+# guess forever. Test Backup is the path, so both the app-layer call and its button must exist.
+grep -F 'fun upgradeWalletBackup(' "$NODE" >/dev/null || fail "the app has no path that upgrades an older backup"
+grep -R -F 'backupUpgradeLauncher.launch' "$UIDIR" >/dev/null || fail "the backup upgrade has no button in the UI"
 readonly_jobs=$(grep -c '^      contents: read$' "$WORKFLOW" || true)
 (( readonly_jobs == 5 )) || fail "only $readonly_jobs of the five read-only jobs declare permissions: contents: read"
 grep -F 'contents: write' "$WORKFLOW" >/dev/null || fail "release job lost its contents: write"

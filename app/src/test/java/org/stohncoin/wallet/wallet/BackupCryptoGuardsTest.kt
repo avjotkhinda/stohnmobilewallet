@@ -34,7 +34,7 @@ class BackupCryptoGuardsTest {
 
     private val password = "correct horse battery staple"
 
-    // v2 header: magic(14) version kdf logN r p saltLen salt(16) nonce(8) chunkSize(4) length(8).
+    // Chunked header, v2 or v3: magic(14) version kdf logN r p saltLen salt(16) nonce(8) chunkSize(4) length(8).
     private val versionOffset = 14
     private val kdfOffset = 15
     private val logNOffset = 16
@@ -96,7 +96,20 @@ class BackupCryptoGuardsTest {
 
     @Test
     fun `a future container version is refused rather than guessed at`() {
-        expectRefused(patchedByte(encryptedBytes(), versionOffset, 3), "Unsupported Stohn backup version 3")
+        expectRefused(patchedByte(encryptedBytes(), versionOffset, 4), "Unsupported Stohn backup version 4")
+    }
+
+    @Test
+    fun `a v3 file relabelled as v2 is refused instead of deriving a v2 key`() {
+        // The magic picks the reader and the version byte must agree with it. Otherwise a file could
+        // be labelled v2 to make a restore do the cheaper 32 MiB derivation, or the reverse.
+        val bytes = encryptedBytes()
+        val relabelled = "STOHN-BACKUP-2".toByteArray(Charsets.US_ASCII).copyOf(14) +
+            bytes.copyOfRange(14, bytes.size)
+        expectRefused(
+            patchedByte(relabelled, versionOffset, 3),
+            "Unsupported Stohn backup version 3"
+        )
     }
 
     @Test
@@ -108,7 +121,7 @@ class BackupCryptoGuardsTest {
     fun `a KDF cost other than the one this app writes is refused before scrypt runs`() {
         // The header names its own work factor. A lower one weakens every future guess; a higher
         // one turns a wrong password into an allocation the attacker chose, before authentication.
-        for (logN in listOf(13, 14, 18, 19)) {
+        for (logN in listOf(13, 14, 15, 18, 19)) {
             expectRefused(patchedByte(encryptedBytes(), logNOffset, logN), "Invalid backup KDF parameters")
         }
     }

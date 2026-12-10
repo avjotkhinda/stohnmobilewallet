@@ -72,6 +72,9 @@ fun StohnWalletScreen(node: NodeController) {
     // Result of the last Test Backup, cleared whenever the password or the chosen file changes.
     var backupVerification by remember { mutableStateOf<BackupVerification?>(null) }
     var backupVerifyError by remember { mutableStateOf<String?>(null) }
+    // The checked file itself, kept only so an older container can be upgraded from it: the user
+    // picked it through a document provider, so nothing on disk can be rewritten in place.
+    var verifySource by remember { mutableStateOf<File?>(null) }
     // A chosen backup that has been unpacked and checked but not yet installed; confirmed first.
     var pendingRestore by remember { mutableStateOf<PendingRestore?>(null) }
     var dialog by remember { mutableStateOf<DialogKind?>(null) }
@@ -300,12 +303,41 @@ fun StohnWalletScreen(node: NodeController) {
                 // Decrypts and unpacks in cache only; the live wallet is never opened or replaced.
                 backupVerification = node.verifyWalletBackup(staged, verifyChars)
                 backupVerifyError = null
+                verifySource?.delete()
+                verifySource = staged
             } catch (t: Throwable) {
                 backupVerification = null
                 backupVerifyError = t.message ?: "The backup could not be verified"
+                verifySource?.delete()
+                verifySource = null
+                staged.delete()
             } finally {
                 verifyChars.fill('\u0000')
-                staged.delete()
+                busy = false
+            }
+        }
+    }
+
+    // Writes the checked file back out as a current container, at a place the user picks. Only
+    // offered when the file really is older, so this never produces a second copy of a v3 backup.
+    val backupUpgradeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val source = verifySource ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            val upgraded = File(context.cacheDir, "stohn-backup-upgraded-${System.currentTimeMillis()}.stohnbackup")
+            busy = true
+            val upgradeChars = backupPassword.toCharArray()
+            try {
+                val version = node.upgradeWalletBackup(source, upgraded, upgradeChars)
+                context.contentResolver.openOutputStream(uri)?.use { output -> upgraded.inputStream().use { it.copyTo(output) } }
+                    ?: error("Unable to write the upgraded backup")
+                backupVerification = backupVerification?.copy(containerVersion = version)
+                Toast.makeText(context, "Upgraded backup saved", Toast.LENGTH_LONG).show()
+            } catch (t: Throwable) {
+                Toast.makeText(context, "Upgrade failed: ${t.message}", Toast.LENGTH_LONG).show()
+            } finally {
+                upgradeChars.fill('\u0000')
+                upgraded.delete()
                 busy = false
             }
         }
@@ -525,10 +557,14 @@ fun StohnWalletScreen(node: NodeController) {
                                 backupPassword = it
                                 backupVerification = null
                                 backupVerifyError = null
+                                // A different password cannot upgrade the file the last one checked.
+                                verifySource?.delete()
+                                verifySource = null
                             },
                             onExport = { backupExportLauncher.launch("stohn-wallet-backup.stohnbackup") },
                             onRestore = { backupImportLauncher.launch(arrayOf("application/octet-stream", "*/*")) },
-                            onVerify = { backupVerifyLauncher.launch(arrayOf("application/octet-stream", "*/*")) }
+                            onVerify = { backupVerifyLauncher.launch(arrayOf("application/octet-stream", "*/*")) },
+                            onUpgrade = { backupUpgradeLauncher.launch("stohn-wallet-backup.stohnbackup") }
                         )
                     }
                 }

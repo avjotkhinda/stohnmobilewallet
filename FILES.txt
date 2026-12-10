@@ -128,6 +128,7 @@
 ./app/src/test/java/org/stohncoin/wallet/wallet/AmountsTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupContainerFuzzTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupContainerTest.kt
+./app/src/test/java/org/stohncoin/wallet/wallet/BackupContainerVersionTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupCryptoGuardsTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupCryptoTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupManifestTest.kt
@@ -146,6 +147,7 @@
 ./build.gradle.kts
 ./config/detekt/detekt.yml
 ./docs/ALERTS.md
+./docs/APP_LOCK_DEVICE_MATRIX.md
 ./docs/ARCHITECTURE.md
 ./docs/BUILD.md
 ./docs/RECOVERY.md

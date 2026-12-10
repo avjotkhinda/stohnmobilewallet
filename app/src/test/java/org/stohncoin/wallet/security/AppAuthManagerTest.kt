@@ -204,7 +204,7 @@ class AppAuthManagerTest {
     @Test
     fun `uptime passing the pre boot anchor does not re-arm a rebooted block`() {
         AppAuthManager.setPin(store, "1234")
-        // Blocked after 20 seconds of uptime: 30 second delay, so the anchor is 20000.
+        // Blocked after 20 seconds of uptime: the base delay, so the anchor is 20000.
         repeat(PinThrottle.FREE_ATTEMPTS) { AppAuthManager.submitPin(store, "9999", NOW, 20_000L) }
         assertFalse(store.getBoolean(AppAuthManager.KEY_ELAPSED_STALE, false))
 
@@ -213,10 +213,10 @@ class AppAuthManagerTest {
         assertTrue(AppAuthManager.submitPin(store, "1234", movedForward, 1L) is AppAuthManager.PinVerdict.Blocked)
         assertTrue("the reboot must be recorded", store.getBoolean(AppAuthManager.KEY_ELAPSED_STALE, false))
 
-        // Past the old 20 s anchor, 25 s of uptime leaves 5 s; the stale deadline must not be
-        // believed again and hand out a fresh 30 s block.
+        // Past the old 20 s anchor, the uptime already served counts; the stale deadline must not
+        // be believed again and hand out a fresh full block.
         assertEquals(
-            AppAuthManager.PinVerdict.Blocked(5_000L),
+            AppAuthManager.PinVerdict.Blocked(PinThrottle.BASE_BACKOFF_MILLIS - 25_000L),
             AppAuthManager.submitPin(store, "1234", movedForward, 25_000L)
         )
         assertEquals(
