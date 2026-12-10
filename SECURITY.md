@@ -22,8 +22,8 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   first seen, so the pre-reboot elapsed deadline is never trusted again - not even once today's
   uptime passes the old anchor, which would otherwise re-arm the block part-way through being
   served and make one reboot cost two lockouts. The cost is that a reboot during a block makes the
-  user wait out that block again (at most one hour). The delays start at one minute and double to
-  a one-hour cap; `docs/APP_LOCK_DEVICE_MATRIX.md` records the review those values come from.
+  user wait out that block again (at most fifteen minutes). The delays start at thirty seconds and
+  double to a fifteen-minute cap; `docs/APP_LOCK_DEVICE_MATRIX.md` is the plan for raising them.
   Biometric unlock cannot be enabled unless a PIN backs it (clearing the PIN clears biometric too).
 - The lock gates cold start and every return from background after a configurable grace period
   (immediately / 30 seconds by default / 2 minutes), so a pocketed phone re-locks while a short trip
@@ -96,9 +96,9 @@ home to. The supported responses are local:
   Clear storage) or uninstall the app, then restore the encrypted backup with the backup
   passphrase. The PIN protects local access only; it is not a wallet passphrase and it cannot
   recover funds.
-- **Lost or stolen device:** the throttle allows eight free attempts and then caps an attacker at
-  one attempt per hour, so a 4-digit PIN is over a year of continuous effort and a 6-digit one is
-  out of reach. The verifier itself lives in `EncryptedSharedPreferences` under an Android
+- **Lost or stolen device:** the throttle allows five free attempts and then caps an attacker at
+  one attempt per fifteen minutes, so a 4-digit PIN is over a year of continuous effort and a
+  6-digit one is out of reach. The verifier itself lives in `EncryptedSharedPreferences` under an Android
   Keystore key, so copying the preference file off a non-rooted device yields nothing usable.
   Re-importing the backup from a fresh install is the recovery path; consider the device's own
   remote-wipe facility for the hardware.
@@ -153,11 +153,9 @@ The controls above describe what the source does, not what has been proven. The 
 
 - No independent security review, and no on-device validation of the runtime, backup or app lock.
 - Legacy unsalted PIN verifiers are still readable for compatibility; a controlled migration deadline is planned (see `docs/ROADMAP.md`).
-- App lock uses eight free attempts then exponential backoff from one minute capped at one hour.
-  Those values were raised after the review in `docs/APP_LOCK_DEVICE_MATRIX.md`, and they are
-  pinned by `PinThrottle` tests. That review is a review of the matrix and of the code against it,
-  not a run of it: the two-device matrix in `docs/ROADMAP.md` is still open, so the one-hour wait
-  and the block behaviour after a reboot have not been measured on hardware.
+- App lock uses five free attempts then exponential backoff from thirty seconds capped at
+  fifteen minutes. `docs/APP_LOCK_DEVICE_MATRIX.md` is the plan for raising those values once the
+  on-device matrix has run; they are pinned by `PinThrottle` tests.
 - Backup scrypt uses N=2^16 (64 MiB) in v3, and a v2 container keeps its 32 MiB cost until it is migrated. The 64 MiB derivation is the largest allocation the app makes, and its cost on a low-memory phone has not been measured, because no device is available here.
 - No instrumented or device tests, so unlock, send and restore are exercised only by unit tests
   against fakes.

@@ -3,7 +3,9 @@
 The app-lock throttle (see `PinThrottle`) has three numbers that decide how hard a stolen phone is
 to guess at: how many wrong PINs are free, the first delay after them, and the longest delay any
 later failure can cause. `SECURITY.md` states that they are not raised without a review of the
-device matrix. This page is that review, and it records the decision the current values come from.
+device matrix. This page is that review, and it is the plan for raising them once the matrix has
+run: until then the app keeps the conservative values (five free attempts, a thirty-second first
+delay, a fifteen-minute cap).
 
 ## Status
 

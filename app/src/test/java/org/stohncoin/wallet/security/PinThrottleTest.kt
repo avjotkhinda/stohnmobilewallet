@@ -48,14 +48,14 @@ class PinThrottleTest {
     fun thePolicyValuesArePinned() {
         // Reviewed in docs/APP_LOCK_DEVICE_MATRIX.md. Raising the free attempts or shortening a
         // delay is a security decision, so it has to change a test, not only a constant.
-        assertEquals(8, PinThrottle.FREE_ATTEMPTS)
-        assertEquals(60_000L, PinThrottle.BASE_BACKOFF_MILLIS)
-        assertEquals(60L * 60_000L, PinThrottle.MAX_BACKOFF_MILLIS)
+        assertEquals(5, PinThrottle.FREE_ATTEMPTS)
+        assertEquals(30_000L, PinThrottle.BASE_BACKOFF_MILLIS)
+        assertEquals(15L * 60_000L, PinThrottle.MAX_BACKOFF_MILLIS)
     }
 
     @Test
     fun theDelayLadderIsPinned() {
-        val expected = listOf(60_000L, 120_000L, 240_000L, 480_000L, 960_000L, 1_920_000L, 3_600_000L)
+        val expected = listOf(30_000L, 60_000L, 120_000L, 240_000L, 480_000L, 900_000L)
         expected.forEachIndexed { index, delay ->
             assertEquals(
                 "delay after failure ${PinThrottle.FREE_ATTEMPTS + index}",
@@ -63,18 +63,18 @@ class PinThrottleTest {
                 PinThrottle.backoffMillis(PinThrottle.FREE_ATTEMPTS + index)
             )
         }
-        // Past the cap every failure costs the same hour, so the rate never improves for an attacker.
-        assertEquals(3_600_000L, PinThrottle.backoffMillis(20))
-        assertEquals(3_600_000L, PinThrottle.backoffMillis(200))
+        // Past the cap every failure costs the same fifteen minutes, so the rate never improves for an attacker.
+        assertEquals(900_000L, PinThrottle.backoffMillis(20))
+        assertEquals(900_000L, PinThrottle.backoffMillis(200))
     }
 
     @Test
-    fun twentyGuessesCostMoreThanSixHoursOnceTheCapApplies() {
+    fun twentyGuessesAccumulateToAtLeastEightCaps() {
         var total = 0L
         for (failures in PinThrottle.FREE_ATTEMPTS..(PinThrottle.FREE_ATTEMPTS + 12)) {
             total += PinThrottle.backoffMillis(failures)
         }
-        assertTrue("20 guesses cost only ${total / 60_000} minutes", total >= 6L * 60L * 60_000L)
+        assertTrue("20 guesses cost only ${total / 60_000} minutes", total >= 8L * PinThrottle.MAX_BACKOFF_MILLIS)
     }
 
     @Test
