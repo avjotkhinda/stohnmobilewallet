@@ -96,6 +96,36 @@ android {
     }
 }
 
+// AGP's *LintChecksClasspath configurations depend on project ':app' itself. Under Gradle 9.9.3 the
+// self-dependency is ambiguous: the app's variants do not declare the distinguishing attributes, so
+// a plain resolution cannot pick one (this is what made :app:debugAndroidTestLintChecksClasspath
+// fail the metadata walk). Pin the artifact type AGP's lint tasks actually consume, so the
+// configuration resolves to the classes jar instead of failing variant selection. The init script
+// that walks every configuration is intentionally left untouched.
+// Applied both up front (for configs that already exist) and again after evaluation, because AGP
+// creates some lint classpaths late and may reset their attributes during its own configuration.
+fun org.gradle.api.artifacts.Configuration.pinLintArtifactType() {
+    attributes.attribute(
+        org.gradle.api.attributes.Attribute.of("artifactType", String::class.java),
+        "android-classes-jar"
+    )
+}
+configurations.all {
+    if (name.endsWith("LintChecksClasspath") || name.endsWith("RuntimeClasspath")) {
+        pinLintArtifactType()
+    }
+}
+afterEvaluate {
+    listOf(
+        "debugLintChecksClasspath",
+        "debugAndroidTestLintChecksClasspath",
+        "debugUnitTestLintChecksClasspath",
+        "releaseLintChecksClasspath"
+    ).forEach { name ->
+        configurations.findByName(name)?.pinLintArtifactType()
+    }
+}
+
 detekt {
     buildUponDefaultConfig = true
     config.setFrom(rootProject.files("config/detekt/detekt.yml"))
