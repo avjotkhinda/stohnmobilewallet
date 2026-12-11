@@ -49,7 +49,7 @@ grep -qF -- 'File.createTempFile("stohn-restore-wallet-", ".dat", cacheDir)' "$B
   || fail "restored wallet is not staged in app cache"
 # The class takes its working directories instead of the Context so the backup and restore paths
 # can be tested on the JVM; this is what keeps those directories the app's own private cache.
-grep -qF -- 'this(context.cacheDir, context.filesDir, runtime)' "$BACKUP" \
+grep -qF -- 'this(context.cacheDir, context.filesDir, runtime, addressBookKey)' "$BACKUP" \
   || fail "restore working directories are no longer bound to the app's private storage"
 grep -qF -- 'stagedWallet.delete()' "$BACKUP" || fail "staged wallet is not deleted"
 grep -qF -- 'CoreWalletMigration(runtime).import(contents.wallet, destination)' "$BACKUP" \
