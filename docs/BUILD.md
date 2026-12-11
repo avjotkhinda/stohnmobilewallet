@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - **JDK 17** (or JDK 21 as used in CI) — `export JAVA_HOME=/path/to/jdk`
-- **Gradle 9.6.0** wrapper (`gradlew`) — AGP 9.4.0
+- **Gradle 9.9.3** wrapper (`gradlew`) — AGP 9.4.0 (it needs 9.6.0 or newer)
 - **Android SDK** — `ANDROID_SDK_ROOT` must point to a valid SDK installation, with
   **platform 37** for `compileSdk` (`sdkmanager "platforms;android-37.0"`; the minor-level
   package name is what the SDK manager publishes, not `android-37`)

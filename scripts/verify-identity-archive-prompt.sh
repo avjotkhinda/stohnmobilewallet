@@ -10,7 +10,7 @@ set -euo pipefail
 # The default archive is the canonical one in artifacts/release-signing/. Extra arguments are
 # passed through to the verifier, so a different certificate or key can be named.
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-ARCHIVE="${1:-$ROOT/artifacts/release-signing/stohn-release-identity-2026-12-03.tar.gz.enc}"
+ARCHIVE="${1:-$ROOT/artifacts/release-signing/stohn-release-identity-2026-12-11.tar.gz.enc}"
 
 [[ "$#" -le 1 || -n "${1:-}" ]] || { echo "usage: $0 [ARCHIVE.enc] [CERT_SHA256] [KEY_FINGERPRINT]" >&2; exit 1; }
 [[ -t 0 ]] || { echo "run this in a terminal: the passphrase is read without echo" >&2; exit 1; }
