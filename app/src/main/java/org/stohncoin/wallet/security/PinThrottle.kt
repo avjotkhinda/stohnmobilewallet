@@ -71,7 +71,8 @@ object PinThrottle {
 
     fun afterFailure(state: State, now: Long, elapsedNow: Long): State {
         val failures = state.failures + 1
-        if (failures < FREE_ATTEMPTS) return State(failures = failures)
+        // The failure itself is free at the limit: five bad PINs cost nothing, the sixth blocks.
+        if (failures <= FREE_ATTEMPTS) return State(failures = failures)
         val delay = backoffMillis(failures)
         return State(
             failures = failures,
@@ -85,7 +86,9 @@ object PinThrottle {
 
     /** Backoff applied for the given cumulative failure count; zero while attempts are still free. */
     fun backoffMillis(failures: Int): Long {
-        val over = failures - FREE_ATTEMPTS
+        // The first failure past the free attempts is the first to block, and it gets the base
+        // delay rather than double it.
+        val over = failures - FREE_ATTEMPTS - 1
         if (over < 0) return 0L
         var delay = BASE_BACKOFF_MILLIS
         repeat(over.coerceAtMost(16)) { delay = (delay * 2).coerceAtMost(MAX_BACKOFF_MILLIS) }

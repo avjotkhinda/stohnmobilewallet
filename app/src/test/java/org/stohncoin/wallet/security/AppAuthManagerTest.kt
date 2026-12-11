@@ -145,16 +145,16 @@ class AppAuthManagerTest {
     fun `a wrong PIN is merely incorrect while attempts are free`() {
         AppAuthManager.setPin(store, "1234")
 
-        repeat(PinThrottle.FREE_ATTEMPTS - 1) {
+        repeat(PinThrottle.FREE_ATTEMPTS) {
             assertEquals(AppAuthManager.PinVerdict.Incorrect, AppAuthManager.submitPin(store, "9999", NOW))
         }
-        assertEquals(PinThrottle.FREE_ATTEMPTS - 1, store.getInt(AppAuthManager.KEY_FAILURES, -1))
+        assertEquals(PinThrottle.FREE_ATTEMPTS, store.getInt(AppAuthManager.KEY_FAILURES, -1))
     }
 
     @Test
     fun `crossing the free attempts blocks further tries and records the deadline`() {
         AppAuthManager.setPin(store, "1234")
-        repeat(PinThrottle.FREE_ATTEMPTS - 1) { AppAuthManager.submitPin(store, "9999", NOW) }
+        repeat(PinThrottle.FREE_ATTEMPTS) { AppAuthManager.submitPin(store, "9999", NOW) }
 
         val verdict = AppAuthManager.submitPin(store, "9999", NOW)
 
@@ -167,7 +167,7 @@ class AppAuthManagerTest {
     @Test
     fun `a block outlasts the process because it is persisted, and refuses even the right PIN`() {
         AppAuthManager.setPin(store, "1234")
-        repeat(PinThrottle.FREE_ATTEMPTS) { AppAuthManager.submitPin(store, "9999", NOW) }
+        repeat(PinThrottle.FREE_ATTEMPTS + 1) { AppAuthManager.submitPin(store, "9999", NOW) }
 
         // A fresh read of the same store stands in for a restart: killing the app must not reset
         // the throttle, and knowing the PIN must not shortcut it.
@@ -184,7 +184,7 @@ class AppAuthManagerTest {
     @Test
     fun `the block lifts once its deadline passes`() {
         AppAuthManager.setPin(store, "1234")
-        repeat(PinThrottle.FREE_ATTEMPTS) { AppAuthManager.submitPin(store, "9999", NOW) }
+        repeat(PinThrottle.FREE_ATTEMPTS + 1) { AppAuthManager.submitPin(store, "9999", NOW) }
         val deadline = store.getLong(AppAuthManager.KEY_BLOCKED_UNTIL, 0L)
 
         assertEquals(AppAuthManager.PinVerdict.Success, AppAuthManager.submitPin(store, "1234", deadline))
@@ -193,7 +193,7 @@ class AppAuthManagerTest {
     @Test
     fun `moving the device clock forward does not lift a persisted block`() {
         AppAuthManager.setPin(store, "1234")
-        repeat(PinThrottle.FREE_ATTEMPTS) { AppAuthManager.submitPin(store, "9999", NOW, NOW) }
+        repeat(PinThrottle.FREE_ATTEMPTS + 1) { AppAuthManager.submitPin(store, "9999", NOW, NOW) }
 
         // A day later by the wall clock, a second later by the monotonic clock.
         val verdict = AppAuthManager.submitPin(store, "1234", NOW + 86_400_000L, NOW + 1_000L)
@@ -205,7 +205,7 @@ class AppAuthManagerTest {
     fun `uptime passing the pre boot anchor does not re-arm a rebooted block`() {
         AppAuthManager.setPin(store, "1234")
         // Blocked after 20 seconds of uptime: the base delay, so the anchor is 20000.
-        repeat(PinThrottle.FREE_ATTEMPTS) { AppAuthManager.submitPin(store, "9999", NOW, 20_000L) }
+        repeat(PinThrottle.FREE_ATTEMPTS + 1) { AppAuthManager.submitPin(store, "9999", NOW, 20_000L) }
         assertFalse(store.getBoolean(AppAuthManager.KEY_ELAPSED_STALE, false))
 
         // Reboot, then move the clock a day forward: the first attempt records the reboot.
@@ -228,7 +228,7 @@ class AppAuthManagerTest {
     @Test
     fun `a rebooted elapsed clock serves the block again from boot`() {
         AppAuthManager.setPin(store, "1234")
-        repeat(PinThrottle.FREE_ATTEMPTS) { AppAuthManager.submitPin(store, "9999", NOW, NOW) }
+        repeat(PinThrottle.FREE_ATTEMPTS + 1) { AppAuthManager.submitPin(store, "9999", NOW, NOW) }
 
         // Rebooted, then the clock was moved a day forward: only uptime can lift the block, and
         // only once the delay it recorded has been served since the boot.

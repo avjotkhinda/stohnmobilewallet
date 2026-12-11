@@ -9,10 +9,11 @@ delay, a fifteen-minute cap).
 
 ## Status
 
-This is a review of the matrix and of the code against it. It is **not** a run of the matrix: no
-physical device was available for this change. The matrix itself (two physical arm64 devices across
-Android 8 → 16, plus one emulator) is still an open item in `docs/ROADMAP.md`, so these values are
-reviewed but not measured on hardware, and `SECURITY.md` keeps that as a known gap.
+This is a review of the matrix and of the code against it. It is **not** a full run of the matrix:
+row 6, the emulator, has run and is recorded below; rows 1–5 have not, because no physical device
+was available for this change. The matrix itself (physical arm64 devices across Android 8 → 16,
+plus one emulator) is still an open item in `docs/ROADMAP.md`, so these values are reviewed and
+partly measured, not measured on hardware, and `SECURITY.md` keeps that as a known gap.
 
 ## The matrix
 
@@ -27,6 +28,39 @@ tests about the throttle.
 | 4 | arm64 phone, Android 14, 8 GiB RAM | Predictive back and process death: the block must survive a kill |
 | 5 | arm64 phone, Android 16, 8 GiB RAM | Current platform; reboot and clock-change behaviour |
 | 6 | arm64 emulator, Android 11 image | Repeatable clock and uptime manipulation that a phone will not allow |
+
+## Row 6 result: Android 11 emulator
+
+Run on 2026-12-11 with the debug build and PIN `1234`, on an Android 11 `google_apis` image, API 30,
+x86_64. It covers the clock and uptime manipulation that a phone will not allow.
+
+| Step | Result |
+| --- | --- |
+| Wrong PIN, attempts 1–4 | "Incorrect PIN"; no block |
+| Attempt 5 | "Too many attempts", "Try again in 28s" — a 30 s block |
+| After 32 s | Unlock enabled again: the block expired on time |
+| Attempt 6 | Blocked, 58 s |
+| Attempt 7 | Blocked, 118 s — each failure doubles |
+| Clock moved +1 day during a block | Still blocked, 35 s left: not expired, not a day |
+| Clock moved back | 33 s left: not stretched |
+| Reboot during a 120 s block (44 s boot) | Survived; the correct PIN was refused with 74 s left (118 − 44) |
+| Force-stop and relaunch during a block | Still blocked, 75 s |
+| Clock moved −1 day during a block | 72 s left, not a day and not the 240 s the record held |
+| Correct PIN after the block ended | Unlocked |
+
+The row passes on what it can test: a block is measured from boot after a reboot, it survives
+process death, and a clock moved either way neither shortens nor stretches it.
+
+**Caveat:** this is an emulator, not a phone. The image is x86_64, not the arm64 the row names, it
+runs on the host clock, and it cannot exercise Keystore invalidation or a biometric round trip. It
+also never reached the cap: the longest block seen was 240 s, so a fifteen-minute or one-hour wait
+was not observed. Rows 1–5 still need physical hardware.
+
+**Finding:** the run showed the fifth wrong PIN already blocked, so four attempts were free, not
+the five this page and `SECURITY.md` state: `PinThrottle.afterFailure` blocked at
+`failures >= FREE_ATTEMPTS`. The code was fixed afterwards to block on the failure after the free
+attempts, so the table above was measured before that fix. Five attempts are now free and the sixth
+blocks for thirty seconds. `PinThrottleTest` and `AppAuthManagerTest` pin both boundaries.
 
 ## What each row proves, and the rule it supports
 
@@ -65,10 +99,80 @@ The total work to make 20 guesses rises from about 2.75 hours to about 7 hours, 
 attempts are paid for by the longer delays, not taken out of the attacker's cost. Both directions
 are pinned by `PinThrottleTest`, so a change to any of the three numbers has to change a test.
 
+## Tester checklist for rows 1–5
+
+A run says nothing about this decision unless the APK under test carries the proposed values. Build
+one with `FREE_ATTEMPTS = 8`, `BASE_BACKOFF_MILLIS = 60_000` and `MAX_BACKOFF_MILLIS = 60L *
+60_000L`, on a branch you will not merge, and write those three values at the top of the results
+table. Use a spare phone with no funds: the run ends with a one-hour block, and you clear the app's
+data at the end of every row.
+
+Do not record a result you did not see. One FAIL on any row means the values stay as they are.
+
+### Common steps, on every row
+
+1. Install the build: `adb install -r app-debug.apk`. Write the model, the Android version and the
+   RAM size beside the row number.
+2. Turn off automatic time (Settings → System → Date and time), so you can move the clock by hand.
+3. Set the PIN through Settings → Security → App Lock (PIN). Use `1234` and write it down.
+4. Note both clocks before the first attempt: `adb shell date` and `adb shell cat /proc/uptime`.
+5. Enter `9999` until the app blocks. For each attempt write down the attempt number and whether
+   the app said "Incorrect PIN" or "Too many attempts".
+6. Write down the first delay it shows. Pass: eight attempts free, the block starts on the ninth,
+   and the delay is 60 s.
+7. Keep trying after each block ends, and write down each delay: 120 s, 240 s, 480 s, 960 s, then
+   the cap. Pass: the delays double and stop at 1 h.
+8. During a block, force-stop and relaunch: `adb shell am force-stop org.stohncoin.wallet`, then
+   open the app. Pass: still blocked, and the time left is no more than the delay it showed.
+9. During a block, reboot: `adb reboot`. After the phone boots and you unlock it, open the app and
+   enter the right PIN. Pass: refused, and the block ends within one delay of the boot, not a full
+   new one.
+10. During a block, set the clock one day forward and open the app. Pass: still blocked.
+11. During a block, set the clock one day back and open the app. Pass: the time left does not grow
+    past the delay that failure recorded.
+12. Reach the one-hour cap once per row. Screenshot the countdown at the start and near the end.
+    Pass: the number is shown, it counts down, and the right PIN unlocks at the end.
+13. Put the clock back to automatic, then clear the app's data (Settings → Apps → Stohn Wallet →
+    Storage → Clear storage), so the next row starts clean.
+
+### Extra steps for a row
+
+- **Row 1, Android 8, 2 GiB.** Record how long the app takes to show the lock screen after a cold
+  start, and whether the countdown still moves on this oldest build.
+- **Row 2, Android 10, Doze.** Start a block, turn the screen off and leave the phone still for
+  longer than the block. Pass: the block is over when you wake the phone, not extended.
+- **Row 3, Android 12, biometric and Keystore.** Turn biometric unlock on and check that the prompt
+  opens the app and that the PIN still works as the fallback. Then, with a PIN set, add a
+  fingerprint or change the device lock screen, and open the app. Pass: it stays locked or asks for
+  the PIN again; it must not open and must not show wallet data.
+- **Row 4, Android 14, process death.** On the lock screen, use the back gesture: the app must not
+  open. Then kill the app from recents and relaunch. Pass: the block survives. Run step 9 once
+  after that kill as well.
+- **Row 5, Android 16.** Repeat steps 9 to 11 here; this is the current platform.
+
+### Results table
+
+Built with: `FREE_ATTEMPTS = ____`, `BASE_BACKOFF_MILLIS = ____`, `MAX_BACKOFF_MILLIS = ____`
+
+| Row | Phone, Android, RAM | Attempts free | First delay | Cap seen | Survives force-stop | Survives reboot | Clock +1 day | Clock −1 day | Countdown shown | Verdict and notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 |  |  |  |  |  |  |  |  |  |  |
+| 2 |  |  |  |  |  |  |  |  |  |  |
+| 3 |  |  |  |  |  |  |  |  |  |  |
+| 4 |  |  |  |  |  |  |  |  |  |  |
+| 5 |  |  |  |  |  |  |  |  |  |  |
+
+Write PASS or FAIL in each cell, and put what you saw in the last column: the seconds shown, the
+number of the attempt that blocked, the time on the clock. Keep the screenshots with the table.
+
+All five rows pass when every cell is PASS. A block that a kill, a reboot or a clock change can cut
+short, or a one-hour countdown a user cannot see, fails the row and keeps the current values.
+
 ## What is still open
 
-- Run the six rows above and record, per row, that a block survives a kill, a reboot and a clock
-  change, and that the wait at the one-hour cap is shown correctly. Until then these values are
-  reviewed, not measured on a device.
+- Run rows 1–5 with the tester checklist above and record the result per row. Row 6 is done; the
+  cap itself was never reached there, so a one-hour wait is still unmeasured.
+- Keep the free-attempt boundary pinned by a test, so the code and the wording cannot drift
+  apart again. It is now: five failures are free, the sixth blocks for the base delay.
 - If a row shows a one-hour block is unacceptable for a real user (for example a shared phone),
   lower the cap first and keep the free attempts: the cap is the security-bearing number.
