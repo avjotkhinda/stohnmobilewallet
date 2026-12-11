@@ -26,7 +26,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       # Gradle version comes from the committed wrapper (gradle/wrapper/gradle-wrapper.properties),
-      # pinned to 9.6.0 - the minimum AGP 9.4.0 accepts.
+      # pinned to 9.9.3, above the 9.6.0 minimum that AGP 9.4.0 accepts.
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           # v6 defaults to the commercial gradle-actions-caching service; "basic" is the
