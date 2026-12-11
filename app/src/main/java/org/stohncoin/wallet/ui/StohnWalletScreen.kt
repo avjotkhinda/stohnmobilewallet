@@ -225,9 +225,17 @@ fun StohnWalletScreen(node: NodeController) {
             val restoreChars = backupPassword.toCharArray()
             try {
                 require(!destination.exists()) { "A restored wallet already exists" }
-                node.restoreWalletBackup(pending.file, restoreChars, destination)
+                val restored = node.restoreWalletBackup(pending.file, restoreChars, destination)
                 refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi }
-                Toast.makeText(context, "Wallet restored successfully", Toast.LENGTH_LONG).show()
+                // The import is done either way, so a label failure must read as a finished
+                // restore with one part missing: calling it a failure would invite a retry of a
+                // wallet that is already installed.
+                Toast.makeText(
+                    context,
+                    if (restored.labelsRestored) "Wallet restored successfully"
+                    else "Wallet restored. Your saved address labels could not be restored.",
+                    Toast.LENGTH_LONG
+                ).show()
                 route = "home"
             } catch (t: Throwable) {
                 Toast.makeText(context, "Restore failed: ${t.message}", Toast.LENGTH_LONG).show()

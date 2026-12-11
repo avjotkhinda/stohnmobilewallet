@@ -32,4 +32,12 @@ interface SendGateway {
      * from the list.
      */
     suspend fun pendingSends(): List<PendingSend> = emptyList()
+
+    /**
+     * Forgets every pending payment, after the user checked History and found none.
+     *
+     * This is the user's own decision, not a guess: the records exist to stop a second payment, so
+     * only an explicit resolve may drop one. A no-op by default for a scripted gateway.
+     */
+    suspend fun clearPendingSends() {}
 }

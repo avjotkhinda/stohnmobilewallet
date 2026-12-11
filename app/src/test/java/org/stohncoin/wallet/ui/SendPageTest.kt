@@ -311,7 +311,7 @@ class SendPageTest {
     }
 
     @Test
-    fun `an ambiguous send is shown as pending and does not report completion`() {
+    fun `an ambiguous send reports an unknown outcome and points at History`() {
         var recorded = false
         val intent = PendingSend(
             recipient = recipient,
@@ -348,10 +348,155 @@ class SendPageTest {
         compose.onNodeWithText("Send").performClick()
         compose.waitUntil(5_000) { recorded }
 
-        scrollTo("Payment pending")
-        compose.onNodeWithText("Payment pending").assertIsDisplayed()
+        scrollTo("Outcome unknown")
+        compose.onNodeWithText("Outcome unknown").assertIsDisplayed()
         compose.onNodeWithText("1.25000000 STOHN to $recipient").assertIsDisplayed()
-        assertTrue("a pending payment must not report a completed send", !completed)
+        compose.onNodeWithText("Check History before you send again", substring = true).assertIsDisplayed()
+        assertTrue("an unknown outcome must not report a completed send", !completed)
+
+        // The second payment is what the warning exists to stop, so the send stays blocked.
+        scrollTo("Review & Send")
+        compose.onNodeWithText("Review & Send").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `a retry is blocked until the user resolves the unknown payment`() {
+        val intent = PendingSend(
+            recipient = recipient,
+            recipientSatoshis = 125_000_000L,
+            feeSatoshis = 1_000L,
+            createdAtMillis = 1L
+        )
+        var stored = listOf(intent)
+        var sendCalls = 0
+        val unknown = object : SendGateway {
+            override suspend fun estimateFee(
+                address: String,
+                amountSatoshis: Long,
+                subtractFeeFromAmount: Boolean,
+                confTarget: Int?,
+                inputs: List<WalletRpc.Utxo>
+            ): WalletRpc.FeeEstimate {
+                estimatedFor = Triple(address, amountSatoshis, subtractFeeFromAmount)
+                return WalletRpc.FeeEstimate(1_000L, amountSatoshis + 1_000L, amountSatoshis, fundedPsbt = "psbt-pending", address = address)
+            }
+
+            override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String {
+                sendCalls++
+                throw AssertionError("a retry must not reach the node")
+            }
+
+            override suspend fun pendingSends(): List<PendingSend> = stored
+
+            override suspend fun clearPendingSends() {
+                stored = emptyList()
+            }
+        }
+        render(gateway = unknown)
+        type("To", recipient)
+        type("Amount", "1.25")
+        requestEstimate()
+
+        // The wallet reports no such payment yet, so the form may be filled but not sent.
+        scrollTo("Review & Send")
+        compose.onNodeWithText("Review & Send").assertIsNotEnabled()
+        compose.onNodeWithText("Check History before you send again", substring = true).assertIsDisplayed()
+
+        // Asking the wallet again without a match keeps the block.
+        scrollTo("Check again")
+        compose.onNodeWithText("Check again").performClick()
+        scrollTo("Review & Send")
+        compose.onNodeWithText("Review & Send").assertIsNotEnabled()
+        assertEquals(0, sendCalls)
+
+        // Only the user confirming they read History lifts it.
+        scrollTo("I checked History")
+        compose.onNodeWithText("I checked History").performClick()
+        compose.waitUntil(5_000) { stored.isEmpty() }
+        scrollTo("Review & Send")
+        compose.onNodeWithText("Review & Send").assertIsEnabled()
+        assertEquals(0, sendCalls)
+    }
+
+    @Test
+    fun `an unknown outcome is still shown when the pending list comes back empty`() {
+        val ambiguous = object : SendGateway {
+            override suspend fun estimateFee(
+                address: String,
+                amountSatoshis: Long,
+                subtractFeeFromAmount: Boolean,
+                confTarget: Int?,
+                inputs: List<WalletRpc.Utxo>
+            ): WalletRpc.FeeEstimate {
+                estimatedFor = Triple(address, amountSatoshis, subtractFeeFromAmount)
+                return WalletRpc.FeeEstimate(1_000L, amountSatoshis + 1_000L, amountSatoshis, fundedPsbt = "psbt-pending", address = address)
+            }
+
+            override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String {
+                throw AmbiguousBroadcastException("Core did not confirm the broadcast")
+            }
+
+            // A store that failed to keep the intent must not turn the warning into silence.
+            override suspend fun pendingSends(): List<PendingSend> = emptyList()
+        }
+        render(gateway = ambiguous)
+        type("To", recipient)
+        type("Amount", "1.25")
+        requestEstimate()
+
+        scrollTo("Review & Send")
+        compose.onNodeWithText("Review & Send").performClick()
+        compose.onNodeWithText("Send").performClick()
+
+        scrollTo("Outcome unknown")
+        compose.onNodeWithText("Outcome unknown").assertIsDisplayed()
+        compose.onNodeWithText("1.25000000 STOHN to $recipient").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a wrapped unknown outcome is still reported as unknown, not as a failure`() {
+        // Nothing guarantees the ambiguity reaches the screen at the top of the cause chain, so
+        // the screen asks the chain. A plain "failed" here is what invites a second payment.
+        val intent = PendingSend(
+            recipient = recipient,
+            recipientSatoshis = 125_000_000L,
+            feeSatoshis = 1_000L,
+            createdAtMillis = 1L
+        )
+        var attempted = false
+        val wrapped = object : SendGateway {
+            override suspend fun estimateFee(
+                address: String,
+                amountSatoshis: Long,
+                subtractFeeFromAmount: Boolean,
+                confTarget: Int?,
+                inputs: List<WalletRpc.Utxo>
+            ): WalletRpc.FeeEstimate {
+                estimatedFor = Triple(address, amountSatoshis, subtractFeeFromAmount)
+                return WalletRpc.FeeEstimate(1_000L, amountSatoshis + 1_000L, amountSatoshis, fundedPsbt = "psbt-pending", address = address)
+            }
+
+            override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String {
+                attempted = true
+                throw RuntimeException("wallet call failed", AmbiguousBroadcastException("Core did not confirm the broadcast"))
+            }
+
+            override suspend fun pendingSends(): List<PendingSend> = if (attempted) listOf(intent) else emptyList()
+        }
+        render(gateway = wrapped)
+        type("To", recipient)
+        type("Amount", "1.25")
+        requestEstimate()
+
+        scrollTo("Review & Send")
+        compose.onNodeWithText("Review & Send").performClick()
+        compose.onNodeWithText("Send").performClick()
+
+        scrollTo("Outcome unknown")
+        compose.onNodeWithText("Outcome unknown").assertIsDisplayed()
+        compose.onNodeWithText("Check History before you send again", substring = true).assertIsDisplayed()
+        scrollTo("Review & Send")
+        compose.onNodeWithText("Review & Send").assertIsNotEnabled()
     }
 
     @Test

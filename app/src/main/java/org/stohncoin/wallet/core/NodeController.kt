@@ -38,7 +38,7 @@ import org.stohncoin.wallet.wallet.BackupReminder
 import org.stohncoin.wallet.wallet.BackupVerification
 import org.stohncoin.wallet.wallet.ImportResult
 import org.stohncoin.wallet.wallet.WalletInfo
-import org.stohncoin.wallet.wallet.AmbiguousBroadcastException
+import org.stohncoin.wallet.wallet.isAmbiguousBroadcast
 import org.stohncoin.wallet.wallet.WalletRpc
 import java.io.File
 
@@ -414,8 +414,10 @@ class NodeController private constructor(context: Context) : SendGateway {
                 try {
                     if (attemptSecret != null) rpc.unlock(attemptSecret)
                     val txid = rpc.send(estimate)
-                    // A spend is when a stale backup starts losing real money, so count it.
-                    recordSend()
+                    // A spend is when a stale backup starts losing real money, so count it. The
+                    // payment has already gone out, so a bookkeeping failure must never turn this
+                    // success into an error the screen calls a failed send.
+                    runCatching { recordSend() }
                     txid
                 } finally {
                     if (attemptSecret != null) runCatching { rpc.lock() }
@@ -437,7 +439,9 @@ class NodeController private constructor(context: Context) : SendGateway {
      */
     override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String = try {
         broadcastConfirmed(estimate, passphrase)
-    } catch (e: AmbiguousBroadcastException) {
+    } catch (t: Throwable) {
+        // The chain is checked, not the top exception: a wrapped unknown outcome is still one.
+        if (!t.isAmbiguousBroadcast()) throw t
         if (estimate.address.isNotBlank()) {
             runCatching {
                 pendingSendStore.record(
@@ -450,7 +454,7 @@ class NodeController private constructor(context: Context) : SendGateway {
                 )
             }
         }
-        throw e
+        throw t
     }
 
     /**
@@ -468,6 +472,14 @@ class NodeController private constructor(context: Context) : SendGateway {
         if (stillPending.size != stored.size) pendingSendStore.keep(stillPending)
         return stillPending
     }
+
+    /**
+     * Drops every pending record, after the user checked History and found no such payment.
+     *
+     * The record blocks a retry, so it may only be cleared by the user reading the history, never
+     * by a failed lookup: a node that cannot answer must not make the app forget a payment.
+     */
+    override suspend fun clearPendingSends() = pendingSendStore.clear()
 
     /** The stored intents, without asking the node: used by tests to see what a send recorded. */
     internal fun pendingSendIntents(): List<PendingSend> = pendingSendStore.all()
@@ -534,7 +546,13 @@ class NodeController private constructor(context: Context) : SendGateway {
             result
         }
 
-    suspend fun restoreWalletBackup(input: File, password: CharArray, destination: File): ImportResult =
+    /**
+     * Restores a backup and returns what it installed, including whether the labels came back.
+     *
+     * The caller reports a label failure as a partial result: the wallet import already happened
+     * and is never undone, so it must not be described as a failed restore.
+     */
+    suspend fun restoreWalletBackup(input: File, password: CharArray, destination: File): WalletBackupManager.RestoreResult =
         walletMutex.withLock {
             val restored = WalletBackupManager(appContext, node()).restoreCoreBackup(input, password, destination)
             val walletName = destination.name
@@ -543,7 +561,7 @@ class NodeController private constructor(context: Context) : SendGateway {
             // The creation height belongs to the wallet, not to this restore: carry it forward so
             // the next backup still says when the wallet began.
             restored.manifest.creationHeight?.let { rememberWalletCreationHeight(walletName, it) }
-            restored.import
+            restored
         }
 
     /**

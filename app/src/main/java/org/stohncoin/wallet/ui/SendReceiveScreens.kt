@@ -49,9 +49,9 @@ import org.stohncoin.wallet.core.PendingSend
 import org.stohncoin.wallet.core.SendGateway
 import org.stohncoin.wallet.wallet.AddressBook
 import org.stohncoin.wallet.wallet.AddressBookLabel
-import org.stohncoin.wallet.wallet.AmbiguousBroadcastException
 import org.stohncoin.wallet.wallet.Amounts
 import org.stohncoin.wallet.wallet.WalletRpc
+import org.stohncoin.wallet.wallet.isAmbiguousBroadcast
 import org.stohncoin.wallet.security.AddressBookKey
 import org.stohncoin.wallet.security.AppAuthManager
 import java.io.File
@@ -139,7 +139,7 @@ fun SendPage(
                     border = androidx.compose.foundation.BorderStroke(1.dp, Electric)
                 ) {
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Payment pending", color = Electric, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Text("Outcome unknown", color = Electric, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                         pending.forEach { intent ->
                             Text(
                                 "${Amounts.formatFixed(intent.recipientSatoshis)} STOHN to ${intent.recipient}",
@@ -147,10 +147,33 @@ fun SendPage(
                             )
                         }
                         Text(
-                            "Stohn Core did not confirm the broadcast. The payment stays here until the wallet reports it; do not send it again.",
+                            "Stohn Core did not confirm the broadcast, so the payment may already be on its way. Check History before you send again; a second send could pay twice.",
                             color = DarkMuted,
                             fontSize = 10.sp
                         )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        onBusy(true)
+                                        pending = runCatching { node.pendingSends() }.getOrDefault(pending)
+                                        onBusy(false)
+                                    }
+                                }
+                            ) { Text("Check again", color = Electric, fontSize = 12.sp) }
+                            // Deliberate, not automatic: only the user reading History may clear a
+                            // record that exists to stop a second payment.
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        onBusy(true)
+                                        runCatching { node.clearPendingSends() }
+                                        pending = emptyList()
+                                        onBusy(false)
+                                    }
+                                }
+                            ) { Text("I checked History", color = Electric, fontSize = 12.sp) }
+                        }
                     }
                 }
             }
@@ -271,10 +294,19 @@ fun SendPage(
         item {
             Button(
                 onClick = { showConfirm = true },
-                enabled = !busy && estimate != null && address.isNotBlank() && (Amounts.parse(amountText) ?: 0L) > 0L && (info?.encrypted != true || passphrase.isNotEmpty()),
+                enabled = !busy && pending.isEmpty() && estimate != null && address.isNotBlank() && (Amounts.parse(amountText) ?: 0L) > 0L && (info?.encrypted != true || passphrase.isNotEmpty()),
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 shape = RoundedCornerShape(16.dp)
             ) { Text("Review & Send", fontWeight = FontWeight.Bold) }
+        }
+        if (pending.isNotEmpty()) item {
+            Text(
+                "A payment's outcome is unknown. Check History before you send again.",
+                color = Danger,
+                fontSize = 11.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
         item { Text("Only send STOHN to a STOHN address. Transactions cannot be reversed.", color = DarkMuted, fontSize = 10.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
     }
@@ -315,13 +347,29 @@ fun SendPage(
                             toast(context, "Transaction sent")
                             passphrase = ""
                             onComplete()
-                        } catch (e: AmbiguousBroadcastException) {
-                            // The gateway already recorded the intent, so show it as pending rather
-                            // than as a failure: the payment may be on its way.
-                            toast(context, "Payment pending: the wallet has not reported it yet")
-                            pending = runCatching { node.pendingSends() }.getOrDefault(pending)
                         } catch (t: Throwable) {
-                            toast(context, "Send failed: ${t.message}")
+                            // The whole cause chain decides this, not the top exception: an unknown
+                            // outcome can arrive wrapped, and calling it a failure is what invites
+                            // a second payment. The gateway already recorded the intent; if that
+                            // store turned out empty, echo the attempt so the warning still names
+                            // the payment at risk.
+                            if (t.isAmbiguousBroadcast()) {
+                                toast(context, "Outcome unknown. Check History before you send again.")
+                                val reported = runCatching { node.pendingSends() }.getOrDefault(emptyList())
+                                pending = reported.ifEmpty {
+                                    listOf(
+                                        PendingSend(
+                                            recipient = confirmed.address,
+                                            recipientSatoshis = confirmed.recipientSatoshis,
+                                            feeSatoshis = confirmed.feeSatoshis,
+                                            createdAtMillis = System.currentTimeMillis()
+                                        )
+                                    )
+                                }
+                            } else {
+                                // Core refused it, so nothing left the app and the reason is true.
+                                toast(context, "Payment not sent: ${t.message}")
+                            }
                         } finally {
                             passChars?.fill('\u0000')
                             passphrase = ""

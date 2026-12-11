@@ -74,8 +74,11 @@ class WalletBackupManager internal constructor(
             destination.parentFile?.mkdirs()
             val imported = CoreWalletMigration(runtime).import(contents.wallet, destination)
             // Labels live outside the wallet file, so re-apply them only after the import succeeds.
-            restoreAddressBook(contents.labels)
-            RestoreResult(imported, contents.manifest)
+            // At this point the wallet is installed, so a label failure must not throw: that would
+            // tell the user the restore failed and send them into a second import of a wallet that
+            // is already on disk. It is reported as a partial result instead.
+            val labelsRestored = restoreAddressBook(contents.labels)
+            RestoreResult(imported, contents.manifest, labelsRestored)
         } finally {
             decrypted.delete()
             if (stagedWallet.exists()) stagedWallet.delete()
@@ -83,16 +86,23 @@ class WalletBackupManager internal constructor(
         }
     }
 
-    private fun restoreAddressBook(restored: List<AddressBookLabel>) {
+    /**
+     * Re-applies the backup's labels, and says whether they are now in place.
+     *
+     * False means the wallet was imported but the labels could not be written: no Keystore key is
+     * available, or the write failed. Nothing is written in plaintext and an existing encrypted
+     * book is left as it is, so the user loses names, never a wallet and never the old labels.
+     */
+    private fun restoreAddressBook(restored: List<AddressBookLabel>): Boolean {
         val usable = restored.filter { it.raw.isNotBlank() && it.label.isNotBlank() }
-        if (usable.isEmpty()) return
+        if (usable.isEmpty()) return true
         val dir = File(filesDir, "addressbook")
-        val key = addressBookKey()
+        val key = addressBookKey() ?: return false
         // Keep labels saved after the backup was taken; the backup wins for the same address.
         val merged = LinkedHashMap<String, AddressBookLabel>()
         AddressBook.load(dir, key).labels.forEach { merged[it.raw] = it }
         usable.forEach { merged[it.raw] = it }
-        AddressBook.save(dir, merged.values.toList(), key)
+        return runCatching { AddressBook.save(dir, merged.values.toList(), key) }.isSuccess
     }
 
     fun packageMigrationSnapshot(
@@ -164,8 +174,18 @@ class WalletBackupManager internal constructor(
 
     data class BackupResult(val file: File, val sha256: String)
 
-    /** What a restore installed, plus the manifest that identified the wallet before it ran. */
-    data class RestoreResult(val import: ImportResult, val manifest: BackupManifest)
+    /**
+     * What a restore installed, plus the manifest that identified the wallet before it ran.
+     *
+     * [labelsRestored] is false when the wallet is in place but the backup's address-book labels
+     * could not be re-applied. The import still counts as done: the caller must say so, because a
+     * retry would hit an existing destination and confuse the user about which wallet they have.
+     */
+    data class RestoreResult(
+        val import: ImportResult,
+        val manifest: BackupManifest,
+        val labelsRestored: Boolean = true
+    )
 
     companion object {
         private const val MAX_WALLET_BYTES = 512L * 1024 * 1024
