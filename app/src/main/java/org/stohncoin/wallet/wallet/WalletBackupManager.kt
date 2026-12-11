@@ -20,14 +20,21 @@ import org.stohncoin.wallet.security.AddressBookKey
 class WalletBackupManager internal constructor(
     private val cacheDir: File,
     private val filesDir: File,
-    private val runtime: RuntimeBackend
+    private val runtime: RuntimeBackend,
+    private val addressBookKey: () -> javax.crypto.SecretKey? = { AddressBookKey.get() }
 ) {
     /**
      * The app constructs it with a [Context]; the two directories it actually uses are taken
      * instead of the context itself so the backup and restore paths stay unit-testable on the JVM.
+     *
+     * [addressBookKey] is a provider rather than a key so the Keystore is only touched when labels
+     * are actually read or written, and a test can hand in its own AES key.
      */
-    constructor(context: Context, runtime: RuntimeBackend) :
-        this(context.cacheDir, context.filesDir, runtime)
+    constructor(
+        context: Context,
+        runtime: RuntimeBackend,
+        addressBookKey: () -> javax.crypto.SecretKey? = { AddressBookKey.get() }
+    ) : this(context.cacheDir, context.filesDir, runtime, addressBookKey)
 
     /**
      * [creationHeight] is the wallet's birthday as this app knows it: the chain height at which the
@@ -80,7 +87,7 @@ class WalletBackupManager internal constructor(
         val usable = restored.filter { it.raw.isNotBlank() && it.label.isNotBlank() }
         if (usable.isEmpty()) return
         val dir = File(filesDir, "addressbook")
-        val key = AddressBookKey.get()
+        val key = addressBookKey()
         // Keep labels saved after the backup was taken; the backup wins for the same address.
         val merged = LinkedHashMap<String, AddressBookLabel>()
         AddressBook.load(dir, key).labels.forEach { merged[it.raw] = it }
@@ -107,12 +114,14 @@ class WalletBackupManager internal constructor(
         // Decrypt the address book into a temporary plaintext file so an encrypted book is
         // packaged as JSON rather than as ciphertext.
         val labelsDir = File(filesDir, "addressbook")
-        val labelsKey = AddressBookKey.get()
+        val labelsKey = addressBookKey()
         val labelsBook = AddressBook.load(labelsDir, labelsKey)
         val plainLabelsDir = if (labelsBook.labels.isNotEmpty()) {
             val d = File(cacheDir, "stohn-labels-${System.currentTimeMillis()}")
             d.mkdirs()
-            AddressBook.save(d, labelsBook.labels, null)
+            // Explicit plaintext staging: the directory is app-private cache and the file is
+            // packaged into the encrypted container immediately, then removed with the directory.
+            AddressBook.save(d, labelsBook.labels, key = null, plaintextOk = true)
             d
         } else null
         try {

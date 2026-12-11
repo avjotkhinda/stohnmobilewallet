@@ -268,7 +268,9 @@ fun SendPage(
             },
             confirmButton = {
                 Button(onClick = {
-                    val amount = Amounts.parse(amountText) ?: return@Button
+                    // The quote the dialog showed is the transaction that gets signed: it is
+                    // never rebuilt from the fields, so its fee and recipient cannot drift.
+                    val confirmed = estimate ?: return@Button
                     showConfirm = false
                     scope.launch {
                         onBusy(true)
@@ -277,7 +279,7 @@ fun SendPage(
                         // here means the immutable copy is collectable before the RPC even starts.
                         passphrase = ""
                         try {
-                            node.send(address, amount, passChars, subtractFee, confTarget, selectedInputs)
+                            node.send(confirmed, passChars)
                             runCatching { withContext(Dispatchers.IO) { persistLabel(addressBookDir, address.trim(), label, addressBookKey) } }
                             toast(context, "Transaction sent")
                             passphrase = ""

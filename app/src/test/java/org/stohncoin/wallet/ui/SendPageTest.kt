@@ -45,11 +45,8 @@ class SendPageTest {
     private var completed = false
 
     private data class Submission(
-        val address: String,
-        val amountSatoshis: Long,
-        val passphrase: String?,
-        val subtractFee: Boolean,
-        val confTarget: Int?
+        val estimate: WalletRpc.FeeEstimate,
+        val passphrase: String?
     )
 
     private val gateway = object : SendGateway {
@@ -64,19 +61,16 @@ class SendPageTest {
             return WalletRpc.FeeEstimate(
                 feeSatoshis = 1_000L,
                 totalSatoshis = amountSatoshis + 1_000L,
-                recipientSatoshis = amountSatoshis
+                recipientSatoshis = amountSatoshis,
+                fundedPsbt = "psbt-quoted"
             )
         }
 
         override suspend fun send(
-            address: String,
-            amountSatoshis: Long,
-            passphrase: CharArray?,
-            subtractFeeFromAmount: Boolean,
-            confTarget: Int?,
-            inputs: List<WalletRpc.Utxo>
+            estimate: WalletRpc.FeeEstimate,
+            passphrase: CharArray?
         ): String {
-            submitted = Submission(address, amountSatoshis, passphrase?.concatToString(), subtractFeeFromAmount, confTarget)
+            submitted = Submission(estimate, passphrase?.concatToString())
             return "txid"
         }
     }
@@ -182,9 +176,10 @@ class SendPageTest {
         compose.onNodeWithText("Send").performClick()
         compose.waitUntil(5_000) { completed }
 
-        assertEquals(recipient, submitted?.address)
-        assertEquals(125_000_000L, submitted?.amountSatoshis)
-        assertEquals(false, submitted?.subtractFee)
+        assertEquals(recipient, estimatedFor?.first)
+        assertEquals(125_000_000L, submitted?.estimate?.recipientSatoshis)
+        assertEquals("the quoted transaction is the one that is sent", "psbt-quoted", submitted?.estimate?.fundedPsbt)
+        assertEquals(false, estimatedFor?.third)
         assertTrue("the screen must report a completed send", completed)
     }
 
@@ -192,7 +187,7 @@ class SendPageTest {
     fun `coin control forwards the selected inputs to estimate and send`() {
         val selected = listOf(WalletRpc.Utxo("txid-coin", 3, "SaddrCoin", 2_000_000L, 4, true))
         var estimateInputs: List<WalletRpc.Utxo> = emptyList()
-        var sendInputs: List<WalletRpc.Utxo> = emptyList()
+        var sentEstimate: WalletRpc.FeeEstimate? = null
         val gateway = object : SendGateway {
             override suspend fun estimateFee(
                 address: String,
@@ -202,17 +197,13 @@ class SendPageTest {
                 inputs: List<WalletRpc.Utxo>
             ): WalletRpc.FeeEstimate {
                 estimateInputs = inputs
-                return WalletRpc.FeeEstimate(1_000L, amountSatoshis + 1_000L, amountSatoshis)
+                return WalletRpc.FeeEstimate(1_000L, amountSatoshis + 1_000L, amountSatoshis, fundedPsbt = "psbt-coin")
             }
             override suspend fun send(
-                address: String,
-                amountSatoshis: Long,
-                passphrase: CharArray?,
-                subtractFeeFromAmount: Boolean,
-                confTarget: Int?,
-                inputs: List<WalletRpc.Utxo>
+                estimate: WalletRpc.FeeEstimate,
+                passphrase: CharArray?
             ): String {
-                sendInputs = inputs
+                sentEstimate = estimate
                 return "txid"
             }
         }
@@ -228,7 +219,7 @@ class SendPageTest {
         compose.onNodeWithText("Review & Send").performClick()
         compose.onNodeWithText("Send").performClick()
         compose.waitUntil(5_000) { completed }
-        assertEquals(selected, sendInputs)
+        assertEquals("psbt-coin", sentEstimate?.fundedPsbt)
     }
 
     @Test
@@ -249,7 +240,7 @@ class SendPageTest {
         compose.waitUntil(5_000) { completed }
 
         assertEquals("correct horse", submitted?.passphrase)
-        assertEquals(125_000_000L, submitted?.amountSatoshis)
+        assertEquals(125_000_000L, submitted?.estimate?.recipientSatoshis)
     }
     @Test
     fun `an address without an amount shown disables the estimate button`() {
@@ -293,12 +284,8 @@ class SendPageTest {
                 )
             }
             override suspend fun send(
-                address: String,
-                amountSatoshis: Long,
-                passphrase: CharArray?,
-                subtractFeeFromAmount: Boolean,
-                confTarget: Int?,
-                inputs: List<WalletRpc.Utxo>
+                estimate: WalletRpc.FeeEstimate,
+                passphrase: CharArray?
             ): String {
                 throw Exception("Node rejected the transaction")
             }

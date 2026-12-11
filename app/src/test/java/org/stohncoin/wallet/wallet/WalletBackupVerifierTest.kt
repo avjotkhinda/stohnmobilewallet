@@ -81,7 +81,7 @@ class WalletBackupVerifierTest {
 
     private fun labelsFixture(): String {
         val dir = temporaryFolder.newFolder("labels-source-${System.nanoTime()}")
-        AddressBook.save(dir, listOf(AddressBookLabel("SaddrAlice", "Alice"), AddressBookLabel("SaddrBob", "Bob")))
+        AddressBook.save(dir, listOf(AddressBookLabel("SaddrAlice", "Alice"), AddressBookLabel("SaddrBob", "Bob")), plaintextOk = true)
         return File(dir, "labels.json").readText()
     }
 

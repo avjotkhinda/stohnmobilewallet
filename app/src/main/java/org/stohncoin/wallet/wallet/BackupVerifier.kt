@@ -173,6 +173,9 @@ class WalletBackupVerifier(private val context: Context, private val runtime: Ru
         require(input.isFile) { "Backup file does not exist" }
         require(password.isNotEmpty()) { "Backup password is required" }
         require(input.length() <= MAX_CONTAINER_BYTES) { "Backup file exceeds safety limit" }
+        // Refuse here, on the path the Test Backup screen drives, so an already-current file is
+        // reported before the crypto layer is asked to rewrite it.
+        require(BackupCrypto.needsMigration(input)) { "Backup is already the newest container format" }
         try {
             BackupCrypto.migrateToLatest(input, output, password)
             BackupCrypto.containerVersion(output)

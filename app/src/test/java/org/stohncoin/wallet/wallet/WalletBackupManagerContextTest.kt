@@ -69,6 +69,10 @@ class WalletBackupManagerContextTest {
 
     private fun runtime(): FakeRuntime = FakeRuntime(File(context.filesDir, "runtime").apply { mkdirs() })
 
+    /** A real AES key stands in for the Android Keystore, which no JVM test can reach. */
+    private val addressBookKey: javax.crypto.SecretKey =
+        javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+
     /** The manager refuses to invent a destination directory; the app creates it first. */
     private fun backupPath(): File {
         val dir = File(context.filesDir, "backups").apply { mkdirs() }
@@ -78,8 +82,8 @@ class WalletBackupManagerContextTest {
     @Test
     fun `a Context-built manager exports to and restores from the app's own directories`() {
         // A label saved before the backup must survive; the one inside the backup must be applied.
-        AddressBook.save(File(context.filesDir, "addressbook"), listOf(AddressBookLabel("SaddrOld", "SavedLater")))
-        val manager = WalletBackupManager(context, runtime())
+        AddressBook.save(File(context.filesDir, "addressbook"), listOf(AddressBookLabel("SaddrOld", "SavedLater")), plaintextOk = true)
+        val manager = WalletBackupManager(context, runtime(), addressBookKey = { addressBookKey })
         val backup = backupPath()
 
         val result = runBlocking {
@@ -103,7 +107,7 @@ class WalletBackupManagerContextTest {
 
     @Test
     fun `staging happens in the app cache and nothing plaintext is left there`() {
-        val manager = WalletBackupManager(context, runtime())
+        val manager = WalletBackupManager(context, runtime(), addressBookKey = { addressBookKey })
         val backup = backupPath()
         runBlocking { manager.createCoreBackup(backup, password.toCharArray(), "stohn-wallet", 1L) }
         runBlocking { manager.restoreCoreBackup(backup, password.toCharArray(), File(context.filesDir, "out.dat")) }
@@ -116,7 +120,7 @@ class WalletBackupManagerContextTest {
     fun `an export refuses a destination directory that does not exist`() {
         // Silently creating the directory would let a mistyped path scatter backups through the
         // filesystem; the caller has to mean it.
-        val manager = WalletBackupManager(context, runtime())
+        val manager = WalletBackupManager(context, runtime(), addressBookKey = { addressBookKey })
         val absent = File(File(context.filesDir, "never-created"), "wallet.stohnbackup")
 
         val failure = runCatching {
@@ -130,19 +134,21 @@ class WalletBackupManagerContextTest {
 
     @Test
     fun `restored labels are merged into the app's address book`() {
-        AddressBook.save(File(context.filesDir, "addressbook"), listOf(AddressBookLabel("SaddrOld", "Kept")))
-        val manager = WalletBackupManager(context, runtime())
+        AddressBook.save(File(context.filesDir, "addressbook"), listOf(AddressBookLabel("SaddrOld", "Kept")), plaintextOk = true)
+        val manager = WalletBackupManager(context, runtime(), addressBookKey = { addressBookKey })
         val backup = backupPath()
         runBlocking { manager.createCoreBackup(backup, password.toCharArray(), "stohn-wallet", 1L) }
 
         // Labels added after the backup was taken are not in the container, so the merge has both.
+        // The book is already encrypted by the export, so the reset uses the same key.
         AddressBook.save(
             File(context.filesDir, "addressbook"),
-            listOf(AddressBookLabel("SaddrOld", "Kept"))
+            listOf(AddressBookLabel("SaddrOld", "Kept")),
+            addressBookKey
         )
         runBlocking { manager.restoreCoreBackup(backup, password.toCharArray(), File(context.filesDir, "out.dat")) }
 
-        val book = AddressBook.load(File(context.filesDir, "addressbook"))
+        val book = AddressBook.load(File(context.filesDir, "addressbook"), addressBookKey)
         assertEquals("Kept", book.labelFor("SaddrOld"))
         assertFalse("the restore wrote nowhere near the address book", book.labels.isEmpty())
     }

@@ -19,7 +19,7 @@ class AddressBookRoundTripTest {
             AddressBookLabel("Sdef456", "Bob")
         )
         // Save
-        AddressBook.save(dir, labels)
+        AddressBook.save(dir, labels, plaintextOk = true)
         // Verify on-disk JSON
         val written = File(dir, "labels.json").readText()
         assertTrue("should contain labels key", written.contains("\"labels\":["))
@@ -43,7 +43,7 @@ class AddressBookRoundTripTest {
             AddressBookLabel("Sabc123", "Caf\u00e9 \"quoted\" \\ back\\slash"),
             AddressBookLabel("Sdef456", "line1\nline2\ttabbed")
         )
-        AddressBook.save(dir, labels)
+        AddressBook.save(dir, labels, plaintextOk = true)
         val loaded = AddressBook.load(dir)
         assertEquals(labels, loaded.labels)
     }
@@ -70,7 +70,7 @@ class AddressBookRoundTripTest {
         val labels = listOf(AddressBookLabel("", "Alice"))
         var failed = false
         try {
-            AddressBook.save(dir, labels)
+            AddressBook.save(dir, labels, plaintextOk = true)
         } catch (e: IllegalArgumentException) {
             failed = true
         }
@@ -83,7 +83,7 @@ class AddressBookRoundTripTest {
         val labels = listOf(AddressBookLabel("raw", ""))
         var failed = false
         try {
-            AddressBook.save(dir, labels)
+            AddressBook.save(dir, labels, plaintextOk = true)
         } catch (e: IllegalArgumentException) {
             failed = true
         }

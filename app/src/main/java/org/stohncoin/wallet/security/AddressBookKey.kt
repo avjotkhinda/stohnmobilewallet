@@ -9,8 +9,9 @@ import javax.crypto.SecretKey
 
 /**
  * Provides the AES key used to encrypt the address book at rest, held in the Android Keystore so it
- * cannot be extracted. Fail-closed: returns null when the keystore is unavailable, in which case
- * the address book degrades to plaintext storage rather than crashing or losing data.
+ * cannot be extracted. Fail-closed: returns null when the keystore is unavailable, and a write with
+ * no key is refused rather than falling back to plaintext. Existing encrypted data is preserved and
+ * the UI reports the save failure.
  */
 object AddressBookKey {
     private const val ALIAS = "stohn_addressbook_key"

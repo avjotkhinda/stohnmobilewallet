@@ -79,7 +79,14 @@ class WalletBackupManagerTest {
     }
 
     private fun manager(runtime: RuntimeBackend): WalletBackupManager =
-        WalletBackupManager(cacheDir(), filesDir(), runtime)
+        newManager(cacheDir(), filesDir(), runtime)
+
+    /** A real AES key stands in for the Android Keystore, which no JVM test can reach. */
+    private val addressBookKey: javax.crypto.SecretKey =
+        javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+
+    private fun newManager(cache: File, files: File, runtime: RuntimeBackend): WalletBackupManager =
+        WalletBackupManager(cache, files, runtime) { addressBookKey }
 
     private fun cacheDir(): File = temporaryFolder.newFolder("cache-${System.nanoTime()}")
 
@@ -94,11 +101,11 @@ class WalletBackupManagerTest {
     private fun saveLabels(filesDir: File, labels: List<AddressBookLabel>) {
         val dir = File(filesDir, "addressbook")
         dir.mkdirs()
-        AddressBook.save(dir, labels)
+        AddressBook.save(dir, labels, plaintextOk = true)
     }
 
     private fun loadLabels(filesDir: File): List<AddressBookLabel> =
-        AddressBook.load(File(filesDir, "addressbook")).labels
+        AddressBook.load(File(filesDir, "addressbook"), addressBookKey).labels
 
     /** Builds a container the way a backup does, so restore has something real to open. */
     private fun backupFile(name: String = "backup.stohnbackup"): File {
@@ -117,7 +124,7 @@ class WalletBackupManagerTest {
         val filesDir = filesDir()
         saveLabels(filesDir, listOf(AddressBookLabel("SaddrAlice", "Alice")))
 
-        val result = WalletBackupManager(cacheDir(), filesDir, FakeRuntime(temporaryFolder.root))
+        val result = newManager(cacheDir(), filesDir, FakeRuntime(temporaryFolder.root))
             .packageMigrationSnapshot(source, destination, password.toCharArray(), "stohn-wallet", 1000L)
 
         assertEquals(destination, result.file)
@@ -137,7 +144,7 @@ class WalletBackupManagerTest {
     @Test
     fun `packaging records the app version the backup was taken with`() {
         val destination = File(temporaryFolder.root, "versioned.stohnbackup")
-        WalletBackupManager(cacheDir(), filesDir(), FakeRuntime(temporaryFolder.root))
+        newManager(cacheDir(), filesDir(), FakeRuntime(temporaryFolder.root))
             .packageMigrationSnapshot(snapshot(), destination, password.toCharArray(), "stohn-wallet", 7L)
 
         val plaintext = File(temporaryFolder.root, "versioned.snapshot")
@@ -156,7 +163,7 @@ class WalletBackupManagerTest {
     fun `packaging omits labels when the address book does not exist`() {
         val destination = File(temporaryFolder.root, "no-labels.stohnbackup")
 
-        WalletBackupManager(cacheDir(), filesDir(), FakeRuntime(temporaryFolder.root))
+        newManager(cacheDir(), filesDir(), FakeRuntime(temporaryFolder.root))
             .packageMigrationSnapshot(snapshot(), destination, password.toCharArray(), "stohn-wallet", 1L)
 
         val plaintext = File(temporaryFolder.root, "no-labels.snapshot")
@@ -171,7 +178,7 @@ class WalletBackupManagerTest {
         val cacheDir = cacheDir()
         val captured = password.toCharArray()
 
-        WalletBackupManager(cacheDir, filesDir(), FakeRuntime(temporaryFolder.root))
+        newManager(cacheDir, filesDir(), FakeRuntime(temporaryFolder.root))
             .packageMigrationSnapshot(snapshot(), File(temporaryFolder.root, "clean.stohnbackup"), captured, "stohn-wallet", 1L)
 
         assertTrue("the plaintext archive must not survive packaging", cacheDir.listFiles().isNullOrEmpty())
@@ -181,7 +188,7 @@ class WalletBackupManagerTest {
     @Test
     fun `packaging refuses a missing snapshot, an empty password or a destination that is the snapshot`() {
         val source = snapshot()
-        val manager = WalletBackupManager(cacheDir(), filesDir(), FakeRuntime(temporaryFolder.root))
+        val manager = newManager(cacheDir(), filesDir(), FakeRuntime(temporaryFolder.root))
 
         expectFailure("Backup snapshot does not exist") {
             manager.packageMigrationSnapshot(
@@ -226,7 +233,7 @@ class WalletBackupManagerTest {
     fun `createCoreBackup asks for a fresh snapshot and deletes it afterwards`() = runBlocking {
         val runtime = FakeRuntime(temporaryFolder.root)
         val destination = File(temporaryFolder.root, "created.stohnbackup")
-        val manager = WalletBackupManager(cacheDir(), filesDir(), runtime)
+        val manager = newManager(cacheDir(), filesDir(), runtime)
 
         val result = manager.createCoreBackup(destination, password.toCharArray(), "stohn-wallet", 4242L)
 
@@ -244,7 +251,7 @@ class WalletBackupManagerTest {
     @Test
     fun `createCoreBackup deletes the snapshot even when packaging fails`() = runBlocking {
         val runtime = FakeRuntime(temporaryFolder.root)
-        val manager = WalletBackupManager(cacheDir(), filesDir(), runtime)
+        val manager = newManager(cacheDir(), filesDir(), runtime)
         val unwritable = File(temporaryFolder.root, "no-such-dir/backup.stohnbackup")
 
         runCatching { manager.createCoreBackup(unwritable, password.toCharArray(), "stohn-wallet", 1L) }
@@ -257,7 +264,7 @@ class WalletBackupManagerTest {
     @Test
     fun `createCoreBackup validates its arguments before touching the runtime`() = runBlocking {
         val runtime = FakeRuntime(temporaryFolder.root)
-        val manager = WalletBackupManager(cacheDir(), filesDir(), runtime)
+        val manager = newManager(cacheDir(), filesDir(), runtime)
         val destination = File(temporaryFolder.root, "never.stohnbackup")
 
         expectFailure("Backup password is required") {
@@ -281,7 +288,7 @@ class WalletBackupManagerTest {
         val filesDir = filesDir()
         val destination = File(temporaryFolder.root, "restored-wallet.dat")
 
-        val result = WalletBackupManager(cacheDir(), filesDir, runtime)
+        val result = newManager(cacheDir(), filesDir, runtime)
             .restoreCoreBackup(backup, password.toCharArray(), destination)
 
         assertEquals(destination, result.import.destination)
@@ -306,11 +313,11 @@ class WalletBackupManagerTest {
         val backup = File(temporaryFolder.root, "labels.stohnbackup")
         val packingFiles = filesDir()
         saveLabels(packingFiles, listOf(AddressBookLabel("SaddrAlice", "Alice"), AddressBookLabel("SaddrBob", "Bob")))
-        WalletBackupManager(cacheDir(), packingFiles, FakeRuntime(temporaryFolder.root))
+        newManager(cacheDir(), packingFiles, FakeRuntime(temporaryFolder.root))
             .packageMigrationSnapshot(snapshot(), backup, password.toCharArray(), "stohn-wallet", 1L)
 
         runBlocking {
-            WalletBackupManager(cacheDir(), filesDir, FakeRuntime(temporaryFolder.root))
+            newManager(cacheDir(), filesDir, FakeRuntime(temporaryFolder.root))
                 .restoreCoreBackup(backup, password.toCharArray(), File(temporaryFolder.root, "restored-labels.dat"))
         }
 
@@ -325,11 +332,11 @@ class WalletBackupManagerTest {
         val filesDir = filesDir()
         saveLabels(filesDir, listOf(AddressBookLabel("SaddrOld", "Kept")))
         val backup = File(temporaryFolder.root, "plain.stohnbackup")
-        WalletBackupManager(cacheDir(), filesDir(), FakeRuntime(temporaryFolder.root))
+        newManager(cacheDir(), filesDir(), FakeRuntime(temporaryFolder.root))
             .packageMigrationSnapshot(snapshot(), backup, password.toCharArray(), "stohn-wallet", 1L)
 
         runBlocking {
-            WalletBackupManager(cacheDir(), filesDir(), FakeRuntime(temporaryFolder.root))
+            newManager(cacheDir(), filesDir(), FakeRuntime(temporaryFolder.root))
                 .restoreCoreBackup(backup, password.toCharArray(), File(temporaryFolder.root, "restored-plain.dat"))
         }
 
@@ -343,7 +350,7 @@ class WalletBackupManagerTest {
         val captured = password.toCharArray()
 
         runBlocking {
-            WalletBackupManager(cacheDir, filesDir(), FakeRuntime(temporaryFolder.root))
+            newManager(cacheDir, filesDir(), FakeRuntime(temporaryFolder.root))
                 .restoreCoreBackup(backup, captured, File(temporaryFolder.root, "restored-clean.dat"))
         }
 
@@ -361,7 +368,7 @@ class WalletBackupManagerTest {
 
         val failure = runCatching {
             runBlocking {
-                WalletBackupManager(cacheDir, filesDir(), runtime)
+                newManager(cacheDir, filesDir(), runtime)
                     .restoreCoreBackup(backup, captured, File(temporaryFolder.root, "restored-rejected.dat"))
             }
         }.exceptionOrNull()
@@ -390,7 +397,7 @@ class WalletBackupManagerTest {
 
         expectFailure("Backup wallet checksum mismatch") {
             runBlocking {
-                WalletBackupManager(cacheDir(), filesDir(), FakeRuntime(temporaryFolder.root))
+                newManager(cacheDir(), filesDir(), FakeRuntime(temporaryFolder.root))
                     .restoreCoreBackup(backup, password.toCharArray(), destination)
             }
         }
@@ -401,7 +408,7 @@ class WalletBackupManagerTest {
     fun `restoreCoreBackup validates its arguments before reading the container`() {
         val backup = backupFile("validated.stohnbackup")
         val existing = temporaryFolder.newFile("already-there.dat")
-        val manager = WalletBackupManager(cacheDir(), filesDir(), FakeRuntime(temporaryFolder.root))
+        val manager = newManager(cacheDir(), filesDir(), FakeRuntime(temporaryFolder.root))
 
         expectFailure("Backup file does not exist") {
             runBlocking { manager.restoreCoreBackup(File(temporaryFolder.root, "nope.stohnbackup"), password.toCharArray(), File(temporaryFolder.root, "a.dat")) }
@@ -424,7 +431,7 @@ class WalletBackupManagerTest {
         // A sparse file: the length is over the 600 MiB limit without occupying 600 MiB of disk.
         val huge = File(temporaryFolder.root, "huge.stohnbackup")
         java.io.RandomAccessFile(huge, "rw").use { it.setLength(600L * 1024 * 1024 + 1) }
-        val manager = WalletBackupManager(cacheDir(), filesDir(), FakeRuntime(temporaryFolder.root))
+        val manager = newManager(cacheDir(), filesDir(), FakeRuntime(temporaryFolder.root))
 
         expectFailure("Backup file exceeds safety limit") {
             runBlocking { manager.restoreCoreBackup(huge, password.toCharArray(), File(temporaryFolder.root, "huge.dat")) }

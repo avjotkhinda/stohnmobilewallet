@@ -89,6 +89,34 @@ class AddressBookEncryptionTest {
     }
 
     @Test
+    fun `a save with no key is refused instead of writing plaintext`() {
+        val folder = dir()
+
+        val failure = runCatching { AddressBook.save(folder, listOf(AddressBookLabel("SaddrA", "Plain"))) }
+
+        assertTrue("a missing keystore key must fail the save", failure.isFailure)
+        assertTrue("no file may be created", !File(folder, "labels.json").exists())
+    }
+
+    @Test
+    fun `a save with no key never replaces an encrypted book`() {
+        val folder = dir()
+        val k = key()
+        AddressBook.save(folder, listOf(AddressBookLabel("SaddrA", "Kept")), k)
+        val file = File(folder, "labels.json")
+        val before = file.readBytes()
+
+        // Even the explicit plaintext-staging path refuses to overwrite ciphertext.
+        val failure = runCatching {
+            AddressBook.save(folder, listOf(AddressBookLabel("SaddrB", "New")), key = null, plaintextOk = true)
+        }
+
+        assertTrue("the write must fail", failure.isFailure)
+        assertTrue("the encrypted file must be byte-for-byte unchanged", before.contentEquals(file.readBytes()))
+        assertEquals(listOf(AddressBookLabel("SaddrA", "Kept")), AddressBook.load(folder, k).labels)
+    }
+
+    @Test
     fun `an encrypted book whose first byte looks like plaintext is still read`() {
         val folder = dir()
         val k = key()

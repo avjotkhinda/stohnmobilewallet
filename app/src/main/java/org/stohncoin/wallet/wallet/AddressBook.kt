@@ -159,8 +159,29 @@ data class AddressBook(val labels: List<AddressBookLabel>) {
             return AddressBook(list)
         }
 
-        fun save(dir: File, labels: List<AddressBookLabel>, key: SecretKey? = null): AddressBook {
+        /**
+         * Writes the book, encrypted when [key] is given.
+         *
+         * Fail-closed: with no key the write is refused unless [plaintextOk] is set, and even then
+         * it will not replace an encrypted book. A transient Keystore failure therefore cannot
+         * create a plaintext copy or overwrite the readable encrypted one; the caller reports the
+         * save failure instead. The one plaintext caller is the backup staging directory, which
+         * lives in cache and is packaged into the encrypted container.
+         */
+        fun save(
+            dir: File,
+            labels: List<AddressBookLabel>,
+            key: SecretKey? = null,
+            plaintextOk: Boolean = false
+        ): AddressBook {
             require(labels.all { it.raw.isNotBlank() && it.label.isNotBlank() }) { "Invalid address-book labels" }
+            val existing = File(dir, FILENAME)
+            if (key == null) {
+                check(plaintextOk) { "Address-book encryption is unavailable; refusing to write plaintext" }
+                check(!existing.isFile || !isEncrypted(existing.readBytes())) {
+                    "Address-book encryption is unavailable; refusing to replace the encrypted book"
+                }
+            }
             dir.mkdirs()
             val sb = StringBuilder()
             sb.append("{\"labels\":[")
@@ -198,6 +219,10 @@ data class AddressBook(val labels: List<AddressBookLabel>) {
             }
             return AddressBook(labels)
         }
+
+        /** True when [bytes] start with the encrypted file's own marker. */
+        internal fun isEncrypted(bytes: ByteArray): Boolean =
+            bytes.size >= MAGIC.size && bytes.copyOfRange(0, MAGIC.size).contentEquals(MAGIC)
 
         private fun encrypt(plaintext: String, key: SecretKey): ByteArray {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")

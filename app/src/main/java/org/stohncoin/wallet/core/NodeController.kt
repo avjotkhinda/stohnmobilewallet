@@ -391,51 +391,42 @@ class NodeController private constructor(context: Context) : SendGateway {
     override suspend fun estimateFee(address: String, amountSatoshis: Long, subtractFeeFromAmount: Boolean, confTarget: Int?, inputs: List<WalletRpc.Utxo>): WalletRpc.FeeEstimate =
         walletMutex.withLock { walletRpc().estimateFee(address, amountSatoshis, subtractFeeFromAmount, confTarget, inputs) }
 
-    private suspend fun retrySend(
-    address: String,
-    amountSatoshis: Long,
-    passphrase: CharArray?,
-    subtractFeeFromAmount: Boolean,
-    confTarget: Int?,
-    inputs: List<WalletRpc.Utxo> = emptyList()
+    /**
+     * Unlocks, then signs and broadcasts the exact funded transaction the user confirmed.
+     *
+     * Deliberately not retried. A failed unlock is safe to repeat, but a failed broadcast is not:
+     * Core can accept `sendrawtransaction` and lose the reply, and a second attempt would create a
+     * second payment. A timeout is not proof that the first payment failed, so the caller has to
+     * resolve the outcome before sending again.
+     */
+    private suspend fun broadcastConfirmed(
+    estimate: WalletRpc.FeeEstimate,
+    passphrase: CharArray?
 ): String {
         val secret = passphrase?.takeIf { it.isNotEmpty() }
-        var delayMs = 500L
         try {
-            for (attempt in 1..4) {
+            return walletMutex.withLock {
+                val rpc = walletRpc()
+                // WalletRpc.unlock wipes the array it is given, so it gets its own writable copy.
+                val attemptSecret = secret?.copyOf()
                 try {
-                    return walletMutex.withLock {
-                        val rpc = walletRpc()
-                        // WalletRpc.unlock wipes the array it is given, so each attempt hands over
-                        // its own writable copy. Passing the caller's array directly let the first
-                        // attempt destroy the passkey the retries still needed, and left the UI no
-                        // way to retry without turning the String it holds into another copy.
-                        val attemptSecret = secret?.copyOf()
-                        try {
-                            if (attemptSecret != null) rpc.unlock(attemptSecret)
-                            val txid = rpc.send(address, amountSatoshis, subtractFeeFromAmount, confTarget = confTarget, inputs = inputs)
-                            // A spend is when a stale backup starts losing real money, so count it.
-                            recordSend()
-                            txid
-                        } finally {
-                            if (attemptSecret != null) runCatching { rpc.lock() }
-                        }
-                    }
-                } catch (e: Exception) {
-                    if (attempt == 4) throw e
-                    Thread.sleep(delayMs)
-                    delayMs = Math.min(delayMs * 2, 8000L)
+                    if (attemptSecret != null) rpc.unlock(attemptSecret)
+                    val txid = rpc.send(estimate)
+                    // A spend is when a stale backup starts losing real money, so count it.
+                    recordSend()
+                    txid
+                } finally {
+                    if (attemptSecret != null) runCatching { rpc.lock() }
                 }
             }
-            error("Unreachable")
         } finally {
-            // One wipe for the caller-owned copy, after the last attempt that could need it.
+            // One wipe for the caller-owned copy.
             secret?.fill('\u0000')
         }
     }
 
-    override suspend fun send(address: String, amountSatoshis: Long, passphrase: CharArray?, subtractFeeFromAmount: Boolean, confTarget: Int?, inputs: List<WalletRpc.Utxo>): String =
-        retrySend(address, amountSatoshis, passphrase, subtractFeeFromAmount, confTarget, inputs)
+    override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String =
+        broadcastConfirmed(estimate, passphrase)
 
     suspend fun transactions(): List<WalletRpc.WalletTransaction> = walletMutex.withLock { walletRpc().transactions() }
 

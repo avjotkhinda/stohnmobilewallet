@@ -184,7 +184,7 @@ class WalletRpcTest {
 
     @Test
     fun `estimateFee asks Core to fund the transaction and adds the fee on top`() = runBlocking {
-        runtime.objectReply = { JSONObject().put("fee", 0.00002000) }
+        runtime.objectReply = { JSONObject().put("fee", 0.00002000).put("psbt", "psbt-quoted") }
 
         val estimate = WalletRpc(runtime).estimateFee(address, 100_000L, subtractFeeFromAmount = false)
 
@@ -208,7 +208,7 @@ class WalletRpcTest {
 
     @Test
     fun `estimateFee subtracts the fee from the amount when asked`() = runBlocking {
-        runtime.objectReply = { JSONObject().put("fee", 0.00002000) }
+        runtime.objectReply = { JSONObject().put("fee", 0.00002000).put("psbt", "psbt-quoted") }
 
         val estimate = WalletRpc(runtime).estimateFee(address, 100_000L, subtractFeeFromAmount = true)
 
@@ -220,7 +220,7 @@ class WalletRpcTest {
 
     @Test
     fun `estimateFee expresses the confirmation target the way Core documents it`() = runBlocking {
-        runtime.objectReply = { JSONObject().put("fee", 0.00001) }
+        runtime.objectReply = { JSONObject().put("fee", 0.00001).put("psbt", "psbt-quoted") }
 
         WalletRpc(runtime).estimateFee(address, 50_000L, subtractFeeFromAmount = false, confTarget = 6)
 
@@ -231,7 +231,7 @@ class WalletRpcTest {
 
     @Test
     fun `estimateFee ignores a nonsensical confirmation target instead of sending it`() = runBlocking {
-        runtime.objectReply = { JSONObject().put("fee", 0.00001) }
+        runtime.objectReply = { JSONObject().put("fee", 0.00001).put("psbt", "psbt-quoted") }
 
         WalletRpc(runtime).estimateFee(address, 50_000L, subtractFeeFromAmount = false, confTarget = 0)
 
@@ -272,7 +272,7 @@ class WalletRpcTest {
 
     @Test
     fun `estimateFee refuses an amount the fee would swallow`() {
-        runtime.objectReply = { JSONObject().put("fee", 0.00002000) }
+        runtime.objectReply = { JSONObject().put("fee", 0.00002000).put("psbt", "psbt-quoted") }
 
         expectFailure("Amount is too small to cover the transaction fee") {
             runBlocking { WalletRpc(runtime).estimateFee(address, 2_000L, subtractFeeFromAmount = true) }
@@ -282,108 +282,67 @@ class WalletRpcTest {
     // ---- sending -------------------------------------------------------------------------
 
     @Test
-    fun `send passes the documented argument order and returns the txid`() = runBlocking {
-        runtime.stringReply = "txid-abc"
-
-        val txid = WalletRpc(runtime).send(address, 25_000L, subtractFeeFromAmount = false, comment = "lunch")
-
-        assertEquals("sendtoaddress", runtime.method())
-        val params = runtime.params()
-        assertEquals("no confirmation target means the legacy five-argument form", 5, params.length())
-        assertEquals(address, params.getString(0))
-        assertEquals(25_000L, Amounts.fromJsonCoin(params.getDouble(1)))
-        assertEquals("lunch", params.getString(2))
-        assertEquals("", params.getString(3))
-        assertFalse(params.getBoolean(4))
-        assertEquals("txid-abc", txid)
-    }
-
-    @Test
-    fun `send extends the arguments with the feerate options when a target is given`() = runBlocking {
-        runtime.stringReply = "txid-def"
-
-        val txid = WalletRpc(runtime).send(address, 25_000L, subtractFeeFromAmount = true, confTarget = 2)
-
-        val params = runtime.params()
-        assertEquals(8, params.length())
-        assertTrue(params.getBoolean(4))
-        assertTrue(params.getBoolean(5))
-        assertEquals(2, params.getInt(6))
-        assertEquals("conservative", params.getString(7))
-        assertEquals("txid-def", txid)
-    }
-
-    @Test
-    fun `send with selected inputs builds signs and broadcasts a PSBT`() = runBlocking {
+    fun `send signs and broadcasts exactly the PSBT the quote funded`() = runBlocking {
         runtime.objectReply = { method ->
             when (method) {
-                "walletcreatefundedpsbt" -> JSONObject().put("psbt", "psbt-1").put("fee", 0.00001)
-                "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-2")
+                "walletcreatefundedpsbt" -> JSONObject().put("psbt", "psbt-quoted").put("fee", 0.00002000)
+                "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
                 "finalizepsbt" -> JSONObject().put("hex", "rawhex").put("complete", true)
                 else -> JSONObject()
             }
         }
-        runtime.calls.clear()
-        runtime.stringReply = "txid-coin"
-        val inputs = listOf(WalletRpc.Utxo("txid1", 2, "addr", 1_000_000L, 3, true))
+        runtime.stringReply = "txid-abc"
+        val rpc = WalletRpc(runtime)
 
-        val txid = WalletRpc(runtime).send(address, 50_000L, subtractFeeFromAmount = false, inputs = inputs)
+        val estimate = rpc.estimateFee(address, 100_000L, subtractFeeFromAmount = false)
+        val txid = rpc.send(estimate)
 
-        assertEquals("txid-coin", txid)
-        // First call: funded PSBT with the selected input.
-        assertEquals("walletcreatefundedpsbt", runtime.calls[0].method)
-        val fundedParams = runtime.calls[0].params
-        val fundedInputs = fundedParams.getJSONArray(0)
-        assertEquals(1, fundedInputs.length())
-        assertEquals("txid1", fundedInputs.getJSONObject(0).getString("txid"))
-        assertEquals(2, fundedInputs.getJSONObject(0).getInt("vout"))
-        // Then signing, finalizing, broadcasting.
-        assertEquals("walletprocesspsbt", runtime.calls[1].method)
-        assertEquals("psbt-1", runtime.calls[1].params.getString(0))
-        assertEquals("finalizepsbt", runtime.calls[2].method)
-        assertEquals("psbt-2", runtime.calls[2].params.getString(0))
-        assertEquals("sendrawtransaction", runtime.calls[3].method)
+        assertEquals("txid-abc", txid)
+        assertEquals("the quote carries the funded transaction", "psbt-quoted", estimate.fundedPsbt)
+        // The signed bytes come from that quote, not from a new transaction built from the fields.
+        assertEquals(
+            listOf("walletcreatefundedpsbt", "walletprocesspsbt", "finalizepsbt", "sendrawtransaction"),
+            runtime.calls.map { it.method }
+        )
+        assertEquals("psbt-quoted", runtime.calls[1].params.getString(0))
+        assertEquals("psbt-signed", runtime.calls[2].params.getString(0))
         assertEquals("rawhex", runtime.calls[3].params.getString(0))
     }
 
     @Test
-    fun `send with selected inputs fails when Core cannot finalize`() {
+    fun `send fails when Core cannot finalize the quoted transaction`() = runBlocking {
         runtime.objectReply = { method ->
             when (method) {
-                "walletcreatefundedpsbt" -> JSONObject().put("psbt", "psbt-1")
-                "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-2")
+                "walletcreatefundedpsbt" -> JSONObject().put("psbt", "psbt-quoted").put("fee", 0.00001)
+                "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
                 "finalizepsbt" -> JSONObject().put("hex", "").put("complete", false)
                 else -> JSONObject()
             }
         }
-        runtime.calls.clear()
-        val inputs = listOf(WalletRpc.Utxo("txid1", 0, "addr", 1_000_000L, 3, true))
-        expectFailure("could not be finalized") {
-            runBlocking { WalletRpc(runtime).send(address, 50_000L, subtractFeeFromAmount = false, inputs = inputs) }
-        }
+        val rpc = WalletRpc(runtime)
+        val estimate = rpc.estimateFee(address, 50_000L, subtractFeeFromAmount = false)
+
+        expectFailure("could not be finalized") { runBlocking { rpc.send(estimate) } }
     }
 
     @Test
-    fun `coin-control send surfaces a clear error when selected coins cannot cover amount plus fee`() {
+    fun `send refuses a quote that has no funded transaction`() {
+        expectFailure("estimate the fee again") {
+            runBlocking { WalletRpc(runtime).send(WalletRpc.FeeEstimate(1_000L, 11_000L, 10_000L)) }
+        }
+        assertTrue("nothing may reach Core without a funded transaction", runtime.calls.isEmpty())
+    }
+
+    @Test
+    fun `estimateFee surfaces a clear error when selected coins cannot cover amount plus fee`() {
         runtime.failure = IllegalStateException("Insufficient funds")
         runtime.objectReply = { JSONObject() }
         runtime.calls.clear()
         val inputs = listOf(WalletRpc.Utxo("txid1", 2, "addr", 100_000L, 3, true))
 
         expectFailure("cannot cover amount") {
-            runBlocking { WalletRpc(runtime).send(address, 500_000L, subtractFeeFromAmount = false, inputs = inputs) }
+            runBlocking { WalletRpc(runtime).estimateFee(address, 500_000L, subtractFeeFromAmount = false, inputs = inputs) }
         }
-    }
-
-    @Test
-    fun `send refuses an address or amount it cannot use`() {
-        expectFailure("Recipient address is required") {
-            runBlocking { WalletRpc(runtime).send("", 1_000L, subtractFeeFromAmount = false) }
-        }
-        expectFailure("Amount must be a positive number of satoshis") {
-            runBlocking { WalletRpc(runtime).send(address, -1L, subtractFeeFromAmount = false) }
-        }
-        assertTrue(runtime.calls.isEmpty())
     }
 
     // ---- transactions --------------------------------------------------------------------
@@ -446,7 +405,7 @@ class WalletRpcTest {
 
     @Test
     fun `estimateFee forwards selected inputs to Core`() = runBlocking {
-        runtime.objectReply = { JSONObject().put("fee", 0.00002000) }
+        runtime.objectReply = { JSONObject().put("fee", 0.00002000).put("psbt", "psbt-quoted") }
         runtime.calls.clear()
         val inputs = listOf(WalletRpc.Utxo("txid-in", 1, "addr", 1_000_000L, 2, true))
 
@@ -643,17 +602,6 @@ class WalletRpcTest {
             "expected \"$expected\" but got \"${failure.message}\"",
             failure.message.orEmpty().contains(expected)
         )
-    }
-
-    @Test
-    fun `send refuses an amount it cannot represent`() {
-        expectFailure("Amount must be a positive number of satoshis") {
-            runBlocking { WalletRpc(runtime).send(address, 0L, subtractFeeFromAmount = false) }
-        }
-        expectFailure("Amount must be a positive number of satoshis") {
-            runBlocking { WalletRpc(runtime).send(address, Amounts.MAX_SATOSHIS + 1, subtractFeeFromAmount = false) }
-        }
-        assertTrue("a rejected send must not reach Core", runtime.calls.isEmpty())
     }
 
     @Test

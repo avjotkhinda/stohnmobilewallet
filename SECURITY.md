@@ -7,13 +7,20 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
 - Android app-data backup is disabled in the manifest.
 - PRoot, its loader, native dependencies, and downloaded runtime artifacts have pinned SHA-256 values and are checked by the installer/runtime before use.
 - Core RPC binds to `127.0.0.1` and uses Core's per-instance `.cookie` authentication. The app reads that cookie from its private data directory.
-- Address-book labels live only in app-private storage (`filesDir/addressbook/labels.json`) and travel
-  inside the same password-encrypted backup container as `wallet.dat`, so a backup carries them
-  without writing them anywhere plaintext.
+- Address-book labels are encrypted at rest with an Android Keystore key and live only in
+  app-private storage (`filesDir/addressbook/labels.json`); they also travel inside the same
+  password-encrypted backup container as `wallet.dat`. If the Keystore key is unavailable a save is
+  refused: the app reports the failure and never falls back to plaintext or replaces the encrypted
+  file.
+- Payment integrity: the send screen funds one transaction, shows its fee, and the confirmation
+  button signs and broadcasts that exact funded PSBT, so the displayed fee and recipient cannot
+  drift from what is sent. A failed broadcast is not retried automatically, because Core may have
+  accepted the first payment and lost the reply; the app reports the failure instead of risking a
+  second payment.
 - App lock: the PIN is stored only as a salted PBKDF2-HMAC-SHA256 verifier (210k iterations, 16-byte
   random salt) inside `EncryptedSharedPreferences`; the old unsalted digest is still accepted but is
   rewritten on the first correct entry. Failed attempts are throttled with an exponential backoff
-  after eight failures, persisted across restarts, and measured against the monotonic clock as well
+  after five failures, persisted across restarts, and measured against the monotonic clock as well
   as the wall clock, so winding the device clock forward or backward does not shorten a lockout.
   After a reboot the monotonic clock restarts, so the block is re-served from boot: uptime counts
   towards it regardless of what the wall clock says, which means rebooting and then moving the
@@ -97,8 +104,8 @@ home to. The supported responses are local:
   passphrase. The PIN protects local access only; it is not a wallet passphrase and it cannot
   recover funds.
 - **Lost or stolen device:** the throttle allows five free attempts and then caps an attacker at
-  one attempt per fifteen minutes, so a 4-digit PIN is over a year of continuous effort and a
-  6-digit one is out of reach. The verifier itself lives in `EncryptedSharedPreferences` under an Android
+  one attempt per fifteen minutes. A 4-digit PIN therefore takes about 52 days on average and about
+  104 days at worst, and a 6-digit one is out of reach. The verifier itself lives in `EncryptedSharedPreferences` under an Android
   Keystore key, so copying the preference file off a non-rooted device yields nothing usable.
   Re-importing the backup from a fresh install is the recovery path; consider the device's own
   remote-wipe facility for the hardware.

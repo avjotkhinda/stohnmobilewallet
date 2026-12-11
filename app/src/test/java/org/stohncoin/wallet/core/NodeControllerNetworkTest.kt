@@ -491,13 +491,13 @@ class NodeControllerNetworkTest {
     }
 
     @Test
-    fun aFailedSendRetriesWithTheSamePasskeyAndWipesOnlyItsOwnCopies() {
-        // A passkey that survived the first attempt only as NULs in the caller's array is the bug
-        // this covers: WalletRpc.unlock wipes what it is handed, so a retry has to unlock with a
-        // fresh writable copy rather than letting the UI rebuild one from its String.
+    fun anAmbiguousBroadcastIsNotRetried() {
+        // Core can accept sendrawtransaction and lose the reply. A retry would then create a second
+        // payment, so the controller has to stop after one broadcast and report the failure; the
+        // caller reconciles before another send. A timeout is not proof the first payment failed.
         val node = node()
         val unlocked = mutableListOf<String>()
-        var sends = 0
+        var broadcasts = 0
         val fakeBackend = object : RuntimeBackend {
             override val dataDir: java.io.File get() = java.io.File("/tmp/fake-send")
             override val rpcPort: Int get() = 10800
@@ -509,11 +509,16 @@ class NodeControllerNetworkTest {
             override suspend fun rpcVoid(method: String, params: JSONArray, walletName: String?) {
                 if (method == "walletpassphrase") unlocked += params.getString(0)
             }
+            override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject =
+                when (method) {
+                    "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
+                    "finalizepsbt" -> JSONObject().put("hex", "rawhex").put("complete", true)
+                    else -> JSONObject()
+                }
             override suspend fun rpcString(method: String, params: JSONArray, walletName: String?): String {
-                if (method != "sendtoaddress") return ""
-                sends++
-                if (sends == 1) error("node is busy")
-                return "txid-after-retry"
+                if (method != "sendrawtransaction") return ""
+                broadcasts++
+                error("connection reset after Core broadcast the payment")
             }
         }
         val backendField = NodeController::class.java.getDeclaredField("backend")
@@ -522,11 +527,18 @@ class NodeControllerNetworkTest {
         backendField.set(node, fakeBackend)
         val passkey = "hunter2".toCharArray()
         try {
-            val txid = kotlinx.coroutines.runBlocking {
-                node.send("Srecipient", 10_000L, passkey, false, null, emptyList())
+            val estimate = org.stohncoin.wallet.wallet.WalletRpc.FeeEstimate(
+                feeSatoshis = 1_000L,
+                totalSatoshis = 11_000L,
+                recipientSatoshis = 10_000L,
+                fundedPsbt = "psbt-quoted"
+            )
+            val outcome = runCatching {
+                kotlinx.coroutines.runBlocking { node.send(estimate, passkey) }
             }
-            assertEquals("txid-after-retry", txid)
-            assertEquals("each attempt must unlock with the same passkey", listOf("hunter2", "hunter2"), unlocked)
+            assertTrue("the ambiguous failure must reach the caller", outcome.isFailure)
+            assertEquals("one broadcast only", 1, broadcasts)
+            assertEquals(listOf("hunter2"), unlocked)
             assertTrue(
                 "the caller's passkey must be wiped once the send is over",
                 passkey.all { it == '\u0000' }

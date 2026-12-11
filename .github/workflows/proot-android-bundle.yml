@@ -8,6 +8,11 @@ on:
 jobs:
   bundle:
     runs-on: ubuntu-latest
+    # Least privilege: the job checks out the source and uploads a build artifact, so it never
+    # needs to write repository contents, releases or issues. Declared rather than inherited from
+    # whatever the repository default happens to be.
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
       - name: Install bundle tooling

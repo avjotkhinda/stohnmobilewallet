@@ -59,7 +59,8 @@ class BackupVerifierTest {
             listOf(
                 AddressBookLabel("SaddrAlice", "Alice"),
                 AddressBookLabel("SaddrBob", "Bob")
-            )
+            ),
+            plaintextOk = true
         )
         return File(dir, "labels.json").readText()
     }

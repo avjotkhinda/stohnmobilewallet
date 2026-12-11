@@ -18,12 +18,9 @@ interface SendGateway {
         inputs: List<WalletRpc.Utxo> = emptyList()
     ): WalletRpc.FeeEstimate
 
+    /** Signs and broadcasts the exact funded transaction [estimate] quoted. */
     suspend fun send(
-        address: String,
-        amountSatoshis: Long,
-        passphrase: CharArray?,
-        subtractFeeFromAmount: Boolean,
-        confTarget: Int? = null,
-        inputs: List<WalletRpc.Utxo> = emptyList()
+        estimate: WalletRpc.FeeEstimate,
+        passphrase: CharArray?
     ): String
 }

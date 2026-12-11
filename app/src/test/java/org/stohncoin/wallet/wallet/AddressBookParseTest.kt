@@ -32,7 +32,7 @@ class AddressBookParseTest {
         )
 
         val folder = dir()
-        AddressBook.save(folder, labels)
+        AddressBook.save(folder, labels, plaintextOk = true)
         val loaded = AddressBook.load(folder)
 
         assertEquals(labels, loaded.labels)
@@ -51,7 +51,7 @@ class AddressBookParseTest {
         )
 
         val folder = dir()
-        AddressBook.save(folder, labels)
+        AddressBook.save(folder, labels, plaintextOk = true)
 
         assertEquals(labels, AddressBook.load(folder).labels)
     }
@@ -116,7 +116,7 @@ class AddressBookParseTest {
         // A label with no address has nowhere to be shown; writing it would corrupt the book on the
         // next read rather than fail here.
         val failure = runCatching {
-            AddressBook.save(dir(), listOf(AddressBookLabel("", "Alice")))
+            AddressBook.save(dir(), listOf(AddressBookLabel("", "Alice")), plaintextOk = true)
         }.exceptionOrNull()
 
         assertTrue(failure is IllegalArgumentException)

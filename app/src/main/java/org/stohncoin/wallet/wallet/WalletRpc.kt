@@ -34,7 +34,12 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
     data class FeeEstimate(
         val feeSatoshis: Long,
         val totalSatoshis: Long,
-        val recipientSatoshis: Long
+        val recipientSatoshis: Long,
+        /**
+         * The funded transaction Core built for this quote. Sending signs and broadcasts this
+         * exact PSBT, so the fee and outputs the user confirmed are the ones that move funds.
+         */
+        val fundedPsbt: String = ""
     )
 
     /** Uses Core's wallet coin-selection/funding path; never treats a fee-rate as a fee. */
@@ -76,58 +81,26 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
         val fee = Amounts.fromJsonCoin(rawFee)
         val recipient = if (subtractFeeFromAmount) amountSatoshis - fee else amountSatoshis
         require(recipient > 0L) { "Amount is too small to cover the transaction fee" }
+        val psbt = result.optString("psbt")
+        require(psbt.isNotBlank()) { "Core did not return a funded transaction" }
         return FeeEstimate(
             feeSatoshis = fee,
             totalSatoshis = if (subtractFeeFromAmount) amountSatoshis else amountSatoshis + fee,
-            recipientSatoshis = recipient
+            recipientSatoshis = recipient,
+            fundedPsbt = psbt
         )
     }
 
-    suspend fun send(
-        address: String,
-        amountSatoshis: Long,
-        subtractFeeFromAmount: Boolean,
-        comment: String = "",
-        confTarget: Int? = null,
-        inputs: List<Utxo> = emptyList()
-    ): String {
-        require(address.isNotBlank()) { "Recipient address is required" }
-        require(amountSatoshis in 1..Amounts.MAX_SATOSHIS) { "Amount must be a positive number of satoshis" }
-        if (inputs.isEmpty()) {
-            val params = JSONArray()
-                .put(address)
-                .put(Amounts.toJsonCoin(amountSatoshis))
-                .put(comment)
-                .put("")
-                .put(subtractFeeFromAmount)
-            if (confTarget != null && confTarget > 0) {
-                // sendtoaddress: replaceable, conf_target, estimate_mode
-                params.put(true).put(confTarget).put("conservative")
-            }
-            return runtime.rpcString("sendtoaddress", params, walletName)
-        }
-        // Coin control: build, sign and broadcast a transaction spending only the selected inputs.
-        val inputsArr = JSONArray()
-        for (u in inputs) inputsArr.put(JSONObject().put("txid", u.txid).put("vout", u.vout))
-        val outputs = JSONObject().put(address, Amounts.toJsonCoin(amountSatoshis))
-        val options = JSONObject().put("replaceable", true).put("lockUnspents", false)
-        if (subtractFeeFromAmount) options.put("subtractFeeFromOutputs", JSONArray().put(0))
-        if (confTarget != null && confTarget > 0) {
-            options.put("conf_target", confTarget)
-            options.put("estimate_mode", "conservative")
-        }
-        val selectedTotal = inputs.sumOf { it.amountSatoshis }
-        val funded = try {
-            runtime.rpcCall(
-                "walletcreatefundedpsbt",
-                JSONArray().put(inputsArr).put(outputs).put(0).put(options).put(true),
-                walletName
-            )
-        } catch (t: Throwable) {
-            error("Selected coins ($selectedTotal satoshis) cannot cover amount ($amountSatoshis satoshis) plus fee: ${t.message.orEmpty()}")
-        }
-        val psbt = funded.optString("psbt")
-        require(psbt.isNotBlank()) { "Core did not return a funded transaction" }
+    /**
+     * Signs and broadcasts the exact transaction [estimate] quoted.
+     *
+     * The quote and the spend are the same funded PSBT, so coin selection and fee cannot move
+     * between the confirmation the user sees and the bytes that reach the network. Nothing here
+     * rebuilds a transaction from address and amount; a missing quote is refused.
+     */
+    suspend fun send(estimate: FeeEstimate): String {
+        val psbt = estimate.fundedPsbt
+        require(psbt.isNotBlank()) { "No funded transaction to send; estimate the fee again" }
         val processed = runtime.rpcCall("walletprocesspsbt", JSONArray().put(psbt), walletName)
         val signed = processed.optString("psbt", psbt)
         val finalized = runtime.rpcCall("finalizepsbt", JSONArray().put(signed), walletName)
