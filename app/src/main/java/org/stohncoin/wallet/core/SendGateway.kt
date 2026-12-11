@@ -23,4 +23,13 @@ interface SendGateway {
         estimate: WalletRpc.FeeEstimate,
         passphrase: CharArray?
     ): String
+
+    /**
+     * Payments Core may have accepted without telling the app, newest last.
+     *
+     * Empty by default so a scripted gateway does not have to model persistence; the production
+     * gateway reads the record before returning it, so a payment the wallet now reports is gone
+     * from the list.
+     */
+    suspend fun pendingSends(): List<PendingSend> = emptyList()
 }

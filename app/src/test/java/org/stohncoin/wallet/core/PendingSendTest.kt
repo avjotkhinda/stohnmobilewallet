@@ -1,0 +1,139 @@
+package org.stohncoin.wallet.core
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.stohncoin.wallet.wallet.WalletRpc
+
+/**
+ * The record of a payment whose broadcast was never confirmed, and the rule that decides when the
+ * wallet has reported it.
+ *
+ * The rule has to err on the side of keeping a payment visible: resolving an intent that never left
+ * would show money as gone, and it would also hide a payment the user still has to reconcile.
+ */
+@RunWith(RobolectricTestRunner::class)
+class PendingSendTest {
+    private lateinit var prefs: SharedPreferences
+    private lateinit var store: PendingSendStore
+
+    private val recipient = "SRecipientAddressForTests0000000000000000"
+    private val now = 1_700_000_000_000L
+
+    @Before
+    fun setUp() {
+        prefs = ApplicationProvider.getApplicationContext<Context>()
+            .getSharedPreferences("pending_send_test", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        store = PendingSendStore(prefs)
+    }
+
+    private fun intent(amount: Long = 125_000_000L, at: Long = now) =
+        PendingSend(recipient = recipient, recipientSatoshis = amount, feeSatoshis = 1_000L, createdAtMillis = at)
+
+    private fun tx(
+        category: String = "send",
+        amount: Long = -125_000_000L,
+        address: String = recipient,
+        time: Long = now / 1_000L
+    ) = WalletRpc.WalletTransaction(
+        txid = "txid",
+        category = category,
+        amountSatoshis = amount,
+        feeSatoshis = 1_000L,
+        confirmations = 0,
+        address = address,
+        time = time
+    )
+
+    @Test
+    fun `a recorded intent survives a new store over the same file`() {
+        store.record(intent())
+
+        assertEquals(listOf(intent()), PendingSendStore(prefs).all())
+    }
+
+    @Test
+    fun `the on-disk key is unchanged`() {
+        // A rename would forget every pending payment on the next launch.
+        assertEquals("pending_send_intents", PendingSendStore.KEY)
+    }
+
+    @Test
+    fun `clearing removes every record`() {
+        store.record(intent())
+        store.record(intent(amount = 2_000L))
+
+        store.clear()
+
+        assertTrue(store.all().isEmpty())
+    }
+
+    @Test
+    fun `a corrupt list is read as empty instead of crashing the send screen`() {
+        prefs.edit().putString(PendingSendStore.KEY, "[{").commit()
+
+        assertTrue(store.all().isEmpty())
+    }
+
+    @Test
+    fun `an entry that is not an object is skipped`() {
+        prefs.edit().putString(PendingSendStore.KEY, "[42,{\"recipient\":\"$recipient\"}]").commit()
+
+        assertEquals(listOf(PendingSend(recipient, 0L, 0L, 0L)), store.all())
+    }
+
+    @Test
+    fun `the wallet reporting the payment resolves the intent`() {
+        val left = PendingSendReconciler.resolve(listOf(intent()), listOf(tx()))
+
+        assertTrue(left.isEmpty())
+    }
+
+    @Test
+    fun `a received transaction does not resolve a send`() {
+        val left = PendingSendReconciler.resolve(listOf(intent()), listOf(tx(category = "receive", amount = 125_000_000L)))
+
+        assertEquals(listOf(intent()), left)
+    }
+
+    @Test
+    fun `a different amount does not resolve the intent`() {
+        val left = PendingSendReconciler.resolve(listOf(intent()), listOf(tx(amount = -125_000_001L)))
+
+        assertEquals(listOf(intent()), left)
+    }
+
+    @Test
+    fun `a payment to another address does not resolve the intent`() {
+        val left = PendingSendReconciler.resolve(listOf(intent()), listOf(tx(address = "SAnotherAddress000000000000000000000000")))
+
+        assertEquals(listOf(intent()), left)
+    }
+
+    @Test
+    fun `a transaction from before the intent does not resolve it`() {
+        val old = tx(time = (now - PendingSendReconciler.MATCH_WINDOW_MILLIS - 1_000L) / 1_000L)
+
+        val left = PendingSendReconciler.resolve(listOf(intent()), listOf(old))
+
+        assertEquals(listOf(intent()), left)
+    }
+
+    @Test
+    fun `one reported payment resolves only one of two identical intents`() {
+        val second = intent(at = now + 60_000L)
+
+        val left = PendingSendReconciler.resolve(listOf(intent(), second), listOf(tx(time = (now + 60_000L) / 1_000L)))
+
+        // The oldest intent is the one the transaction is taken to settle, and the newer one stays
+        // pending: one payment cannot account for two sends.
+        assertEquals(listOf(second), left)
+    }
+}

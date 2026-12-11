@@ -15,8 +15,11 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
 - Payment integrity: the send screen funds one transaction, shows its fee, and the confirmation
   button signs and broadcasts that exact funded PSBT, so the displayed fee and recipient cannot
   drift from what is sent. A failed broadcast is not retried automatically, because Core may have
-  accepted the first payment and lost the reply; the app reports the failure instead of risking a
-  second payment.
+  accepted the first payment and lost the reply. A refusal Core spells out is shown with its
+  reason; a lost reply is different, so the app writes that send intent to its own preference key
+  and shows the payment as pending until the wallet lists a matching transaction. The record
+  survives a restart, so closing the screen cannot turn a payment that may exist into a payment
+  the user has forgotten.
 - App lock: the PIN is stored only as a salted PBKDF2-HMAC-SHA256 verifier (210k iterations, 16-byte
   random salt) inside `EncryptedSharedPreferences`; the old unsalted digest is still accepted but is
   rewritten on the first correct entry. Failed attempts are throttled with an exponential backoff

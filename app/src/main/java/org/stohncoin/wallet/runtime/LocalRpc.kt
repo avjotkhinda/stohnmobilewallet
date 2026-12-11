@@ -44,7 +44,8 @@ internal class LocalRpc(private val dataDir: File, private val rpcPort: Int, pri
             val response = stream?.use { readLimited(it, MAX_RESPONSE_BYTES) } ?: ""
             val json = org.json.JSONObject(response)
             if (json.has("error") && !json.isNull("error")) {
-                error(json.optJSONObject("error")?.optString("message") ?: "RPC error")
+                // Core answered and refused it, which is a definite outcome, not a lost reply.
+                throw CoreRpcException(json.optJSONObject("error")?.optString("message") ?: "RPC error")
             }
             return json
         } finally {
@@ -91,3 +92,12 @@ internal class LocalRpc(private val dataDir: File, private val rpcPort: Int, pri
         const val MAX_RESPONSE_BYTES = 8 * 1024 * 1024
     }
 }
+
+/**
+ * Core answered and refused the request, so nothing happened and the reason can be shown.
+ *
+ * It extends [IllegalStateException] because that is what this client threw before; callers that
+ * already catch that keep working, and a caller that must tell a refusal from a lost reply can
+ * catch this type first.
+ */
+class CoreRpcException(message: String) : IllegalStateException(message)

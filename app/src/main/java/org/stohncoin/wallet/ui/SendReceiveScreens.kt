@@ -45,9 +45,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.stohncoin.wallet.R
+import org.stohncoin.wallet.core.PendingSend
 import org.stohncoin.wallet.core.SendGateway
 import org.stohncoin.wallet.wallet.AddressBook
 import org.stohncoin.wallet.wallet.AddressBookLabel
+import org.stohncoin.wallet.wallet.AmbiguousBroadcastException
 import org.stohncoin.wallet.wallet.Amounts
 import org.stohncoin.wallet.wallet.WalletRpc
 import org.stohncoin.wallet.security.AddressBookKey
@@ -88,6 +90,11 @@ fun SendPage(
     var estimate by remember { mutableStateOf<WalletRpc.FeeEstimate?>(null) }
     var feePreset by rememberSaveable { mutableStateOf(FeePreset.Automatic.name) }
     var showConfirm by remember { mutableStateOf(false) }
+    // Payments Core may have accepted without a reply. Loaded once per visit; a send refreshes it.
+    var pending by remember { mutableStateOf<List<PendingSend>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        pending = runCatching { node.pendingSends() }.getOrDefault(emptyList())
+    }
     val confTarget = FeePreset.of(feePreset).confTarget
     val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
         val contents = result.contents ?: return@rememberLauncherForActivityResult
@@ -121,6 +128,30 @@ fun SendPage(
                     Icon(Icons.Default.Person, null, Modifier.size(16.dp), tint = Electric)
                     Spacer(Modifier.width(6.dp))
                     Text("Address book", color = Electric, fontSize = 12.sp)
+                }
+            }
+        }
+        if (pending.isNotEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(15.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF2A2410)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Electric)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Payment pending", color = Electric, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        pending.forEach { intent ->
+                            Text(
+                                "${Amounts.formatFixed(intent.recipientSatoshis)} STOHN to ${intent.recipient}",
+                                fontSize = 12.sp
+                            )
+                        }
+                        Text(
+                            "Stohn Core did not confirm the broadcast. The payment stays here until the wallet reports it; do not send it again.",
+                            color = DarkMuted,
+                            fontSize = 10.sp
+                        )
+                    }
                 }
             }
         }
@@ -284,6 +315,11 @@ fun SendPage(
                             toast(context, "Transaction sent")
                             passphrase = ""
                             onComplete()
+                        } catch (e: AmbiguousBroadcastException) {
+                            // The gateway already recorded the intent, so show it as pending rather
+                            // than as a failure: the payment may be on its way.
+                            toast(context, "Payment pending: the wallet has not reported it yet")
+                            pending = runCatching { node.pendingSends() }.getOrDefault(pending)
                         } catch (t: Throwable) {
                             toast(context, "Send failed: ${t.message}")
                         } finally {

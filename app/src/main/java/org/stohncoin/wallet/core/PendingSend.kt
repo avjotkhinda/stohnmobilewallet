@@ -1,0 +1,111 @@
+package org.stohncoin.wallet.core
+
+import android.content.SharedPreferences
+import androidx.core.content.edit
+import org.json.JSONArray
+import org.json.JSONObject
+import org.stohncoin.wallet.wallet.WalletRpc
+import kotlin.math.abs
+
+/**
+ * A payment the app asked Core to broadcast but whose outcome Core never confirmed.
+ *
+ * The record exists because a lost reply is not a failure: Core may have accepted the payment and
+ * put it on the network. Until the wallet reports a matching transaction the payment stays visible
+ * as pending, and nothing here is ever retried automatically.
+ */
+data class PendingSend(
+    val recipient: String,
+    val recipientSatoshis: Long,
+    val feeSatoshis: Long,
+    val createdAtMillis: Long
+) {
+    fun encode(): String = JSONObject()
+        .put("recipient", recipient)
+        .put("recipientSatoshis", recipientSatoshis)
+        .put("feeSatoshis", feeSatoshis)
+        .put("createdAtMillis", createdAtMillis)
+        .toString()
+
+    companion object {
+        fun decode(raw: String): PendingSend? {
+            val json = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+            val recipient = json.optString("recipient")
+            if (recipient.isBlank()) return null
+            return PendingSend(
+                recipient = recipient,
+                recipientSatoshis = json.optLong("recipientSatoshis"),
+                feeSatoshis = json.optLong("feeSatoshis"),
+                createdAtMillis = json.optLong("createdAtMillis")
+            )
+        }
+    }
+}
+
+/**
+ * Persists [PendingSend] records as one preference value: a write either replaces the whole list or
+ * leaves the last good one, and a record cannot be lost by a half-written neighbour.
+ */
+class PendingSendStore(private val prefs: SharedPreferences) {
+    fun all(): List<PendingSend> = decode(prefs.getString(KEY, null))
+
+    fun record(intent: PendingSend) = write(all() + intent)
+
+    fun keep(intents: List<PendingSend>) = write(intents)
+
+    fun clear() = write(emptyList())
+
+    private fun write(intents: List<PendingSend>) {
+        val array = JSONArray()
+        intents.forEach { array.put(JSONObject(it.encode())) }
+        prefs.edit { putString(KEY, array.toString()) }
+    }
+
+    companion object {
+        /** On-disk key: renaming it would forget every pending payment, so a test pins it. */
+        const val KEY = "pending_send_intents"
+
+        private fun decode(raw: String?): List<PendingSend> {
+            if (raw.isNullOrBlank()) return emptyList()
+            val array = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+            return buildList {
+                for (i in 0 until array.length()) {
+                    array.optString(i)
+                        .takeIf { it.isNotBlank() }
+                        ?.let(PendingSend::decode)
+                        ?.let(::add)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Decides which pending payments the wallet has now reported.
+ *
+ * A payment is resolved when the wallet lists a `send` entry to the same address for the same
+ * amount, after the intent was written. A received transaction, a different amount, or an older
+ * entry leaves it pending: the point of the record is to stop hiding a payment, not to guess one
+ * away, and a wrong guess here would show money as gone when it never left.
+ */
+object PendingSendReconciler {
+    /** How far before the intent a matching transaction may be timestamped. */
+    const val MATCH_WINDOW_MILLIS = 15L * 60_000L
+
+    fun resolve(
+        intents: List<PendingSend>,
+        transactions: List<WalletRpc.WalletTransaction>
+    ): List<PendingSend> {
+        val unmatched = transactions.filter { it.category == "send" }.toMutableList()
+        return intents.filter { intent ->
+            val index = unmatched.indexOfFirst { tx ->
+                tx.address == intent.recipient &&
+                    abs(tx.amountSatoshis) == intent.recipientSatoshis &&
+                    (tx.time <= 0L || tx.time * 1_000L >= intent.createdAtMillis - MATCH_WINDOW_MILLIS)
+            }
+            if (index < 0) return@filter true
+            unmatched.removeAt(index)
+            false
+        }
+    }
+}

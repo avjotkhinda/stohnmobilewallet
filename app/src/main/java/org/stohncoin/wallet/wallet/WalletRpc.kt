@@ -1,7 +1,9 @@
 package org.stohncoin.wallet.wallet
 
+import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
+import org.stohncoin.wallet.runtime.CoreRpcException
 import org.stohncoin.wallet.runtime.RuntimeBackend
 
 /**
@@ -39,7 +41,9 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
          * The funded transaction Core built for this quote. Sending signs and broadcasts this
          * exact PSBT, so the fee and outputs the user confirmed are the ones that move funds.
          */
-        val fundedPsbt: String = ""
+        val fundedPsbt: String = "",
+        /** The address the quote pays, kept so a lost broadcast can be recorded as pending. */
+        val address: String = ""
     )
 
     /** Uses Core's wallet coin-selection/funding path; never treats a fee-rate as a fee. */
@@ -87,7 +91,8 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
             feeSatoshis = fee,
             totalSatoshis = if (subtractFeeFromAmount) amountSatoshis else amountSatoshis + fee,
             recipientSatoshis = recipient,
-            fundedPsbt = psbt
+            fundedPsbt = psbt,
+            address = address
         )
     }
 
@@ -107,7 +112,29 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
         require(finalized.optBoolean("complete", false)) { "Transaction could not be finalized" }
         val hex = finalized.optString("hex")
         require(hex.isNotBlank()) { "Core did not return a finalized transaction" }
-        return runtime.rpcString("sendrawtransaction", JSONArray().put(hex), walletName)
+        return broadcast(hex)
+    }
+
+    /**
+     * Broadcasts [hex], and keeps the "did it happen" question out of the caller's hands.
+     *
+     * A refusal Core spelled out ([CoreRpcException]) means nothing was sent, so it is rethrown as
+     * it is. Anything else - a dropped socket, a timeout, an empty reply - is ambiguous: Core may
+     * have accepted the payment. The caller records it as pending and does not retry, because a
+     * retry is what would pay twice.
+     */
+    private suspend fun broadcast(hex: String): String = try {
+        runtime.rpcString("sendrawtransaction", JSONArray().put(hex), walletName)
+    } catch (t: CoreRpcException) {
+        throw t
+    } catch (c: CancellationException) {
+        throw c
+    } catch (t: Throwable) {
+        throw AmbiguousBroadcastException(
+            "Core did not confirm the broadcast (${t.message ?: t.javaClass.simpleName}); " +
+                "the payment may have been sent",
+            t
+        )
     }
 
     data class Utxo(

@@ -498,6 +498,7 @@ class NodeControllerNetworkTest {
         val node = node()
         val unlocked = mutableListOf<String>()
         var broadcasts = 0
+        val listed = JSONArray()
         val fakeBackend = object : RuntimeBackend {
             override val dataDir: java.io.File get() = java.io.File("/tmp/fake-send")
             override val rpcPort: Int get() = 10800
@@ -518,8 +519,10 @@ class NodeControllerNetworkTest {
             override suspend fun rpcString(method: String, params: JSONArray, walletName: String?): String {
                 if (method != "sendrawtransaction") return ""
                 broadcasts++
-                error("connection reset after Core broadcast the payment")
+                // A dropped socket, not a refusal: Core may have broadcast the payment.
+                throw java.io.IOException("connection reset after Core broadcast the payment")
             }
+            override suspend fun rpcArray(method: String, params: JSONArray, walletName: String?): JSONArray = listed
         }
         val backendField = NodeController::class.java.getDeclaredField("backend")
         backendField.isAccessible = true
@@ -531,7 +534,8 @@ class NodeControllerNetworkTest {
                 feeSatoshis = 1_000L,
                 totalSatoshis = 11_000L,
                 recipientSatoshis = 10_000L,
-                fundedPsbt = "psbt-quoted"
+                fundedPsbt = "psbt-quoted",
+                address = "SRecipientAddressForTests0000000000000000"
             )
             val outcome = runCatching {
                 kotlinx.coroutines.runBlocking { node.send(estimate, passkey) }
@@ -543,6 +547,27 @@ class NodeControllerNetworkTest {
                 "the caller's passkey must be wiped once the send is over",
                 passkey.all { it == '\u0000' }
             )
+
+            // The payment may exist, so it is on disk as pending from the moment the error leaves.
+            val recorded = node.pendingSendIntents().single()
+            assertEquals("SRecipientAddressForTests0000000000000000", recorded.recipient)
+            assertEquals(10_000L, recorded.recipientSatoshis)
+
+            // Once the wallet reports that payment, the record goes away and nothing is retried.
+            listed.put(
+                JSONObject()
+                    .put("txid", "txid-1")
+                    .put("category", "send")
+                    .put("amount", -0.0001)
+                    .put("address", recorded.recipient)
+                    .put("confirmations", 0)
+                    .put("timereceived", recorded.createdAtMillis / 1_000L)
+            )
+            assertTrue(
+                "a payment the wallet reports must stop being pending",
+                kotlinx.coroutines.runBlocking { node.pendingSends() }.isEmpty()
+            )
+            assertTrue("the record must be cleared, not only hidden", node.pendingSendIntents().isEmpty())
         } finally {
             backendField.set(node, previousBackend)
         }

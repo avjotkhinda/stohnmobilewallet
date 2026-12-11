@@ -25,6 +25,7 @@
 ./app/src/main/java/org/stohncoin/wallet/core/NodeController.kt
 ./app/src/main/java/org/stohncoin/wallet/core/NodeService.kt
 ./app/src/main/java/org/stohncoin/wallet/core/NodeStorage.kt
+./app/src/main/java/org/stohncoin/wallet/core/PendingSend.kt
 ./app/src/main/java/org/stohncoin/wallet/core/SeedConnectionSelfTest.kt
 ./app/src/main/java/org/stohncoin/wallet/core/SendGateway.kt
 ./app/src/main/java/org/stohncoin/wallet/core/SyncProgress.kt
@@ -59,6 +60,7 @@
 ./app/src/main/java/org/stohncoin/wallet/ui/TransactionScreens.kt
 ./app/src/main/java/org/stohncoin/wallet/ui/UiCommon.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/AddressBook.kt
+./app/src/main/java/org/stohncoin/wallet/wallet/AmbiguousBroadcastException.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/Amounts.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/BackupCrypto.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/BackupManifest.kt
@@ -84,6 +86,7 @@
 ./app/src/test/java/org/stohncoin/wallet/core/NodeStartLockRecoveryTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/NodeStorageTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/NodeSyncMessageTest.kt
+./app/src/test/java/org/stohncoin/wallet/core/PendingSendTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/RpcReadinessFailureTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/SeedConnectionSelfTestTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/SyncProgressTest.kt

@@ -38,6 +38,7 @@ import org.stohncoin.wallet.wallet.BackupReminder
 import org.stohncoin.wallet.wallet.BackupVerification
 import org.stohncoin.wallet.wallet.ImportResult
 import org.stohncoin.wallet.wallet.WalletInfo
+import org.stohncoin.wallet.wallet.AmbiguousBroadcastException
 import org.stohncoin.wallet.wallet.WalletRpc
 import java.io.File
 
@@ -48,6 +49,7 @@ class NodeController private constructor(context: Context) : SendGateway {
     private val startMutex = Mutex()
     private val walletMutex = Mutex()
     private val prefs = appContext.getSharedPreferences("stohn_wallet", Context.MODE_PRIVATE)
+    private val pendingSendStore = PendingSendStore(prefs)
     private val dataDir = RuntimeBackend.dataDirectory(appContext)
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
@@ -425,8 +427,50 @@ class NodeController private constructor(context: Context) : SendGateway {
         }
     }
 
-    override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String =
+    /**
+     * Sends, and records the intent when the broadcast's outcome is unknowable.
+     *
+     * A lost reply is not a failure: Core may have accepted the payment. The intent is written
+     * before the error leaves this class, so the payment stays visible as pending even if the user
+     * closes the screen or the process dies, and it is cleared only when the wallet reports a
+     * matching transaction. Nothing is retried here.
+     */
+    override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String = try {
         broadcastConfirmed(estimate, passphrase)
+    } catch (e: AmbiguousBroadcastException) {
+        if (estimate.address.isNotBlank()) {
+            runCatching {
+                pendingSendStore.record(
+                    PendingSend(
+                        recipient = estimate.address,
+                        recipientSatoshis = estimate.recipientSatoshis,
+                        feeSatoshis = estimate.feeSatoshis,
+                        createdAtMillis = System.currentTimeMillis()
+                    )
+                )
+            }
+        }
+        throw e
+    }
+
+    /**
+     * Pending payments, after dropping the ones the wallet now reports.
+     *
+     * A node that cannot answer leaves the stored list untouched: nothing is cleared on a guess.
+     */
+    override suspend fun pendingSends(): List<PendingSend> {
+        val stored = pendingSendStore.all()
+        if (stored.isEmpty()) return stored
+        val transactions = runCatching {
+            walletMutex.withLock { walletRpc().transactions() }
+        }.getOrNull() ?: return stored
+        val stillPending = PendingSendReconciler.resolve(stored, transactions)
+        if (stillPending.size != stored.size) pendingSendStore.keep(stillPending)
+        return stillPending
+    }
+
+    /** The stored intents, without asking the node: used by tests to see what a send recorded. */
+    internal fun pendingSendIntents(): List<PendingSend> = pendingSendStore.all()
 
     suspend fun transactions(): List<WalletRpc.WalletTransaction> = walletMutex.withLock { walletRpc().transactions() }
 

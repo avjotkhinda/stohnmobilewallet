@@ -23,6 +23,7 @@ class WalletRpcTest {
         val calls = mutableListOf<Call>()
         var objectReply: (String) -> JSONObject = { JSONObject() }
         var stringReply: String = ""
+        var stringFailure: Throwable? = null
         var arrayReply: JSONArray = JSONArray()
         var failure: Throwable? = null
 
@@ -56,6 +57,7 @@ class WalletRpcTest {
 
         override suspend fun rpcString(method: String, params: JSONArray, walletName: String?): String {
             record(method, params, walletName)
+            stringFailure?.let { throw it }
             return stringReply
         }
 
@@ -307,6 +309,48 @@ class WalletRpcTest {
         assertEquals("psbt-quoted", runtime.calls[1].params.getString(0))
         assertEquals("psbt-signed", runtime.calls[2].params.getString(0))
         assertEquals("rawhex", runtime.calls[3].params.getString(0))
+    }
+
+    @Test
+    fun `a broadcast with no reply is reported as ambiguous, not as a refusal`() = runBlocking {
+        // Core can accept sendrawtransaction and lose the reply. The caller must be able to tell
+        // that apart from a refusal, because a retry after a lost reply could pay twice.
+        runtime.objectReply = { method ->
+            when (method) {
+                "walletcreatefundedpsbt" -> JSONObject().put("psbt", "psbt-quoted").put("fee", 0.00002000)
+                "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
+                "finalizepsbt" -> JSONObject().put("hex", "rawhex").put("complete", true)
+                else -> JSONObject()
+            }
+        }
+        runtime.stringFailure = java.io.IOException("connection reset after Core accepted it")
+        val rpc = WalletRpc(runtime)
+        val estimate = rpc.estimateFee(address, 100_000L, subtractFeeFromAmount = false)
+
+        val thrown = runCatching { rpc.send(estimate) }.exceptionOrNull()
+
+        assertTrue("a lost reply must be ambiguous but was $thrown", thrown is AmbiguousBroadcastException)
+        assertEquals("the quote carries the address, so a lost broadcast can be recorded", address, estimate.address)
+    }
+
+    @Test
+    fun `a refusal Core spelled out is not treated as ambiguous`() = runBlocking {
+        runtime.objectReply = { method ->
+            when (method) {
+                "walletcreatefundedpsbt" -> JSONObject().put("psbt", "psbt-quoted").put("fee", 0.00002000)
+                "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
+                "finalizepsbt" -> JSONObject().put("hex", "rawhex").put("complete", true)
+                else -> JSONObject()
+            }
+        }
+        runtime.stringFailure = org.stohncoin.wallet.runtime.CoreRpcException("txn-mempool-conflict")
+        val rpc = WalletRpc(runtime)
+        val estimate = rpc.estimateFee(address, 100_000L, subtractFeeFromAmount = false)
+
+        val thrown = runCatching { rpc.send(estimate) }.exceptionOrNull()
+
+        assertTrue("a refusal must keep its reason, not become a pending payment", thrown is org.stohncoin.wallet.runtime.CoreRpcException)
+        assertFalse(thrown is AmbiguousBroadcastException)
     }
 
     @Test

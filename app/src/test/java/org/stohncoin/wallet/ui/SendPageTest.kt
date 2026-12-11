@@ -21,7 +21,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.stohncoin.wallet.core.PendingSend
 import org.stohncoin.wallet.core.SendGateway
+import org.stohncoin.wallet.wallet.AmbiguousBroadcastException
 import org.stohncoin.wallet.wallet.WalletRpc
 
 /**
@@ -306,6 +308,50 @@ class SendPageTest {
 
         // The send threw, so onComplete should NOT have been called
         assertTrue(!completed)
+    }
+
+    @Test
+    fun `an ambiguous send is shown as pending and does not report completion`() {
+        var recorded = false
+        val intent = PendingSend(
+            recipient = recipient,
+            recipientSatoshis = 125_000_000L,
+            feeSatoshis = 1_000L,
+            createdAtMillis = 1L
+        )
+        val ambiguous = object : SendGateway {
+            override suspend fun estimateFee(
+                address: String,
+                amountSatoshis: Long,
+                subtractFeeFromAmount: Boolean,
+                confTarget: Int?,
+                inputs: List<WalletRpc.Utxo>
+            ): WalletRpc.FeeEstimate {
+                estimatedFor = Triple(address, amountSatoshis, subtractFeeFromAmount)
+                return WalletRpc.FeeEstimate(1_000L, amountSatoshis + 1_000L, amountSatoshis, fundedPsbt = "psbt-pending", address = address)
+            }
+
+            override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String {
+                recorded = true
+                throw AmbiguousBroadcastException("Core did not confirm the broadcast")
+            }
+
+            override suspend fun pendingSends(): List<PendingSend> = if (recorded) listOf(intent) else emptyList()
+        }
+        render(gateway = ambiguous)
+        type("To", recipient)
+        type("Amount", "1.25")
+        requestEstimate()
+
+        scrollTo("Review & Send")
+        compose.onNodeWithText("Review & Send").performClick()
+        compose.onNodeWithText("Send").performClick()
+        compose.waitUntil(5_000) { recorded }
+
+        scrollTo("Payment pending")
+        compose.onNodeWithText("Payment pending").assertIsDisplayed()
+        compose.onNodeWithText("1.25000000 STOHN to $recipient").assertIsDisplayed()
+        assertTrue("a pending payment must not report a completed send", !completed)
     }
 
     @Test
