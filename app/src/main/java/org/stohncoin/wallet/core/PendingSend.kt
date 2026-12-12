@@ -51,6 +51,13 @@ class PendingSendStore(private val prefs: SharedPreferences) {
 
     fun record(intent: PendingSend) = write(all() + intent)
 
+    /** Drops one settled intent: the first exact match, so identical twins are not all forgotten. */
+    fun remove(intent: PendingSend) {
+        val all = all()
+        val index = all.indexOf(intent)
+        if (index >= 0) keep(all.filterIndexed { i, _ -> i != index })
+    }
+
     fun keep(intents: List<PendingSend>) = write(intents)
 
     fun clear() = write(emptyList())
@@ -88,6 +95,16 @@ class PendingSendStore(private val prefs: SharedPreferences) {
  * entry leaves it pending: the point of the record is to stop hiding a payment, not to guess one
  * away, and a wrong guess here would show money as gone when it never left.
  */
+/**
+ * A send the controller refused because an earlier payment's outcome is still unknown.
+ *
+ * Nothing was broadcast for this payment. The earlier one may exist, so the screen shows its
+ * pending record and keeps the form blocked instead of reporting a plain failure.
+ */
+class PendingSendUnresolvedException(val pending: List<PendingSend>) : IllegalStateException(
+    "An earlier payment's outcome is unknown; check History before sending again"
+)
+
 object PendingSendReconciler {
     /** How far before the intent a matching transaction may be timestamped. */
     const val MATCH_WINDOW_MILLIS = 15L * 60_000L

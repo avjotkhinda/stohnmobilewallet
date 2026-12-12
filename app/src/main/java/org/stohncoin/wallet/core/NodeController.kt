@@ -430,31 +430,43 @@ class NodeController private constructor(context: Context) : SendGateway {
     }
 
     /**
-     * Sends, and records the intent when the broadcast's outcome is unknowable.
+     * Sends one payment, and never lets a second one out while an earlier outcome is unknown.
      *
-     * A lost reply is not a failure: Core may have accepted the payment. The intent is written
-     * before the error leaves this class, so the payment stays visible as pending even if the user
-     * closes the screen or the process dies, and it is cleared only when the wallet reports a
-     * matching transaction. Nothing is retried here.
+     * The intent is written before the broadcast: a process killed in the middle of the RPC still
+     * leaves the payment visible, so the next visit cannot send it a second time. A definite
+     * success or a refusal settles the record; an unknown outcome and a cancellation leave it in
+     * place. A payment the wallet now lists is dropped by [pendingSends] before this check, so the
+     * block lifts by itself once the earlier payment shows up. Nothing is retried here.
      */
-    override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String = try {
-        broadcastConfirmed(estimate, passphrase)
-    } catch (t: Throwable) {
-        // The chain is checked, not the top exception: a wrapped unknown outcome is still one.
-        if (!t.isAmbiguousBroadcast()) throw t
-        if (estimate.address.isNotBlank()) {
-            runCatching {
-                pendingSendStore.record(
-                    PendingSend(
-                        recipient = estimate.address,
-                        recipientSatoshis = estimate.recipientSatoshis,
-                        feeSatoshis = estimate.feeSatoshis,
-                        createdAtMillis = System.currentTimeMillis()
-                    )
-                )
+    override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String {
+        // Checked in the controller, not only on the screen: a double tap or a second caller must
+        // hit the same wall, and the wallet's own state decides, not a button's last render.
+        val unresolved = pendingSends()
+        if (unresolved.isNotEmpty()) throw PendingSendUnresolvedException(unresolved)
+        require(estimate.address.isNotBlank()) { "No recipient to record; estimate the fee again" }
+        val intent = PendingSend(
+            recipient = estimate.address,
+            recipientSatoshis = estimate.recipientSatoshis,
+            feeSatoshis = estimate.feeSatoshis,
+            createdAtMillis = System.currentTimeMillis()
+        )
+        // Written before the broadcast on purpose: the gap between sending and recording is
+        // exactly where a process death would lose the only evidence that money may have moved.
+        pendingSendStore.record(intent)
+        return try {
+            val txid = broadcastConfirmed(estimate, passphrase)
+            // Definite success: the wallet will list it, so the record has done its job.
+            runCatching { pendingSendStore.remove(intent) }
+            txid
+        } catch (t: Throwable) {
+            // The chain is checked, not the top exception: a wrapped unknown outcome is still one.
+            // A refusal or a success is settled. An unknown outcome and a cancellation are not:
+            // Core may have accepted the payment, so the record stays and blocks the next send.
+            if (!t.isAmbiguousBroadcast() && t !is CancellationException) {
+                runCatching { pendingSendStore.remove(intent) }
             }
+            throw t
         }
-        throw t
     }
 
     /**

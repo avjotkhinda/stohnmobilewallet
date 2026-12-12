@@ -90,20 +90,25 @@ class WalletBackupManager internal constructor(
      * Re-applies the backup's labels, and says whether they are now in place.
      *
      * False means the wallet was imported but the labels could not be written: no Keystore key is
-     * available, or the write failed. Nothing is written in plaintext and an existing encrypted
-     * book is left as it is, so the user loses names, never a wallet and never the old labels.
+     * available, the key provider threw, or the read or write failed. Nothing is written in
+     * plaintext and an existing encrypted book is left as it is, so the user loses names, never a
+     * wallet and never the old labels.
+     *
+     * This call runs after the wallet is installed, so it must never throw: any failure is one
+     * missing part of a finished restore, not a failed restore.
      */
-    private fun restoreAddressBook(restored: List<AddressBookLabel>): Boolean {
+    private fun restoreAddressBook(restored: List<AddressBookLabel>): Boolean = runCatching {
         val usable = restored.filter { it.raw.isNotBlank() && it.label.isNotBlank() }
-        if (usable.isEmpty()) return true
+        if (usable.isEmpty()) return@runCatching true
         val dir = File(filesDir, "addressbook")
-        val key = addressBookKey() ?: return false
+        val key = addressBookKey() ?: return@runCatching false
         // Keep labels saved after the backup was taken; the backup wins for the same address.
         val merged = LinkedHashMap<String, AddressBookLabel>()
         AddressBook.load(dir, key).labels.forEach { merged[it.raw] = it }
         usable.forEach { merged[it.raw] = it }
-        return runCatching { AddressBook.save(dir, merged.values.toList(), key) }.isSuccess
-    }
+        AddressBook.save(dir, merged.values.toList(), key)
+        true
+    }.getOrDefault(false)
 
     fun packageMigrationSnapshot(
         snapshot: File,

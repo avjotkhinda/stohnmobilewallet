@@ -553,6 +553,17 @@ class NodeControllerNetworkTest {
             assertEquals("SRecipientAddressForTests0000000000000000", recorded.recipient)
             assertEquals(10_000L, recorded.recipientSatoshis)
 
+            // A second payment must not leave the app while the first one is unresolved.
+            val second = runCatching {
+                kotlinx.coroutines.runBlocking { node.send(estimate, "hunter2".toCharArray()) }
+            }
+            assertTrue("a second send must be refused", second.isFailure)
+            assertTrue(
+                "the refusal names the unresolved payment, not a plain failure",
+                second.exceptionOrNull() is PendingSendUnresolvedException
+            )
+            assertEquals("no second broadcast", 1, broadcasts)
+
             // Once the wallet reports that payment, the record goes away and nothing is retried.
             listed.put(
                 JSONObject()
@@ -568,6 +579,60 @@ class NodeControllerNetworkTest {
                 kotlinx.coroutines.runBlocking { node.pendingSends() }.isEmpty()
             )
             assertTrue("the record must be cleared, not only hidden", node.pendingSendIntents().isEmpty())
+        } finally {
+            backendField.set(node, previousBackend)
+        }
+    }
+
+    @Test
+    fun aRefusedBroadcastLeavesNoPendingRecord() {
+        // A refusal Core spelled out means nothing was sent, so the next send must not be blocked.
+        val node = node()
+        var broadcasts = 0
+        val fakeBackend = object : RuntimeBackend {
+            override val dataDir: java.io.File get() = java.io.File("/tmp/fake-send-refused")
+            override val rpcPort: Int get() = 10801
+            override fun corePath(file: java.io.File): String = file.absolutePath
+            override suspend fun start() = Unit
+            override suspend fun stop() = Unit
+            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
+                RuntimeBackend.ToolResult(0, "", "")
+            // The unlock and lock calls go through here; without this the fake would dial a real node.
+            override suspend fun rpcVoid(method: String, params: JSONArray, walletName: String?) = Unit
+            override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject =
+                when (method) {
+                    "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
+                    "finalizepsbt" -> JSONObject().put("hex", "rawhex").put("complete", true)
+                    else -> JSONObject()
+                }
+            override suspend fun rpcString(method: String, params: JSONArray, walletName: String?): String {
+                if (method != "sendrawtransaction") return ""
+                broadcasts++
+                throw org.stohncoin.wallet.runtime.CoreRpcException("txn-mempool-conflict")
+            }
+            override suspend fun rpcArray(method: String, params: JSONArray, walletName: String?): JSONArray = JSONArray()
+        }
+        val backendField = NodeController::class.java.getDeclaredField("backend")
+        backendField.isAccessible = true
+        val previousBackend = backendField.get(node)
+        backendField.set(node, fakeBackend)
+        try {
+            val estimate = org.stohncoin.wallet.wallet.WalletRpc.FeeEstimate(
+                feeSatoshis = 1_000L,
+                totalSatoshis = 11_000L,
+                recipientSatoshis = 10_000L,
+                fundedPsbt = "psbt-quoted",
+                address = "SRecipientAddressForTests0000000000000000"
+            )
+            val outcome = runCatching {
+                kotlinx.coroutines.runBlocking { node.send(estimate, "hunter2".toCharArray()) }
+            }
+            assertTrue("the refusal must reach the caller", outcome.isFailure)
+            assertTrue("the record must be gone, not left blocking", node.pendingSendIntents().isEmpty())
+
+            // Nothing is pending, so another attempt reaches Core instead of being refused here.
+            runCatching { kotlinx.coroutines.runBlocking { node.send(estimate, "hunter2".toCharArray()) } }
+            assertEquals("the next send must not be blocked", 2, broadcasts)
         } finally {
             backendField.set(node, previousBackend)
         }

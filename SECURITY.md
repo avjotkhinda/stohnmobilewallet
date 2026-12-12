@@ -19,10 +19,13 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   sent" with its reason; a lost reply is different, so the app writes that send intent to its own
   preference key and reports the outcome as unknown, telling the user to check History before
   sending again. The whole cause chain is checked, so a lost reply wrapped in another error is
-  still reported as unknown, and a failure after the broadcast cannot undo or mislabel it. The
-  record blocks a further send, and stays until the wallet lists a matching transaction or the user
-  confirms History has no such payment. It survives a restart, so closing the screen cannot turn a
-  payment that may exist into a payment the user has forgotten.
+  still reported as unknown, and a failure after the broadcast cannot undo or mislabel it. The send
+  intent is written to disk before the broadcast, so a process death during the RPC still leaves
+  the payment visible. The node controller itself refuses another send while a record is
+  unresolved, not only the screen's button, and asks the wallet whether it lists the payment
+  first. The record stays until the wallet lists a matching transaction or the user confirms
+  History has no such payment. It survives a restart, so closing the screen cannot turn a payment
+  that may exist into a payment the user has forgotten.
 - App lock: the PIN is stored only as a salted PBKDF2-HMAC-SHA256 verifier (210k iterations, 16-byte
   random salt) inside `EncryptedSharedPreferences`; the old unsalted digest is still accepted but is
   rewritten on the first correct entry. Failed attempts are throttled with an exponential backoff

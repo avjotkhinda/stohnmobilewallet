@@ -46,6 +46,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.stohncoin.wallet.R
 import org.stohncoin.wallet.core.PendingSend
+import org.stohncoin.wallet.core.PendingSendUnresolvedException
 import org.stohncoin.wallet.core.SendGateway
 import org.stohncoin.wallet.wallet.AddressBook
 import org.stohncoin.wallet.wallet.AddressBookLabel
@@ -347,6 +348,11 @@ fun SendPage(
                             toast(context, "Transaction sent")
                             passphrase = ""
                             onComplete()
+                        } catch (t: PendingSendUnresolvedException) {
+                            // The controller refused before broadcasting: an earlier payment may
+                            // exist, so show its record and keep the form blocked.
+                            toast(context, "An earlier payment's outcome is unknown. Check History before you send again.")
+                            pending = t.pending
                         } catch (t: Throwable) {
                             // The whole cause chain decides this, not the top exception: an unknown
                             // outcome can arrive wrapped, and calling it a failure is what invites

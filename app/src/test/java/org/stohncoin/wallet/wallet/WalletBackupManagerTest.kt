@@ -371,6 +371,33 @@ class WalletBackupManagerTest {
     }
 
     @Test
+    fun `restoreCoreBackup still installs the wallet when the address-book key provider throws`() {
+        // A Keystore failure can surface as an exception, not just a null key. It happens after the
+        // import, so it must be reported as missing labels, never as a failed restore.
+        val filesDir = filesDir()
+        val packingFiles = filesDir()
+        saveLabels(packingFiles, listOf(AddressBookLabel("SaddrAlice", "Alice")))
+        val backup = File(temporaryFolder.root, "labels-keythrows.stohnbackup")
+        newManager(cacheDir(), packingFiles, FakeRuntime(temporaryFolder.root))
+            .packageMigrationSnapshot(snapshot(), backup, password.toCharArray(), "stohn-wallet", 1L)
+        val destination = File(temporaryFolder.root, "restored-keythrows.dat")
+
+        val result = runBlocking {
+            WalletBackupManager(cacheDir(), filesDir, FakeRuntime(temporaryFolder.root)) {
+                throw IllegalStateException("Keystore unavailable")
+            }.restoreCoreBackup(backup, password.toCharArray(), destination)
+        }
+
+        assertEquals("the wallet import must count as done", destination, result.import.destination)
+        assertTrue(destination.isFile)
+        assertFalse("a thrown key failure must be reported as missing labels", result.labelsRestored)
+        assertFalse(
+            "a book must never be written in plaintext when the key is unavailable",
+            File(File(filesDir, "addressbook"), "labels.json").exists()
+        )
+    }
+
+    @Test
     fun `restoreCoreBackup keeps an existing encrypted book when no key is available`() {
         val filesDir = filesDir()
         AddressBook.save(File(filesDir, "addressbook"), listOf(AddressBookLabel("SaddrKeep", "Keep")), addressBookKey)

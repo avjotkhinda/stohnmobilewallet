@@ -60,6 +60,16 @@ class PendingSendTest {
     }
 
     @Test
+    fun `removing a settled intent drops only that one`() {
+        store.record(intent())
+        store.record(intent(amount = 2_000L))
+
+        store.remove(intent())
+
+        assertEquals(listOf(intent(amount = 2_000L)), store.all())
+    }
+
+    @Test
     fun `the on-disk key is unchanged`() {
         // A rename would forget every pending payment on the next launch.
         assertEquals("pending_send_intents", PendingSendStore.KEY)
