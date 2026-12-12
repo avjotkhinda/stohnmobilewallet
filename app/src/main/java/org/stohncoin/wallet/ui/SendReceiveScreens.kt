@@ -216,6 +216,9 @@ fun SendPage(
                                     scope.launch {
                                         onBusy(true)
                                         pending = runCatching { node.pendingSends() }.getOrDefault(pending)
+                                        // A record can expire while the screen is open; refresh the
+                                        // retired list too, so it shows up without reopening.
+                                        retired = runCatching { node.retiredSends() }.getOrDefault(retired)
                                         onBusy(false)
                                     }
                                 }
