@@ -407,7 +407,9 @@ fun SendPage(
                                 t.isPaymentAlreadyKnown() -> {
                                     // Core already holds this transaction, so the payment exists. It is
                                     // not a failure, and a retry is not needed: show it as sent and refresh.
-                                    toast(context, "This payment is already in the mempool or the blockchain.")
+                                    // Core holds it, but it may not be one of this wallet's own transactions, so
+                                    // the home screen and Transactions may not list it after the refresh below.
+                                    toast(context, "Core already holds this payment; it may not appear in Transactions.")
                                     passphrase = ""
                                     onComplete()
                                 }
