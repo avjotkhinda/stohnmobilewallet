@@ -9,12 +9,12 @@ class RestoreToastMessageTest {
     @Test
     fun loadFailed() {
         assertEquals(
-            "Wallet restored, but the app could not open it.",
+            "Wallet restored, but the app could not open it. Restart the app to use it.",
             restoreToastMessage(walletLoaded = false, labelsRestored = true)
         )
         // Labels do not matter once the wallet failed to open.
         assertEquals(
-            "Wallet restored, but the app could not open it.",
+            "Wallet restored, but the app could not open it. Restart the app to use it.",
             restoreToastMessage(walletLoaded = false, labelsRestored = false)
         )
     }

@@ -616,10 +616,21 @@ class NodeController private constructor(context: Context) : SendGateway {
      * False means the import is done but Core did not load the wallet. That is reported, never
      * thrown: the payment file exists and a retry of the restore would be refused.
      */
-    internal suspend fun loadRestoredWallet(walletName: String): Boolean = runCatching {
-        node().rpcCall("loadwallet", org.json.JSONArray().put(walletName))
-        setActiveWalletName(walletName)
-    }.isSuccess
+    internal suspend fun loadRestoredWallet(walletName: String): Boolean {
+        val loaded = runCatching {
+            node().rpcCall("loadwallet", org.json.JSONArray().put(walletName))
+        }.isSuccess
+        if (loaded) {
+            setActiveWalletName(walletName)
+        } else {
+            // The wallet file is on disk even though Core could not open it now. Persist its
+            // name so the next start tries to open it: a restart may succeed where this one did
+            // not (for example if Core was still settling). The in-memory name stays unset, so
+            // the current session keeps using the wallet it already had.
+            prefs.edit { putString(walletNameKey(activeNetwork), walletName) }
+        }
+        return loaded
+    }
 
     /**
      * Test-restore: proves a backup decrypts and holds a wallet Core can open, without touching

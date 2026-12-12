@@ -857,7 +857,7 @@ internal fun WalletHome(
  * testable without driving the Compose UI.
  */
 internal fun restoreToastMessage(walletLoaded: Boolean, labelsRestored: Boolean): String = when {
-    !walletLoaded -> "Wallet restored, but the app could not open it."
+    !walletLoaded -> "Wallet restored, but the app could not open it. Restart the app to use it."
     !labelsRestored -> "Wallet restored. Your saved address labels could not be restored."
     else -> "Wallet restored successfully"
 }
