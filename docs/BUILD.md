@@ -66,7 +66,7 @@ The scheduled `pin-liveness` and `schedule-watchdog` workflows report into a cha
 One encrypted archive holds the offline keystore, its passwords and the checksum signing key. Before anyone relies on that archive, list its contents:
 
 ```bash
-scripts/verify-identity-archive.sh stohn-release-identity.tar.gz.enc /path/to/passphrase
+scripts/verify-identity-archive.sh stohn-release-identity-2026-12-11.tar.gz.enc /path/to/passphrase
 ```
 
 The script decrypts the archive, names any required file that is missing, and compares the certificate with the committed baseline signer and the key with the recorded fingerprint. It refuses a passphrase file that group or others can read.

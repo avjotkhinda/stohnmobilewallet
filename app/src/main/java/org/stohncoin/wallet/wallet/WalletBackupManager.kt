@@ -183,13 +183,15 @@ class WalletBackupManager internal constructor(
      * What a restore installed, plus the manifest that identified the wallet before it ran.
      *
      * [labelsRestored] is false when the wallet is in place but the backup's address-book labels
-     * could not be re-applied. The import still counts as done: the caller must say so, because a
-     * retry would hit an existing destination and confuse the user about which wallet they have.
+     * could not be re-applied. [walletLoaded] is false when Core could not open the wallet after
+     * the import. Both still count as a finished restore: a retry would hit an existing
+     * destination and confuse the user about which wallet they have.
      */
     data class RestoreResult(
         val import: ImportResult,
         val manifest: BackupManifest,
-        val labelsRestored: Boolean = true
+        val labelsRestored: Boolean = true,
+        val walletLoaded: Boolean = true
     )
 
     companion object {
