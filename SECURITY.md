@@ -169,6 +169,12 @@ shares it deliberately:
   interrupted backup cannot replace a good one with a partial file.
 - `scripts/verify-restore-path.sh` runs in CI and fails if the restore path stops matching the
   migration script, so the two cannot drift apart silently.
+- A restore that imports the wallet but cannot open it in Core is reported as a finished restore,
+  not as a failure: the wallet file is already on disk, so retrying the restore would be refused
+  and the user would be told a restore failed when it did not. The same rule applies when the
+  address-book labels cannot be re-applied. In both cases the user is told what is missing
+  ("Wallet restored, but the app could not open it." or "Wallet restored. Your saved address
+  labels could not be restored.") rather than that the restore failed.
 
 The backup passphrase is the only thing protecting a written backup. It is never stored, never
 recoverable in-app, and losing it means losing the backup.
