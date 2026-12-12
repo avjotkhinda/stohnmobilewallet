@@ -43,4 +43,15 @@ interface SendGateway {
      * cannot clear a record by accident.
      */
     suspend fun resolvePendingSend(intent: PendingSend): List<PendingSend> = pendingSends()
+
+    /**
+     * Payments whose window ran out and that the user has not dismissed yet, newest last.
+     *
+     * They no longer block a send, but they may still exist on the network, so the send screen
+     * names them until the user reads the warning and dismisses it. Empty by default.
+     */
+    fun retiredSends(): List<PendingSend> = emptyList()
+
+    /** Forgets the retired records, after the user has read the warning. */
+    fun dismissRetiredSends() = Unit
 }

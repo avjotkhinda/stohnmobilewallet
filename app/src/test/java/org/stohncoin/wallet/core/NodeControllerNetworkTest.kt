@@ -639,6 +639,38 @@ class NodeControllerNetworkTest {
     }
 
     @Test
+    fun aFailedWalletLoadAfterARestoreIsReportedNotThrown() {
+        // The wallet file is installed before loadwallet runs, so a load failure must come back as
+        // a finished restore with the wallet not open. Throwing would read as "Restore failed"
+        // while the destination exists, and every retry would then be refused.
+        val node = node()
+        val fakeBackend = object : RuntimeBackend {
+            override val dataDir: java.io.File get() = java.io.File("/tmp/fake-restore-load")
+            override val rpcPort: Int get() = 10805
+            override fun corePath(file: java.io.File): String = file.absolutePath
+            override suspend fun start() = Unit
+            override suspend fun stop() = Unit
+            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
+                RuntimeBackend.ToolResult(0, "", "")
+            override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject {
+                if (method == "loadwallet") throw org.stohncoin.wallet.runtime.CoreRpcException("Wallet file corrupt")
+                return JSONObject()
+            }
+        }
+        val backendField = NodeController::class.java.getDeclaredField("backend")
+        backendField.isAccessible = true
+        val previousBackend = backendField.get(node)
+        backendField.set(node, fakeBackend)
+        try {
+            val loaded = kotlinx.coroutines.runBlocking { node.loadRestoredWallet("restored-wallet") }
+
+            assertTrue("a failed load must be reported, not thrown", !loaded)
+        } finally {
+            backendField.set(node, previousBackend)
+        }
+    }
+
+    @Test
     fun aBroadcastCoreAlreadyHoldsIsSettledAndNotRecordedAsPending() {
         // "already in mempool" and "already in block chain" mean the payment exists. Reading them as
         // a failure would tell the user a payment that is on the network never left.
@@ -807,8 +839,17 @@ class NodeControllerNetworkTest {
 
             assertEquals(listOf(live), pending)
             assertEquals("the expired record must be gone from disk", listOf(live), node.pendingSendIntents())
+            // The record stops blocking a send, but it is not forgotten: the payment may still reach
+            // the network, so the screen names it until the user dismisses the warning.
+            assertEquals(listOf(expired), node.retiredSends())
+
+            node.dismissRetiredSends()
+
+            assertEquals(emptyList<PendingSend>(), node.retiredSends())
+            assertEquals(listOf(live), node.pendingSendIntents())
         } finally {
             store.clear()
+            store.dismissRetired()
             backendField.set(node, previousBackend)
         }
     }

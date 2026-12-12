@@ -479,8 +479,7 @@ class NodeController private constructor(context: Context) : SendGateway {
     override suspend fun pendingSends(): List<PendingSend> {
         val stored = pendingSendStore.all()
         if (stored.isEmpty()) return stored
-        val live = PendingSendExpiry.keepUnexpired(stored, System.currentTimeMillis())
-        if (live.size != stored.size) pendingSendStore.keep(live)
+        val live = retireExpired(stored, System.currentTimeMillis())
         if (live.isEmpty()) return live
         val transactions = runCatching {
             walletMutex.withLock { walletRpc().transactions() }
@@ -502,7 +501,7 @@ class NodeController private constructor(context: Context) : SendGateway {
     override suspend fun resolvePendingSend(intent: PendingSend): List<PendingSend> {
         val stored = pendingSendStore.all()
         if (stored.isEmpty()) return emptyList()
-        val live = PendingSendExpiry.keepUnexpired(stored, System.currentTimeMillis())
+        val live = retireExpired(stored, System.currentTimeMillis())
         val transactions = runCatching {
             walletMutex.withLock { walletRpc().transactions() }
         }.getOrNull() ?: run {
@@ -517,6 +516,25 @@ class NodeController private constructor(context: Context) : SendGateway {
         pendingSendStore.keep(remaining)
         return remaining
     }
+
+    /**
+     * Moves records past the window to the retired list, and returns the ones still live.
+     *
+     * A retired record no longer blocks a send, but it is kept: the payment may still reach the
+     * network, so the send screen flags it until the user reads the warning and dismisses it.
+     */
+    private fun retireExpired(stored: List<PendingSend>, now: Long): List<PendingSend> {
+        val live = PendingSendExpiry.keepUnexpired(stored, now)
+        if (live.size == stored.size) return live
+        pendingSendStore.retire(stored.filter { PendingSendExpiry.isExpired(it, now) })
+        pendingSendStore.keep(live)
+        return live
+    }
+
+    /** Payments the window retired, kept until the user dismisses the warning. */
+    override fun retiredSends(): List<PendingSend> = pendingSendStore.retired()
+
+    override fun dismissRetiredSends() = pendingSendStore.dismissRetired()
 
     /** The stored intents, without asking the node: used by tests to see what a send recorded. */
     internal fun pendingSendIntents(): List<PendingSend> = pendingSendStore.all()
@@ -593,13 +611,26 @@ class NodeController private constructor(context: Context) : SendGateway {
         walletMutex.withLock {
             val restored = WalletBackupManager(appContext, node()).restoreCoreBackup(input, password, destination)
             val walletName = destination.name
-            node().rpcCall("loadwallet", org.json.JSONArray().put(walletName))
-            setActiveWalletName(walletName)
+            // The wallet file is in place from here on, so a failed load is not a failed restore:
+            // it is a finished restore whose wallet Core has not opened yet. Throwing here would
+            // also make every retry refuse, because the destination already exists.
+            val walletLoaded = loadRestoredWallet(walletName)
             // The creation height belongs to the wallet, not to this restore: carry it forward so
             // the next backup still says when the wallet began.
             restored.manifest.creationHeight?.let { rememberWalletCreationHeight(walletName, it) }
-            restored
+            restored.copy(walletLoaded = walletLoaded)
         }
+
+    /**
+     * Opens the restored wallet and makes it the active one.
+     *
+     * False means the import is done but Core did not load the wallet. That is reported, never
+     * thrown: the payment file exists and a retry of the restore would be refused.
+     */
+    internal suspend fun loadRestoredWallet(walletName: String): Boolean = runCatching {
+        node().rpcCall("loadwallet", org.json.JSONArray().put(walletName))
+        setActiveWalletName(walletName)
+    }.isSuccess
 
     /**
      * Test-restore: proves a backup decrypts and holds a wallet Core can open, without touching

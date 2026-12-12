@@ -97,10 +97,14 @@ fun SendPage(
     var showConfirm by remember { mutableStateOf(false) }
     // Payments Core may have accepted without a reply. Loaded once per visit; a send refreshes it.
     var pending by remember { mutableStateOf<List<PendingSend>>(emptyList()) }
+    // Payments the 24-hour window retired. They no longer block a send, so they are shown until
+    // the user dismisses them: the payment may still be on its way.
+    var retired by remember { mutableStateOf<List<PendingSend>>(emptyList()) }
     // The one payment the user is about to resolve. Held so the confirmation can name it exactly.
     var resolveTarget by remember { mutableStateOf<PendingSend?>(null) }
     LaunchedEffect(Unit) {
         pending = runCatching { node.pendingSends() }.getOrDefault(emptyList())
+        retired = runCatching { node.retiredSends() }.getOrDefault(emptyList())
     }
     val confTarget = FeePreset.of(feePreset).confTarget
     val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
@@ -135,6 +139,41 @@ fun SendPage(
                     Icon(Icons.Default.Person, null, Modifier.size(16.dp), tint = Electric)
                     Spacer(Modifier.width(6.dp))
                     Text("Address book", color = Electric, fontSize = 12.sp)
+                }
+            }
+        }
+        if (retired.isNotEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(15.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF2A2410)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Electric)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Earlier payment retired", color = Electric, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        retired.forEach { intent ->
+                            Text(
+                                "${Amounts.formatFixed(intent.recipientSatoshis)} STOHN to ${intent.recipient}",
+                                fontSize = 12.sp
+                            )
+                        }
+                        Text(
+                            "Core never confirmed this payment, and the 24 hours to wait have passed. It may still be on its way, so check Transactions before you send again: a second send could pay twice.",
+                            color = DarkMuted,
+                            fontSize = 10.sp
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = onTransactions) {
+                                Text("Open Transactions", color = Electric, fontSize = 12.sp)
+                            }
+                            TextButton(
+                                onClick = {
+                                    node.dismissRetiredSends()
+                                    retired = emptyList()
+                                }
+                            ) { Text("Dismiss", color = Electric, fontSize = 12.sp) }
+                        }
+                    }
                 }
             }
         }

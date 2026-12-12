@@ -62,15 +62,41 @@ class PendingSendStore(private val prefs: SharedPreferences) {
 
     fun clear() = write(emptyList())
 
+    /**
+     * Records the app stopped blocking on because their window ran out.
+     *
+     * They are kept apart from [all] so they no longer stop a send, while the send screen can
+     * still name them until the user dismisses the warning. Dropping them outright would forget
+     * a payment that may still reach the network.
+     */
+    fun retired(): List<PendingSend> = decode(prefs.getString(RETIRED_KEY, null))
+
+    /** Moves records into the retired list, newest last and never twice. */
+    fun retire(intents: List<PendingSend>) {
+        if (intents.isEmpty()) return
+        val kept = (retired() + intents).distinct()
+        prefs.edit { putString(RETIRED_KEY, encode(kept)) }
+    }
+
+    /** Forgets the retired records: the user has read the warning and chosen to move on. */
+    fun dismissRetired() = prefs.edit { putString(RETIRED_KEY, "[]") }
+
     private fun write(intents: List<PendingSend>) {
+        prefs.edit { putString(KEY, encode(intents)) }
+    }
+
+    private fun encode(intents: List<PendingSend>): String {
         val array = JSONArray()
         intents.forEach { array.put(JSONObject(it.encode())) }
-        prefs.edit { putString(KEY, array.toString()) }
+        return array.toString()
     }
 
     companion object {
         /** On-disk key: renaming it would forget every pending payment, so a test pins it. */
         const val KEY = "pending_send_intents"
+
+        /** On-disk key for records whose window ran out and that the user has not dismissed. */
+        const val RETIRED_KEY = "retired_send_intents"
 
         private fun decode(raw: String?): List<PendingSend> {
             if (raw.isNullOrBlank()) return emptyList()

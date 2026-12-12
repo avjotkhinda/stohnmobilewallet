@@ -32,7 +32,9 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   that fails leaves every record and the warning in place. It
   survives a restart, so closing the screen cannot turn a payment that may exist into a payment
   the user has forgotten. A record the wallet never lists is retired 24 hours after the attempt,
-  so one unknown payment cannot block sending forever; the screen states that window.
+  so one unknown payment cannot block sending forever; the screen states that window. A retired
+  record is not deleted: the send screen still names its amount and address, says the payment may
+  be on its way, and keeps that notice until the user dismisses it.
 - App lock: the PIN is stored only as a salted PBKDF2-HMAC-SHA256 verifier (210k iterations, 16-byte
   random salt) inside `EncryptedSharedPreferences`; the old unsalted digest is still accepted but is
   rewritten on the first correct entry. Failed attempts are throttled with an exponential backoff

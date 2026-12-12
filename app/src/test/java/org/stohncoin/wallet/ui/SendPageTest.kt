@@ -80,6 +80,45 @@ class SendPageTest {
         }
     }
 
+    @Test
+    fun `a retired payment stays flagged until the user dismisses it`() {
+        // A record past the 24-hour window no longer blocks a send, but the payment may still be
+        // on its way, so the screen must say so until the user reads it and dismisses it.
+        var dismissed = false
+        var opened = false
+        val retired = PendingSend(recipient, 125_000_000L, 1_000L, createdAtMillis = System.currentTimeMillis() - 25L * 60L * 60_000L)
+        val gateway = object : SendGateway {
+            override suspend fun estimateFee(
+                address: String,
+                amountSatoshis: Long,
+                subtractFeeFromAmount: Boolean,
+                confTarget: Int?,
+                inputs: List<WalletRpc.Utxo>
+            ): WalletRpc.FeeEstimate = error("the notice must not need an estimate")
+
+            override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String =
+                error("nothing may be sent from a read-only check")
+
+            override fun retiredSends(): List<PendingSend> = if (dismissed) emptyList() else listOf(retired)
+
+            override fun dismissRetiredSends() {
+                dismissed = true
+            }
+        }
+        render(gateway = gateway, onTransactions = { opened = true })
+
+        compose.onNodeWithText("Earlier payment retired").assertIsDisplayed()
+        compose.onNodeWithText("1.25000000 STOHN to $recipient").assertIsDisplayed()
+        compose.onNodeWithText("check Transactions before you send again", substring = true).assertIsDisplayed()
+
+        compose.onNodeWithText("Open Transactions").performClick()
+        assertTrue("the notice must open the screen it names", opened)
+
+        compose.onNodeWithText("Dismiss").performClick()
+        compose.waitUntil(2_000) { dismissed }
+        compose.onAllNodesWithText("Earlier payment retired").assertCountEquals(0)
+    }
+
     private fun render(
         gateway: SendGateway = this.gateway,
         encrypted: Boolean = false,
