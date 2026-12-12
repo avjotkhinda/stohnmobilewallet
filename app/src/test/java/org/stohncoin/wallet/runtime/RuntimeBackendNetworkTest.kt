@@ -24,7 +24,7 @@ class RuntimeBackendNetworkTest {
     @Test
     fun mainnetArgumentsAddTheFixedPeer() {
         val args = RuntimeBackend.networkArguments(RuntimeBackend.Network.MAINNET)
-        assertEquals(listOf("-addnode=38.183.46.128"), args)
+        assertEquals(listOf("-addnode=64.23.178.66"), args)
     }
 
     @Test
@@ -41,7 +41,7 @@ class RuntimeBackendNetworkTest {
             pinnedPeers = listOf("198.51.100.7", "node.example.org:37218")
         )
         assertEquals(
-            listOf("-addnode=38.183.46.128", "-addnode=198.51.100.7", "-addnode=node.example.org:37218"),
+            listOf("-addnode=64.23.178.66", "-addnode=198.51.100.7", "-addnode=node.example.org:37218"),
             args
         )
     }
@@ -59,10 +59,10 @@ class RuntimeBackendNetworkTest {
     fun pinnedPeersAreDeduplicatedAndUnusableOnesAreSkipped() {
         val args = RuntimeBackend.networkArguments(
             RuntimeBackend.Network.MAINNET,
-            peer = "38.183.46.128",
-            pinnedPeers = listOf("38.183.46.128", "198.51.100.7", "bad peer", "-node.example")
+            peer = "64.23.178.66",
+            pinnedPeers = listOf("64.23.178.66", "198.51.100.7", "bad peer", "-node.example")
         )
-        assertEquals(listOf("-addnode=38.183.46.128", "-addnode=198.51.100.7"), args)
+        assertEquals(listOf("-addnode=64.23.178.66", "-addnode=198.51.100.7"), args)
     }
 
     @Test

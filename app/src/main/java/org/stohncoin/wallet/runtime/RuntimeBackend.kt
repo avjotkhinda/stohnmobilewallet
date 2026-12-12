@@ -132,7 +132,7 @@ interface RuntimeBackend {
          * The operator's own mainnet node, dialled as `-addnode` whenever no custom peer is saved.
          * The address is fixed on purpose: this build is meant to talk to that node.
          */
-        const val FIXED_MAINNET_PEER = "38.183.46.128"
+        const val FIXED_MAINNET_PEER = "64.23.178.66"
 
         /** The bundled fixed peer for [network], or null on a network that bundles none. */
         fun fixedPeer(network: Network): String? =

@@ -114,7 +114,7 @@ class NodeStatusPageTest {
         render(peers = { 1 }, network = RuntimeBackend.Network.MAINNET)
 
         compose.onNodeWithText("Fixed peer").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("38.183.46.128").assertExists()
+        compose.onNodeWithText("64.23.178.66").assertExists()
     }
 
     @Test

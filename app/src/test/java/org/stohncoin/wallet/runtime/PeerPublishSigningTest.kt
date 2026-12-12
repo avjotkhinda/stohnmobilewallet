@@ -55,7 +55,7 @@ class PeerPublishSigningTest {
             debianSha256 = "b".repeat(64),
             nativeCoreSha256 = "",
             nativeWalletToolSha256 = "",
-            mainnetPeers = listOf("38.183.46.128", "node.example.org:37218"),
+            mainnetPeers = listOf("64.23.178.66", "node.example.org:37218"),
             testnetPeers = listOf("[2001:db8::1]:47218")
         )
         val payload = File(temp.root, "manifest.payload")

@@ -176,11 +176,11 @@ class SignedRuntimeManifestTest {
 
     @Test fun peerListsRoundTripThroughTheCanonicalFormAndTheSignature() {
         val staged = pins().copy(
-            mainnetPeers = listOf("38.183.46.128", "198.51.100.7"),
+            mainnetPeers = listOf("64.23.178.66", "198.51.100.7"),
             testnetPeers = listOf("node.example.org:47218")
         )
         val payload = String(SignedRuntimeManifest.canonical(staged), Charsets.US_ASCII)
-        assertTrue(payload.contains("mainnet-peer 38.183.46.128\nmainnet-peer 198.51.100.7\n"))
+        assertTrue(payload.contains("mainnet-peer 64.23.178.66\nmainnet-peer 198.51.100.7\n"))
         assertTrue(payload.contains("testnet-peer node.example.org:47218\n"))
         assertEquals(staged, SignedRuntimeManifest.verifyDocument(document(staged), publicKeyOf(keyPair)))
     }
@@ -194,10 +194,10 @@ class SignedRuntimeManifestTest {
 
     @Test fun eachNetworkReadsOnlyItsOwnPinnedPeers() {
         val pinned = pins().copy(
-            mainnetPeers = listOf("38.183.46.128"),
+            mainnetPeers = listOf("64.23.178.66"),
             testnetPeers = listOf("node.example.org:47218")
         )
-        assertEquals(listOf("38.183.46.128"), pinned.peersFor(RuntimeBackend.Network.MAINNET))
+        assertEquals(listOf("64.23.178.66"), pinned.peersFor(RuntimeBackend.Network.MAINNET))
         assertEquals(listOf("node.example.org:47218"), pinned.peersFor(RuntimeBackend.Network.TESTNET))
     }
 

@@ -61,7 +61,7 @@ data class RuntimePins(
  * debian-sha256 <64 hex>
  * native-core-sha256 <64 hex or ->
  * native-wallet-tool-sha256 <64 hex or ->
- * mainnet-peer 38.183.46.128            (zero or more; optional, order kept)
+ * mainnet-peer 64.23.178.66            (zero or more; optional, order kept)
  * testnet-peer node.example.org:47218   (zero or more; optional, order kept)
  * signature <base64 ECDSA P-256 signature over every byte above>
  * ```
