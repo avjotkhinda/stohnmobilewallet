@@ -441,6 +441,41 @@ class SendPageTest {
     }
 
     @Test
+    fun `a wrapped already-known refusal is reported as sent`() {
+        // Core's refusal can arrive wrapped in another exception. The screen must still
+        // walk the cause chain and report the payment as sent, not as "Payment not sent".
+        val alreadyKnown = object : SendGateway {
+            override suspend fun estimateFee(
+                address: String,
+                amountSatoshis: Long,
+                subtractFeeFromAmount: Boolean,
+                confTarget: Int?,
+                inputs: List<WalletRpc.Utxo>
+            ): WalletRpc.FeeEstimate {
+                estimatedFor = Triple(address, amountSatoshis, subtractFeeFromAmount)
+                return WalletRpc.FeeEstimate(1_000L, amountSatoshis + 1_000L, amountSatoshis, fundedPsbt = "psbt", address = address)
+            }
+
+            override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String =
+                throw RuntimeException(
+                    "wrapper",
+                    PaymentAlreadyKnownException("Core already has this transaction: txn-already-in-mempool")
+                )
+        }
+        render(gateway = alreadyKnown)
+        type("To", recipient)
+        type("Amount", "1.25")
+        requestEstimate()
+
+        scrollTo("Review & Send")
+        compose.onNodeWithText("Review & Send").performClick()
+        compose.onNodeWithText("Send").performClick()
+
+        compose.waitUntil(5_000) { completed }
+        assertTrue("a wrapped already-known refusal must leave the send screen as sent", completed)
+    }
+
+    @Test
     fun `the outcome-unknown card opens the transactions screen`() {
         var opened = false
         val withPending = object : SendGateway {
