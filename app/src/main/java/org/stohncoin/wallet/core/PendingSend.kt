@@ -46,7 +46,12 @@ data class PendingSend(
  * Persists [PendingSend] records as one preference value: a write either replaces the whole list or
  * leaves the last good one, and a record cannot be lost by a half-written neighbour.
  */
-class PendingSendStore(private val prefs: SharedPreferences) {
+class PendingSendStore(
+    private val prefs: SharedPreferences,
+    // One clock for the whole store, so the expiry window is measured the same way no matter
+    // who asks: the screen and the controller both end up here.
+    private val clock: () -> Long = System::currentTimeMillis
+) {
     fun all(): List<PendingSend> = decode(prefs.getString(KEY, null))
 
     fun record(intent: PendingSend) = write(all() + intent)
@@ -70,6 +75,24 @@ class PendingSendStore(private val prefs: SharedPreferences) {
      * a payment that may still reach the network.
      */
     fun retired(): List<PendingSend> = decode(prefs.getString(RETIRED_KEY, null))
+
+    /**
+     * The records still inside the window, with any that passed it moved to the retired list.
+     *
+     * This is the one place that applies the expiry window: every caller that needs the live
+     * list reads it through here, so the window cannot drift between the send screen and the
+     * send gate.
+     */
+    fun live(): List<PendingSend> {
+        val stored = all()
+        if (stored.isEmpty()) return stored
+        val now = clock()
+        val live = PendingSendExpiry.keepUnexpired(stored, now)
+        if (live.size == stored.size) return live
+        retire(stored.filter { PendingSendExpiry.isExpired(it, now) })
+        keep(live)
+        return live
+    }
 
     /** Moves records into the retired list, newest last and never twice. */
     fun retire(intents: List<PendingSend>) {
@@ -130,8 +153,11 @@ class PendingSendStore(private val prefs: SharedPreferences) {
  * window is stated on the screen and in `SECURITY.md`, so the user knows when the warning ends.
  */
 object PendingSendExpiry {
-    /** How long a record waits for the wallet to list its payment. Stated to the user as 24 hours. */
-    const val WINDOW_MILLIS = 24L * 60L * 60_000L
+    /** How long a record waits for the wallet to list its payment, stated to the user in hours. */
+    const val WINDOW_HOURS = 24L
+
+    /** How long a record waits for the wallet to list its payment, stated to the user as 24 hours. */
+    const val WINDOW_MILLIS = WINDOW_HOURS * 60L * 60_000L
 
     /** True once the record is older than the window. A record stamped in the future is kept. */
     fun isExpired(intent: PendingSend, now: Long): Boolean =

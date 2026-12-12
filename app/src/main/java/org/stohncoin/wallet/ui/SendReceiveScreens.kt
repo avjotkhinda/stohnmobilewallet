@@ -46,6 +46,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.stohncoin.wallet.R
 import org.stohncoin.wallet.core.PendingSend
+import org.stohncoin.wallet.core.PendingSendExpiry
 import org.stohncoin.wallet.core.PendingSendUnresolvedException
 import org.stohncoin.wallet.core.SendGateway
 import org.stohncoin.wallet.wallet.AddressBook
@@ -158,7 +159,7 @@ fun SendPage(
                             )
                         }
                         Text(
-                            "Core never confirmed this payment, and the 24 hours to wait have passed. It may still be on its way, so check Transactions before you send again: a second send could pay twice.",
+                            "Core never confirmed this payment, and the ${PendingSendExpiry.WINDOW_HOURS} hours to wait have passed. It may still be on its way, so check Transactions before you send again: a second send could pay twice.",
                             color = DarkMuted,
                             fontSize = 10.sp
                         )
@@ -204,7 +205,7 @@ fun SendPage(
                             fontSize = 10.sp
                         )
                         Text(
-                            "This record clears itself 24 hours after the attempt if the wallet still does not list the payment.",
+                            "This record clears itself ${PendingSendExpiry.WINDOW_HOURS} hours after the attempt if the wallet still does not list the payment.",
                             color = DarkMuted,
                             fontSize = 10.sp
                         )

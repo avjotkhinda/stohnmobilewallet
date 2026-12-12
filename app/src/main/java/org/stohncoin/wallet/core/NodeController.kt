@@ -477,9 +477,7 @@ class NodeController private constructor(context: Context) : SendGateway {
      * when the wallet stays silent, so one payment cannot block the send screen forever.
      */
     override suspend fun pendingSends(): List<PendingSend> {
-        val stored = pendingSendStore.all()
-        if (stored.isEmpty()) return stored
-        val live = retireExpired(stored, System.currentTimeMillis())
+        val live = pendingSendStore.live()
         if (live.isEmpty()) return live
         val transactions = runCatching {
             walletMutex.withLock { walletRpc().transactions() }
@@ -499,9 +497,8 @@ class NodeController private constructor(context: Context) : SendGateway {
      * Other pending records are left alone: they stay until the user resolves each one.
      */
     override suspend fun resolvePendingSend(intent: PendingSend): List<PendingSend> {
-        val stored = pendingSendStore.all()
-        if (stored.isEmpty()) return emptyList()
-        val live = retireExpired(stored, System.currentTimeMillis())
+        val live = pendingSendStore.live()
+        if (live.isEmpty()) return emptyList()
         val transactions = runCatching {
             walletMutex.withLock { walletRpc().transactions() }
         }.getOrNull() ?: run {
@@ -515,20 +512,6 @@ class NodeController private constructor(context: Context) : SendGateway {
             .filterNot { it == intent }
         pendingSendStore.keep(remaining)
         return remaining
-    }
-
-    /**
-     * Moves records past the window to the retired list, and returns the ones still live.
-     *
-     * A retired record no longer blocks a send, but it is kept: the payment may still reach the
-     * network, so the send screen flags it until the user reads the warning and dismisses it.
-     */
-    private fun retireExpired(stored: List<PendingSend>, now: Long): List<PendingSend> {
-        val live = PendingSendExpiry.keepUnexpired(stored, now)
-        if (live.size == stored.size) return live
-        pendingSendStore.retire(stored.filter { PendingSendExpiry.isExpired(it, now) })
-        pendingSendStore.keep(live)
-        return live
     }
 
     /** Payments the window retired, kept until the user dismisses the warning. */
