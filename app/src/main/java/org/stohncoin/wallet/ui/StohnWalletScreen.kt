@@ -244,7 +244,7 @@ fun StohnWalletScreen(node: NodeController) {
                     when {
                         // A load failure is part of a finished restore, not a failed one: the
                         // wallet is installed, so the user must not be told to restore again.
-                        !restored.walletLoaded -> "Wallet restored, but the app could not open it. Restart the app to use it."
+                        !restored.walletLoaded -> "Wallet restored, but the app could not open it."
                         !restored.labelsRestored -> "Wallet restored. Your saved address labels could not be restored."
                         else -> "Wallet restored successfully"
                     },
