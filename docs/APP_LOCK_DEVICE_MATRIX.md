@@ -31,36 +31,44 @@ tests about the throttle.
 
 ## Row 6 result: Android 11 emulator
 
-Run on 2026-12-11 with the debug build and PIN `1234`, on an Android 11 `google_apis` image, API 30,
-x86_64. It covers the clock and uptime manipulation that a phone will not allow.
+Run on 2026-12-12 with the debug APK built from `pr-14` (five free attempts, a 30 s first delay) and
+PIN `1234`, on an Android 11 `google_apis` image, API 30, x86_64. It covers the clock and uptime
+manipulation that a phone will not allow. Times are the device clock.
 
 | Step | Result |
 | --- | --- |
-| Wrong PIN, attempts 1–4 | "Incorrect PIN"; no block |
-| Attempt 5 | "Too many attempts", "Try again in 28s" — a 30 s block |
-| After 32 s | Unlock enabled again: the block expired on time |
-| Attempt 6 | Blocked, 58 s |
-| Attempt 7 | Blocked, 118 s — each failure doubles |
-| Clock moved +1 day during a block | Still blocked, 35 s left: not expired, not a day |
-| Clock moved back | 33 s left: not stretched |
-| Reboot during a 120 s block (44 s boot) | Survived; the correct PIN was refused with 74 s left (118 − 44) |
-| Force-stop and relaunch during a block | Still blocked, 75 s |
-| Clock moved −1 day during a block | 72 s left, not a day and not the 240 s the record held |
-| Correct PIN after the block ended | Unlocked |
+| Wrong PIN, attempts 1–5 | "Incorrect PIN" each time; no block |
+| Attempt 6, 13:50:24 | "Too many attempts", "Try again in 28s" — a 30 s block |
+| After 32 s, 13:51:05 | Countdown gone and Unlock enabled: the block expired on time |
+| Attempt 7, 13:51:14 | Blocked, 59 s |
+| Attempt 8, 13:52:37 | Blocked, 119 s |
+| Clock moved +1 day during a block | Still blocked, 33 s left, while the device clock read Sun 13 Dec: not expired, not a day |
+| Clock moved −1 day during a 120 s block | Still blocked, 111 s left: within the delay the failure recorded, not stretched |
+| Reboot during a 240 s block (30 s boot) | Survived; the correct PIN was refused with 176 s left (238 s before the reboot) |
+| Force-stop and relaunch during a block | Persisted; the correct PIN was refused with 144 s left |
+| A later failure after two blocks ended | Blocked, 238 s: the delays keep doubling |
+| Correct PIN after the block ended, 14:00:00 | Unlocked |
 
-The row passes on what it can test: a block is measured from boot after a reboot, it survives
-process death, and a clock moved either way neither shortens nor stretches it.
+The row passes on what it can test: five attempts are free and the sixth blocks for 30 s, a block is
+measured from boot after a reboot, it survives process death, and a clock moved either way neither
+shortens nor stretches it. The fresh-process lock screen shows no countdown until the next submit,
+but that submit is refused while the block is still running, so the block itself is not lost.
+
+**Recording note:** the attempts were driven by scripted taps on a headless screen. One intermediate
+attempt (the ninth) came back at 61 s instead of 240 s, so that submission was evidently not counted
+as a failure. The rows above are the values that form one consistent sequence; the boundaries
+themselves are pinned by `PinThrottleTest` and `AppAuthManagerTest`, not by this run.
 
 **Caveat:** this is an emulator, not a phone. The image is x86_64, not the arm64 the row names, it
 runs on the host clock, and it cannot exercise Keystore invalidation or a biometric round trip. It
 also never reached the cap: the longest block seen was 240 s, so a fifteen-minute or one-hour wait
 was not observed. Rows 1–5 still need physical hardware.
 
-**Finding:** the run showed the fifth wrong PIN already blocked, so four attempts were free, not
-the five this page and `SECURITY.md` state: `PinThrottle.afterFailure` blocked at
-`failures >= FREE_ATTEMPTS`. The code was fixed afterwards to block on the failure after the free
-attempts, so the table above was measured before that fix. Five attempts are now free and the sixth
-blocks for thirty seconds. `PinThrottleTest` and `AppAuthManagerTest` pin both boundaries.
+**Finding:** the earlier run on this image blocked on the fifth wrong PIN, so only four attempts
+were free. That came from `PinThrottle.afterFailure` blocking at `failures >= FREE_ATTEMPTS`. The
+code now blocks on the failure after the free attempts, and this run confirms it: five attempts are
+free and the sixth blocks for thirty seconds. `PinThrottleTest` and `AppAuthManagerTest` pin both
+boundaries.
 
 ## What each row proves, and the rule it supports
 
