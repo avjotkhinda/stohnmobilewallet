@@ -55,6 +55,7 @@ import org.stohncoin.wallet.wallet.Amounts
 import org.stohncoin.wallet.wallet.PaymentAlreadyKnownException
 import org.stohncoin.wallet.wallet.WalletRpc
 import org.stohncoin.wallet.wallet.isAmbiguousBroadcast
+import org.stohncoin.wallet.wallet.isPaymentAlreadyKnown
 import org.stohncoin.wallet.security.AddressBookKey
 import org.stohncoin.wallet.security.AppAuthManager
 import java.io.File
@@ -396,25 +397,28 @@ fun SendPage(
                             toast(context, "Transaction sent")
                             passphrase = ""
                             onComplete()
-                        } catch (t: PaymentAlreadyKnownException) {
-                            // Core already holds this transaction, so the payment exists. It is not a
-                            // failure, and a retry is not needed: show it as sent and refresh.
-                            toast(context, "This payment is already in the mempool or the blockchain.")
-                            passphrase = ""
-                            onComplete()
-                        } catch (t: PendingSendUnresolvedException) {
-                            // The controller refused before broadcasting: an earlier payment may
-                            // exist, so show its record and keep the form blocked.
-                            toast(context, "An earlier payment's outcome is unknown. Check Transactions before you send again.")
-                            pending = t.pending
                         } catch (t: Throwable) {
                             // The whole cause chain decides this, not the top exception: an unknown
-                            // outcome can arrive wrapped, and calling it a failure is what invites
-                            // a second payment. The gateway already recorded the intent; if that
-                            // store turned out empty, echo the attempt so the warning still names
-                            // the payment at risk.
-                            if (t.isAmbiguousBroadcast()) {
-                                toast(context, "Outcome unknown. Check Transactions before you send again.")
+                            // outcome or an already-known refusal can arrive wrapped, and calling
+                            // either a plain failure is what invites a second payment. The gateway
+                            // already recorded the intent; if that store turned out empty, echo the
+                            // attempt so the warning still names the payment at risk.
+                            when {
+                                t.isPaymentAlreadyKnown() -> {
+                                    // Core already holds this transaction, so the payment exists. It is
+                                    // not a failure, and a retry is not needed: show it as sent and refresh.
+                                    toast(context, "This payment is already in the mempool or the blockchain.")
+                                    passphrase = ""
+                                    onComplete()
+                                }
+                                t is PendingSendUnresolvedException -> {
+                                    // The controller refused before broadcasting: an earlier payment may
+                                    // exist, so show its record and keep the form blocked.
+                                    toast(context, "An earlier payment's outcome is unknown. Check Transactions before you send again.")
+                                    pending = t.pending
+                                }
+                                t.isAmbiguousBroadcast() -> {
+                                    toast(context, "Outcome unknown. Check Transactions before you send again.")
                                 val reported = runCatching { node.pendingSends() }.getOrDefault(emptyList())
                                 pending = reported.ifEmpty {
                                     listOf(
@@ -426,9 +430,11 @@ fun SendPage(
                                         )
                                     )
                                 }
-                            } else {
+                                }
+                            else -> {
                                 // Core refused it, so nothing left the app and the reason is true.
                                 toast(context, "Payment not sent: ${t.message}")
+                            }
                             }
                         } finally {
                             passChars?.fill('\u0000')
