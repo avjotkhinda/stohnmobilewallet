@@ -184,3 +184,6 @@ short, or a one-hour countdown a user cannot see, fails the row and keeps the cu
   apart again. It is now: five failures are free, the sixth blocks for the base delay.
 - If a row shows a one-hour block is unacceptable for a real user (for example a shared phone),
   lower the cap first and keep the free attempts: the cap is the security-bearing number.
+- The restore label-failure message (a restore that imports the wallet but fails to load or apply
+  labels is reported as a finished restore, not "Restore failed") is still unverified: the APK ships
+  arm64-only native libraries and the available emulator is x86_64, so the node cannot run there.
