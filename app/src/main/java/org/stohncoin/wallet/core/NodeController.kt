@@ -510,8 +510,11 @@ class NodeController private constructor(context: Context) : SendGateway {
         }
         // The check answered. Payments it now lists are settled, and the one the user confirmed
         // is resolved here; everything else stays pending.
-        val remaining = PendingSendReconciler.resolve(live, transactions)
-            .filterNot { it == intent }
+        // Drop only the one record the user named, even when several share the same fields:
+        // filterNot would forget every identical twin, the way the settled-intent removal does not.
+        val resolved = PendingSendReconciler.resolve(live, transactions)
+        val index = resolved.indexOf(intent)
+        val remaining = if (index >= 0) resolved.filterIndexed { i, _ -> i != index } else resolved
         pendingSendStore.keep(remaining)
         return remaining
     }

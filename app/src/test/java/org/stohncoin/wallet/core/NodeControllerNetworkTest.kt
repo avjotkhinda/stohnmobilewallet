@@ -793,6 +793,45 @@ class NodeControllerNetworkTest {
     }
 
     @Test
+    fun resolvingOnePendingSendDropsOnlyThatOneWhenTwinsAreIdentical() {
+        // Two records that share every field are distinct payments in the user's eyes only by
+        // position; resolving one must not forget the other, the way the settled-intent removal
+        // keeps a twin it did not name.
+        val node = node()
+        val now = System.currentTimeMillis()
+        val storeField = NodeController::class.java.getDeclaredField("pendingSendStore")
+        storeField.isAccessible = true
+        val store = storeField.get(node) as PendingSendStore
+        val twin = PendingSend("STwinAddressForTests000000000000000000", 10_000L, 1_000L, now)
+        store.record(twin)
+        store.record(twin)
+        val backendField = NodeController::class.java.getDeclaredField("backend")
+        backendField.isAccessible = true
+        val previousBackend = backendField.get(node)
+        val fakeBackend = object : RuntimeBackend {
+            override val dataDir: java.io.File get() = java.io.File("/tmp/fake-send-twin")
+            override val rpcPort: Int get() = 10804
+            override fun corePath(file: java.io.File): String = file.absolutePath
+            override suspend fun start() = Unit
+            override suspend fun stop() = Unit
+            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
+                RuntimeBackend.ToolResult(0, "", "")
+            override suspend fun rpcVoid(method: String, params: JSONArray, walletName: String?) = Unit
+            override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject = JSONObject()
+            override suspend fun rpcString(method: String, params: JSONArray, walletName: String?): String = ""
+            override suspend fun rpcArray(method: String, params: JSONArray, walletName: String?): JSONArray = JSONArray()
+        }
+        backendField.set(node, fakeBackend)
+        try {
+            val remaining = kotlinx.coroutines.runBlocking { node.resolvePendingSend(twin) }
+            assertEquals("only the named twin may go", 1, remaining.size)
+            assertEquals(listOf(twin), node.pendingSendIntents())
+        } finally {
+            store.clear()
+            backendField.set(node, previousBackend)
+        }
+    }
+
     fun aPendingRecordExpiresAfterTheStatedWindow() {
         // A payment the wallet never lists must not block the send screen forever. The window is
         // clock-based, so the old record goes even while the node cannot answer.
