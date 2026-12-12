@@ -491,23 +491,31 @@ class NodeController private constructor(context: Context) : SendGateway {
     }
 
     /**
-     * Asks the wallet once more, then drops the pending records, after the user checked Transactions.
+     * Asks the wallet once more, then drops the one pending record the user named and confirmed.
      *
      * The record blocks a retry, so it may only be cleared by the user reading Transactions, never
      * by a failed lookup: a node that cannot answer must not make the app forget a payment. A
      * wallet that does answer settles the question both ways, because a payment it lists is
-     * already dropped by [pendingSends] and one it does not list cannot be confirmed from here.
+     * already dropped by the reconciler and one it does not list cannot be confirmed from here.
+     * Other pending records are left alone: they stay until the user resolves each one.
      */
-    override suspend fun resolvePendingSends(): List<PendingSend> {
+    override suspend fun resolvePendingSend(intent: PendingSend): List<PendingSend> {
         val stored = pendingSendStore.all()
         if (stored.isEmpty()) return emptyList()
+        val live = PendingSendExpiry.keepUnexpired(stored, System.currentTimeMillis())
         val transactions = runCatching {
             walletMutex.withLock { walletRpc().transactions() }
-        }.getOrNull() ?: return stored
-        // The check answered, so nothing is being cleared on a guess. A second send could still pay
-        // twice if the first one never reached the wallet, which the screen says before this call.
-        pendingSendStore.clear()
-        return emptyList()
+        }.getOrNull() ?: run {
+            // The check did not answer, so nothing is dropped, not even the expired records: this
+            // call must not clear a payment on a guess.
+            return live
+        }
+        // The check answered. Payments it now lists are settled, and the one the user confirmed
+        // is resolved here; everything else stays pending.
+        val remaining = PendingSendReconciler.resolve(live, transactions)
+            .filterNot { it == intent }
+        pendingSendStore.keep(remaining)
+        return remaining
     }
 
     /** The stored intents, without asking the node: used by tests to see what a send recorded. */

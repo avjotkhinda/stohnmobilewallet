@@ -639,9 +639,10 @@ class NodeControllerNetworkTest {
     }
 
     @Test
-    fun resolvingAPendingSendNeedsAnAnsweredWalletCheck() {
+    fun resolvingOnePendingSendLeavesTheOthersAndNeedsAnAnsweredCheck() {
         // A record that the wallet never lists must be resolvable, but only after the wallet itself
-        // answers once more: a check that fails must not hide a payment that may exist.
+        // answers once more, and only the record the user confirmed: a check that fails, or a
+        // resolve of one payment, must never hide another payment that may exist.
         val node = node()
         var walletAnswers = true
         val fakeBackend = object : RuntimeBackend {
@@ -673,33 +674,31 @@ class NodeControllerNetworkTest {
         backendField.isAccessible = true
         val previousBackend = backendField.get(node)
         backendField.set(node, fakeBackend)
+        // Write through the controller's own store: a second preferences instance can be stale.
+        val storeField = NodeController::class.java.getDeclaredField("pendingSendStore")
+        storeField.isAccessible = true
+        val store = storeField.get(node) as PendingSendStore
+        val now = System.currentTimeMillis()
+        val first = PendingSend("SFirstAddressForTests00000000000000000", 10_000L, 1_000L, now)
+        val second = PendingSend("SSecondAddressForTests0000000000000000", 20_000L, 1_000L, now)
+        store.record(first)
+        store.record(second)
         try {
-            val estimate = org.stohncoin.wallet.wallet.WalletRpc.FeeEstimate(
-                feeSatoshis = 1_000L,
-                totalSatoshis = 11_000L,
-                recipientSatoshis = 10_000L,
-                fundedPsbt = "psbt-quoted",
-                address = "SRecipientAddressForTests0000000000000000"
-            )
-            runCatching {
-                kotlinx.coroutines.runBlocking { node.send(estimate, "hunter2".toCharArray()) }
-            }
-            assertEquals(1, node.pendingSendIntents().size)
-
-            // A check the wallet does not answer resolves nothing, and the record stays.
+            // A check the wallet does not answer resolves nothing, and both records stay.
             walletAnswers = false
-            val kept = kotlinx.coroutines.runBlocking { node.resolvePendingSends() }
-            assertEquals("a failed check must not resolve the record", 1, kept.size)
-            assertEquals(1, node.pendingSendIntents().size)
+            val kept = kotlinx.coroutines.runBlocking { node.resolvePendingSend(first) }
+            assertEquals("a failed check must not resolve the record", listOf(first, second), kept)
+            assertEquals(listOf(first, second), node.pendingSendIntents())
 
-            // A check it answers clears the record, so the next send is not blocked.
+            // A check it answers drops the one the user confirmed, and leaves the other alone.
             walletAnswers = true
-            assertTrue(
-                "an answered check must resolve the record",
-                kotlinx.coroutines.runBlocking { node.resolvePendingSends() }.isEmpty()
-            )
-            assertTrue(node.pendingSendIntents().isEmpty())
+            val remaining = kotlinx.coroutines.runBlocking { node.resolvePendingSend(first) }
+            assertEquals("only the confirmed record may go", listOf(second), remaining)
+            assertEquals(listOf(second), node.pendingSendIntents())
         } finally {
+            // The controller keeps one store per process, so a record left here would be seen by
+            // the next test.
+            store.clear()
             backendField.set(node, previousBackend)
         }
     }
@@ -752,6 +751,7 @@ class NodeControllerNetworkTest {
             assertEquals(listOf(live), pending)
             assertEquals("the expired record must be gone from disk", listOf(live), node.pendingSendIntents())
         } finally {
+            store.clear()
             backendField.set(node, previousBackend)
         }
     }

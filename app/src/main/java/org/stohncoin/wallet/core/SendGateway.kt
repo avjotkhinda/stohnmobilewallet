@@ -34,14 +34,13 @@ interface SendGateway {
     suspend fun pendingSends(): List<PendingSend> = emptyList()
 
     /**
-     * Asks the wallet again, then forgets the pending payments this fresh check did not report.
+     * Resolves the one pending payment [intent], after asking the wallet again.
      *
-     * This is the user's own decision, not a guess: the records exist to stop a second payment, so
-     * only an explicit resolve may drop one. The check is the gate: a wallet that cannot answer
-     * resolves nothing, and the records stay, so a payment that may exist is never hidden.
-     *
-     * Returns the records that remain, which is empty after a check the wallet answered. The
-     * default resolves nothing, so a scripted gateway cannot clear a record by accident.
+     * The user names the record and confirms its amount and address, and nothing else is dropped,
+     * so several open payments can be resolved one at a time. The check is the gate: a wallet that
+     * cannot answer resolves nothing, and every record stays, so a payment that may exist is never
+     * hidden. Returns the records that remain; the default keeps everything, so a scripted gateway
+     * cannot clear a record by accident.
      */
-    suspend fun resolvePendingSends(): List<PendingSend> = pendingSends()
+    suspend fun resolvePendingSend(intent: PendingSend): List<PendingSend> = pendingSends()
 }

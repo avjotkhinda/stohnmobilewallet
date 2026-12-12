@@ -1,5 +1,6 @@
 package org.stohncoin.wallet.ui
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -8,6 +9,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -391,12 +393,12 @@ class SendPageTest {
 
             override suspend fun pendingSends(): List<PendingSend> = stored
 
-            // The fresh check is what clears the record, and only when the wallet answers.
-            override suspend fun resolvePendingSends(): List<PendingSend> {
+            // The fresh check is what clears a record, and only when the wallet answers.
+            override suspend fun resolvePendingSend(intent: PendingSend): List<PendingSend> {
                 resolveCalls++
                 if (!walletAnswers) return stored
-                stored = emptyList()
-                return emptyList()
+                stored = stored - intent
+                return stored
             }
         }
         render(gateway = unknown)
@@ -416,9 +418,15 @@ class SendPageTest {
         compose.onNodeWithText("Review & Send").assertIsNotEnabled()
         assertEquals(0, sendCalls)
 
+        // The user resolves one payment, and the confirmation names its amount and address.
+        scrollTo("Resolve")
+        compose.onNodeWithText("Resolve").performClick()
+        compose.onNodeWithText("Resolve this payment?").assertIsDisplayed()
+        // Named in the card and again in the confirmation, so the dialog says exactly what goes.
+        compose.onAllNodesWithText("1.25000000 STOHN to $recipient").assertCountEquals(2)
+
         // A fresh check the wallet cannot answer must not clear the record.
-        scrollTo("I checked Transactions")
-        compose.onNodeWithText("I checked Transactions").performClick()
+        compose.onNodeWithText("Check and resolve").performClick()
         compose.waitUntil(5_000) { resolveCalls == 1 }
         compose.onNodeWithText("Outcome unknown").assertIsDisplayed()
         scrollTo("Review & Send")
@@ -426,8 +434,9 @@ class SendPageTest {
 
         // A fresh check the wallet answers resolves it, and the form can send again.
         walletAnswers = true
-        scrollTo("I checked Transactions")
-        compose.onNodeWithText("I checked Transactions").performClick()
+        scrollTo("Resolve")
+        compose.onNodeWithText("Resolve").performClick()
+        compose.onNodeWithText("Check and resolve").performClick()
         compose.waitUntil(5_000) { stored.isEmpty() }
         scrollTo("Review & Send")
         compose.onNodeWithText("Review & Send").assertIsEnabled()

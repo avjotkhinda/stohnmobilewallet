@@ -93,6 +93,8 @@ fun SendPage(
     var showConfirm by remember { mutableStateOf(false) }
     // Payments Core may have accepted without a reply. Loaded once per visit; a send refreshes it.
     var pending by remember { mutableStateOf<List<PendingSend>>(emptyList()) }
+    // The one payment the user is about to resolve. Held so the confirmation can name it exactly.
+    var resolveTarget by remember { mutableStateOf<PendingSend?>(null) }
     LaunchedEffect(Unit) {
         pending = runCatching { node.pendingSends() }.getOrDefault(emptyList())
     }
@@ -142,10 +144,16 @@ fun SendPage(
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Outcome unknown", color = Electric, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                         pending.forEach { intent ->
-                            Text(
-                                "${Amounts.formatFixed(intent.recipientSatoshis)} STOHN to ${intent.recipient}",
-                                fontSize = 12.sp
-                            )
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "${Amounts.formatFixed(intent.recipientSatoshis)} STOHN to ${intent.recipient}",
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = { resolveTarget = intent }) {
+                                    Text("Resolve", color = Electric, fontSize = 12.sp)
+                                }
+                            }
                         }
                         Text(
                             "Stohn Core did not confirm the broadcast, so the payment may already be on its way. Check Transactions before you send again; a second send could pay twice.",
@@ -167,25 +175,6 @@ fun SendPage(
                                     }
                                 }
                             ) { Text("Check again", color = Electric, fontSize = 12.sp) }
-                            // Deliberate, not automatic: the wallet is asked once more, and only a
-                            // check that answers may drop a record that stops a second payment. A
-                            // node that cannot answer leaves the warning in place.
-                            TextButton(
-                                onClick = {
-                                    scope.launch {
-                                        onBusy(true)
-                                        val remaining = runCatching { node.resolvePendingSends() }
-                                            .getOrDefault(pending)
-                                        pending = remaining
-                                        onBusy(false)
-                                        toast(
-                                            context,
-                                            if (remaining.isEmpty()) "Pending payment cleared"
-                                            else "Could not check the wallet. The payment stays listed."
-                                        )
-                                    }
-                                }
-                            ) { Text("I checked Transactions", color = Electric, fontSize = 12.sp) }
                         }
                     }
                 }
@@ -397,6 +386,48 @@ fun SendPage(
                 }) { Text("Send") }
             },
             dismissButton = { TextButton(onClick = { showConfirm = false; passphrase = "" }) { Text("Cancel") } }
+        )
+    }
+
+    // One record at a time, and only after the user confirms the payment this dialog names. The
+    // wallet is asked once more before the record goes, so a node that cannot answer keeps it.
+    resolveTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { resolveTarget = null },
+            title = { Text("Resolve this payment?", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "${Amounts.formatFixed(target.recipientSatoshis)} STOHN to ${target.recipient}",
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        "The wallet is asked once more. If it answers, this record is dropped and any other pending payment stays listed. A second send could still pay twice if the first one reached the network.",
+                        color = DarkMuted,
+                        fontSize = 10.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            onBusy(true)
+                            val remaining = runCatching { node.resolvePendingSend(target) }
+                                .getOrDefault(pending)
+                            pending = remaining
+                            onBusy(false)
+                            resolveTarget = null
+                            toast(
+                                context,
+                                if (remaining.any { it == target }) "Could not check the wallet. The payment stays listed."
+                                else "Payment resolved"
+                            )
+                        }
+                    }
+                ) { Text("Check and resolve") }
+            },
+            dismissButton = { TextButton(onClick = { resolveTarget = null }) { Text("Cancel") } }
         )
     }
 }

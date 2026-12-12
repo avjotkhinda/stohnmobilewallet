@@ -25,8 +25,9 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   the payment visible. The node controller itself refuses another send while a record is
   unresolved, not only the screen's button, and asks the wallet whether it lists the payment
   first. The record stays until the wallet lists a matching transaction or the user confirms
-  Transactions has no such payment. That confirmation asks the wallet once more and clears the record
-  only when the node answers; a check that fails leaves the record and the warning in place. It
+  Transactions has no such payment. That confirmation names one payment's amount and address,
+  asks the wallet once more, and clears only that record, and only when the node answers; a check
+  that fails leaves every record and the warning in place. It
   survives a restart, so closing the screen cannot turn a payment that may exist into a payment
   the user has forgotten. A record the wallet never lists is retired 24 hours after the attempt,
   so one unknown payment cannot block sending forever; the screen states that window.
