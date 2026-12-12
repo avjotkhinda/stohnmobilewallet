@@ -122,7 +122,7 @@ class WalletBackupManager internal constructor(
         require(snapshot.canonicalFile != destination.canonicalFile) {
             "Backup destination must differ from the source snapshot"
         }
-        require(destination.canonicalFile.parentFile?.exists() != false) {
+        require(destination.canonicalFile.parentFile?.exists() == true) {
             "Backup destination directory does not exist"
         }
         val plaintext = File.createTempFile("stohn-backup-", ".snapshot", cacheDir)

@@ -719,6 +719,7 @@ object RuntimeInstaller {
                         )
                     }
                 } else {
+                    require(destination.parentFile != null) { "Install destination has no parent directory" }
                     val relativeTarget =
                         destination.parentFile!!
                             .toPath()
