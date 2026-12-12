@@ -241,8 +241,13 @@ fun StohnWalletScreen(node: NodeController) {
                 // wallet that is already installed.
                 Toast.makeText(
                     context,
-                    if (restored.labelsRestored) "Wallet restored successfully"
-                    else "Wallet restored. Your saved address labels could not be restored.",
+                    when {
+                        // A load failure is part of a finished restore, not a failed one: the
+                        // wallet is installed, so the user must not be told to restore again.
+                        !restored.walletLoaded -> "Wallet restored, but the app could not open it. Restart the app to use it."
+                        !restored.labelsRestored -> "Wallet restored. Your saved address labels could not be restored."
+                        else -> "Wallet restored successfully"
+                    },
                     Toast.LENGTH_LONG
                 ).show()
                 route = "home"
@@ -429,6 +434,8 @@ fun StohnWalletScreen(node: NodeController) {
                             transactions = transactions,
                             busy = busy,
                             pendingSends = pendingSends,
+                            onBusy = { busy = it },
+                            onPendingResolved = { pendingSends = it },
                             onTransaction = { tx -> selectedTx = tx; route = "txdetail" },
                             onSend = { pendingSendAddress = ""; pendingSendInputs = emptyList(); route = "send" },
                             onReceive = {
@@ -664,6 +671,8 @@ internal fun WalletHome(
     onActivity: () -> Unit,
     onNode: () -> Unit,
     onBackup: () -> Unit,
+    onBusy: (Boolean) -> Unit = {},
+    onPendingResolved: (List<PendingSend>) -> Unit = {},
     // The peer Core started without; shown on the Node Status card while Core is running, so 0
     // peers is explained here. A stopped node is skipping nothing, and the record left from the
     // last run must not read as news about a node that is down.
@@ -672,6 +681,8 @@ internal fun WalletHome(
     // a payment that may already be on its way.
     pendingSends: List<PendingSend> = emptyList()
 ) {
+    val scope = rememberCoroutineScope()
+    var resolveTarget by remember { mutableStateOf<PendingSend?>(null) }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 22.dp)) {
         item {
             Text("PEOPLE. POWER. DECENTRALIZED.", color = DarkMuted, fontSize = 9.sp, letterSpacing = 1.6.sp)
@@ -715,17 +726,30 @@ internal fun WalletHome(
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Outcome unknown", color = Electric, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                         pendingSends.forEach { intent ->
-                            Text(
-                                "${Amounts.formatFixed(intent.recipientSatoshis)} STOHN to ${intent.recipient}",
-                                fontSize = 12.sp
-                            )
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "${Amounts.formatFixed(intent.recipientSatoshis)} STOHN to ${intent.recipient}",
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = { resolveTarget = intent }) {
+                                    Text("Resolve", color = Electric, fontSize = 12.sp)
+                                }
+                            }
                         }
                         Text(
                             "Stohn Core did not confirm the broadcast, so the payment may already be on its way. Check Transactions before you send again; a second send could pay twice.",
                             color = DarkMuted,
                             fontSize = 10.sp
                         )
-                        Text("Open Send to check it again or clear it.", color = Electric, fontSize = 10.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = onActivity) {
+                                Text("Open Transactions", color = Electric, fontSize = 12.sp)
+                            }
+                            TextButton(onClick = onSend) {
+                                Text("Open Send", color = Electric, fontSize = 12.sp)
+                            }
+                        }
                     }
                 }
             }
@@ -802,5 +826,34 @@ internal fun WalletHome(
         }
         if (transactions.isEmpty()) item { EmptyCard("Your recent transactions will appear here") }
         items(transactions.take(3), key = { it.txid + it.time }) { tx -> TransactionRow(tx) { onTransaction(tx) } }
+    }
+
+    resolveTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { resolveTarget = null },
+            title = { Text("Resolve this payment?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("${Amounts.formatFixed(target.recipientSatoshis)} STOHN to ${target.recipient}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(
+                        "The app asks the wallet once more. If the wallet lists this payment, the record is cleared; if it does not, the record stays. Nothing is cleared on a guess.",
+                        color = DarkMuted,
+                        fontSize = 10.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch {
+                        onBusy(true)
+                        val remaining = runCatching { node.resolvePendingSend(target) }.getOrDefault(pendingSends)
+                        onPendingResolved(remaining)
+                        resolveTarget = null
+                        onBusy(false)
+                    }
+                }) { Text("Resolve") }
+            },
+            dismissButton = { TextButton(onClick = { resolveTarget = null }) { Text("Cancel") } }
+        )
     }
 }
