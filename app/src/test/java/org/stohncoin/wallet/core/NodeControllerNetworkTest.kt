@@ -639,6 +639,124 @@ class NodeControllerNetworkTest {
     }
 
     @Test
+    fun resolvingAPendingSendNeedsAnAnsweredWalletCheck() {
+        // A record that the wallet never lists must be resolvable, but only after the wallet itself
+        // answers once more: a check that fails must not hide a payment that may exist.
+        val node = node()
+        var walletAnswers = true
+        val fakeBackend = object : RuntimeBackend {
+            override val dataDir: java.io.File get() = java.io.File("/tmp/fake-send-resolve")
+            override val rpcPort: Int get() = 10802
+            override fun corePath(file: java.io.File): String = file.absolutePath
+            override suspend fun start() = Unit
+            override suspend fun stop() = Unit
+            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
+                RuntimeBackend.ToolResult(0, "", "")
+            override suspend fun rpcVoid(method: String, params: JSONArray, walletName: String?) = Unit
+            override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject =
+                when (method) {
+                    "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
+                    "finalizepsbt" -> JSONObject().put("hex", "rawhex").put("complete", true)
+                    else -> JSONObject()
+                }
+            override suspend fun rpcString(method: String, params: JSONArray, walletName: String?): String {
+                if (method != "sendrawtransaction") return ""
+                // A lost reply: Core may have broadcast the payment, so it is recorded as pending.
+                throw java.io.IOException("connection reset after Core broadcast the payment")
+            }
+            override suspend fun rpcArray(method: String, params: JSONArray, walletName: String?): JSONArray {
+                if (!walletAnswers) throw java.io.IOException("node busy")
+                return JSONArray()
+            }
+        }
+        val backendField = NodeController::class.java.getDeclaredField("backend")
+        backendField.isAccessible = true
+        val previousBackend = backendField.get(node)
+        backendField.set(node, fakeBackend)
+        try {
+            val estimate = org.stohncoin.wallet.wallet.WalletRpc.FeeEstimate(
+                feeSatoshis = 1_000L,
+                totalSatoshis = 11_000L,
+                recipientSatoshis = 10_000L,
+                fundedPsbt = "psbt-quoted",
+                address = "SRecipientAddressForTests0000000000000000"
+            )
+            runCatching {
+                kotlinx.coroutines.runBlocking { node.send(estimate, "hunter2".toCharArray()) }
+            }
+            assertEquals(1, node.pendingSendIntents().size)
+
+            // A check the wallet does not answer resolves nothing, and the record stays.
+            walletAnswers = false
+            val kept = kotlinx.coroutines.runBlocking { node.resolvePendingSends() }
+            assertEquals("a failed check must not resolve the record", 1, kept.size)
+            assertEquals(1, node.pendingSendIntents().size)
+
+            // A check it answers clears the record, so the next send is not blocked.
+            walletAnswers = true
+            assertTrue(
+                "an answered check must resolve the record",
+                kotlinx.coroutines.runBlocking { node.resolvePendingSends() }.isEmpty()
+            )
+            assertTrue(node.pendingSendIntents().isEmpty())
+        } finally {
+            backendField.set(node, previousBackend)
+        }
+    }
+
+    @Test
+    fun aPendingRecordExpiresAfterTheStatedWindow() {
+        // A payment the wallet never lists must not block the send screen forever. The window is
+        // clock-based, so the old record goes even while the node cannot answer.
+        val node = node()
+        val now = System.currentTimeMillis()
+        // The controller holds its own store over its own preferences instance, so write through
+        // that one: a second instance can be stale in the test process.
+        val storeField = NodeController::class.java.getDeclaredField("pendingSendStore")
+        storeField.isAccessible = true
+        val store = storeField.get(node) as PendingSendStore
+        val expired = PendingSend(
+            recipient = "SExpiredAddressForTests000000000000000",
+            recipientSatoshis = 10_000L,
+            feeSatoshis = 1_000L,
+            createdAtMillis = now - PendingSendExpiry.WINDOW_MILLIS - 1_000L
+        )
+        val live = PendingSend(
+            recipient = "SLiveAddressForTests0000000000000000",
+            recipientSatoshis = 10_000L,
+            feeSatoshis = 1_000L,
+            createdAtMillis = now
+        )
+        store.record(expired)
+        store.record(live)
+
+        val fakeBackend = object : RuntimeBackend {
+            override val dataDir: java.io.File get() = java.io.File("/tmp/fake-send-expiry")
+            override val rpcPort: Int get() = 10803
+            override fun corePath(file: java.io.File): String = file.absolutePath
+            override suspend fun start() = Unit
+            override suspend fun stop() = Unit
+            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
+                RuntimeBackend.ToolResult(0, "", "")
+            // The node stays silent, so only the window can retire a record here.
+            override suspend fun rpcArray(method: String, params: JSONArray, walletName: String?): JSONArray =
+                throw java.io.IOException("node busy")
+        }
+        val backendField = NodeController::class.java.getDeclaredField("backend")
+        backendField.isAccessible = true
+        val previousBackend = backendField.get(node)
+        backendField.set(node, fakeBackend)
+        try {
+            val pending = kotlinx.coroutines.runBlocking { node.pendingSends() }
+
+            assertEquals(listOf(live), pending)
+            assertEquals("the expired record must be gone from disk", listOf(live), node.pendingSendIntents())
+        } finally {
+            backendField.set(node, previousBackend)
+        }
+    }
+
+    @Test
     fun aRecordFromAnotherNetworkIsNotReportedAfterASwitch() {
         val node = node()
         node.recordRunPeer(RuntimeBackend.Network.TESTNET, "node_bad.example:47218")

@@ -311,7 +311,7 @@ class SendPageTest {
     }
 
     @Test
-    fun `an ambiguous send reports an unknown outcome and points at History`() {
+    fun `an ambiguous send reports an unknown outcome and points at Transactions`() {
         var recorded = false
         val intent = PendingSend(
             recipient = recipient,
@@ -351,7 +351,8 @@ class SendPageTest {
         scrollTo("Outcome unknown")
         compose.onNodeWithText("Outcome unknown").assertIsDisplayed()
         compose.onNodeWithText("1.25000000 STOHN to $recipient").assertIsDisplayed()
-        compose.onNodeWithText("Check History before you send again", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Check Transactions before you send again", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("clears itself 24 hours", substring = true).assertIsDisplayed()
         assertTrue("an unknown outcome must not report a completed send", !completed)
 
         // The second payment is what the warning exists to stop, so the send stays blocked.
@@ -369,6 +370,8 @@ class SendPageTest {
         )
         var stored = listOf(intent)
         var sendCalls = 0
+        var walletAnswers = false
+        var resolveCalls = 0
         val unknown = object : SendGateway {
             override suspend fun estimateFee(
                 address: String,
@@ -388,8 +391,12 @@ class SendPageTest {
 
             override suspend fun pendingSends(): List<PendingSend> = stored
 
-            override suspend fun clearPendingSends() {
+            // The fresh check is what clears the record, and only when the wallet answers.
+            override suspend fun resolvePendingSends(): List<PendingSend> {
+                resolveCalls++
+                if (!walletAnswers) return stored
                 stored = emptyList()
+                return emptyList()
             }
         }
         render(gateway = unknown)
@@ -400,7 +407,7 @@ class SendPageTest {
         // The wallet reports no such payment yet, so the form may be filled but not sent.
         scrollTo("Review & Send")
         compose.onNodeWithText("Review & Send").assertIsNotEnabled()
-        compose.onNodeWithText("Check History before you send again", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Check Transactions before you send again", substring = true).assertIsDisplayed()
 
         // Asking the wallet again without a match keeps the block.
         scrollTo("Check again")
@@ -409,9 +416,18 @@ class SendPageTest {
         compose.onNodeWithText("Review & Send").assertIsNotEnabled()
         assertEquals(0, sendCalls)
 
-        // Only the user confirming they read History lifts it.
-        scrollTo("I checked History")
-        compose.onNodeWithText("I checked History").performClick()
+        // A fresh check the wallet cannot answer must not clear the record.
+        scrollTo("I checked Transactions")
+        compose.onNodeWithText("I checked Transactions").performClick()
+        compose.waitUntil(5_000) { resolveCalls == 1 }
+        compose.onNodeWithText("Outcome unknown").assertIsDisplayed()
+        scrollTo("Review & Send")
+        compose.onNodeWithText("Review & Send").assertIsNotEnabled()
+
+        // A fresh check the wallet answers resolves it, and the form can send again.
+        walletAnswers = true
+        scrollTo("I checked Transactions")
+        compose.onNodeWithText("I checked Transactions").performClick()
         compose.waitUntil(5_000) { stored.isEmpty() }
         scrollTo("Review & Send")
         compose.onNodeWithText("Review & Send").assertIsEnabled()
@@ -494,7 +510,7 @@ class SendPageTest {
 
         scrollTo("Outcome unknown")
         compose.onNodeWithText("Outcome unknown").assertIsDisplayed()
-        compose.onNodeWithText("Check History before you send again", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Check Transactions before you send again", substring = true).assertIsDisplayed()
         scrollTo("Review & Send")
         compose.onNodeWithText("Review & Send").assertIsNotEnabled()
     }

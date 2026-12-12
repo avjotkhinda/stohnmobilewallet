@@ -148,7 +148,12 @@ fun SendPage(
                             )
                         }
                         Text(
-                            "Stohn Core did not confirm the broadcast, so the payment may already be on its way. Check History before you send again; a second send could pay twice.",
+                            "Stohn Core did not confirm the broadcast, so the payment may already be on its way. Check Transactions before you send again; a second send could pay twice.",
+                            color = DarkMuted,
+                            fontSize = 10.sp
+                        )
+                        Text(
+                            "This record clears itself 24 hours after the attempt if the wallet still does not list the payment.",
                             color = DarkMuted,
                             fontSize = 10.sp
                         )
@@ -162,18 +167,25 @@ fun SendPage(
                                     }
                                 }
                             ) { Text("Check again", color = Electric, fontSize = 12.sp) }
-                            // Deliberate, not automatic: only the user reading History may clear a
-                            // record that exists to stop a second payment.
+                            // Deliberate, not automatic: the wallet is asked once more, and only a
+                            // check that answers may drop a record that stops a second payment. A
+                            // node that cannot answer leaves the warning in place.
                             TextButton(
                                 onClick = {
                                     scope.launch {
                                         onBusy(true)
-                                        runCatching { node.clearPendingSends() }
-                                        pending = emptyList()
+                                        val remaining = runCatching { node.resolvePendingSends() }
+                                            .getOrDefault(pending)
+                                        pending = remaining
                                         onBusy(false)
+                                        toast(
+                                            context,
+                                            if (remaining.isEmpty()) "Pending payment cleared"
+                                            else "Could not check the wallet. The payment stays listed."
+                                        )
                                     }
                                 }
-                            ) { Text("I checked History", color = Electric, fontSize = 12.sp) }
+                            ) { Text("I checked Transactions", color = Electric, fontSize = 12.sp) }
                         }
                     }
                 }
@@ -302,7 +314,7 @@ fun SendPage(
         }
         if (pending.isNotEmpty()) item {
             Text(
-                "A payment's outcome is unknown. Check History before you send again.",
+                "A payment's outcome is unknown. Check Transactions before you send again.",
                 color = Danger,
                 fontSize = 11.sp,
                 textAlign = TextAlign.Center,
@@ -351,7 +363,7 @@ fun SendPage(
                         } catch (t: PendingSendUnresolvedException) {
                             // The controller refused before broadcasting: an earlier payment may
                             // exist, so show its record and keep the form blocked.
-                            toast(context, "An earlier payment's outcome is unknown. Check History before you send again.")
+                            toast(context, "An earlier payment's outcome is unknown. Check Transactions before you send again.")
                             pending = t.pending
                         } catch (t: Throwable) {
                             // The whole cause chain decides this, not the top exception: an unknown
@@ -360,7 +372,7 @@ fun SendPage(
                             // store turned out empty, echo the attempt so the warning still names
                             // the payment at risk.
                             if (t.isAmbiguousBroadcast()) {
-                                toast(context, "Outcome unknown. Check History before you send again.")
+                                toast(context, "Outcome unknown. Check Transactions before you send again.")
                                 val reported = runCatching { node.pendingSends() }.getOrDefault(emptyList())
                                 pending = reported.ifEmpty {
                                     listOf(

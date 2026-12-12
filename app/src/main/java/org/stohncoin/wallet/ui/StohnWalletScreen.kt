@@ -47,6 +47,7 @@ import kotlinx.coroutines.launch
 import org.stohncoin.wallet.R
 import org.stohncoin.wallet.core.NodeController
 import org.stohncoin.wallet.core.NodeStorage
+import org.stohncoin.wallet.core.PendingSend
 import org.stohncoin.wallet.wallet.Amounts
 import org.stohncoin.wallet.wallet.BackupReminder
 import org.stohncoin.wallet.wallet.BackupVerification
@@ -87,6 +88,14 @@ fun StohnWalletScreen(node: NodeController) {
         else window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     }
     var busy by remember { mutableStateOf(false) }
+    // Payments the wallet never confirmed. Read whenever the home screen opens, so a user who left
+    // the send screen still sees the warning instead of paying twice.
+    var pendingSends by remember { mutableStateOf(emptyList<PendingSend>()) }
+    LaunchedEffect(route) {
+        if (route == "home") {
+            pendingSends = runCatching { node.pendingSends() }.getOrDefault(pendingSends)
+        }
+    }
     // Chain storage shown on the node screen; measured when that screen opens and after a mode change.
     var chainUsage by remember { mutableStateOf<NodeStorage.Usage?>(null) }
     var freeSpace by remember { mutableStateOf<Long?>(null) }
@@ -419,6 +428,7 @@ fun StohnWalletScreen(node: NodeController) {
                             balance = balance,
                             transactions = transactions,
                             busy = busy,
+                            pendingSends = pendingSends,
                             onTransaction = { tx -> selectedTx = tx; route = "txdetail" },
                             onSend = { pendingSendAddress = ""; pendingSendInputs = emptyList(); route = "send" },
                             onReceive = {
@@ -656,7 +666,10 @@ internal fun WalletHome(
     // The peer Core started without; shown on the Node Status card while Core is running, so 0
     // peers is explained here. A stopped node is skipping nothing, and the record left from the
     // last run must not read as news about a node that is down.
-    skippedPeer: String? = null
+    skippedPeer: String? = null,
+    // Payments whose outcome is unknown. Shown here too, so leaving the send screen does not hide
+    // a payment that may already be on its way.
+    pendingSends: List<PendingSend> = emptyList()
 ) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 22.dp)) {
         item {
@@ -683,7 +696,35 @@ internal fun WalletHome(
                         QuickAction("Send", Icons.Default.NorthEast, onSend)
                         QuickAction("Receive", Icons.Default.SouthWest, onReceive)
                         QuickAction("Scan", Icons.Default.QrCodeScanner, onReceive)
-                        QuickAction("History", Icons.Default.Schedule, onActivity)
+                        // The screen this opens is titled "Transactions"; the warning names it too.
+                        QuickAction("Transactions", Icons.Default.Schedule, onActivity)
+                    }
+                }
+            }
+        }
+        if (pendingSends.isNotEmpty()) {
+            item {
+                Card(
+                    onClick = onSend,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF2A2410)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Electric)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Outcome unknown", color = Electric, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        pendingSends.forEach { intent ->
+                            Text(
+                                "${Amounts.formatFixed(intent.recipientSatoshis)} STOHN to ${intent.recipient}",
+                                fontSize = 12.sp
+                            )
+                        }
+                        Text(
+                            "Stohn Core did not confirm the broadcast, so the payment may already be on its way. Check Transactions before you send again; a second send could pay twice.",
+                            color = DarkMuted,
+                            fontSize = 10.sp
+                        )
+                        Text("Open Send to check it again or clear it.", color = Electric, fontSize = 10.sp)
                     }
                 }
             }

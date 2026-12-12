@@ -470,28 +470,45 @@ class NodeController private constructor(context: Context) : SendGateway {
     }
 
     /**
-     * Pending payments, after dropping the ones the wallet now reports.
+     * Pending payments, after dropping the ones the wallet reports or the window has retired.
      *
-     * A node that cannot answer leaves the stored list untouched: nothing is cleared on a guess.
+     * A node that cannot answer leaves the live list untouched: nothing is cleared on a guess.
+     * Expiry is not a guess: a record older than [PendingSendExpiry.WINDOW_MILLIS] is dropped even
+     * when the wallet stays silent, so one payment cannot block the send screen forever.
      */
     override suspend fun pendingSends(): List<PendingSend> {
         val stored = pendingSendStore.all()
         if (stored.isEmpty()) return stored
+        val live = PendingSendExpiry.keepUnexpired(stored, System.currentTimeMillis())
+        if (live.size != stored.size) pendingSendStore.keep(live)
+        if (live.isEmpty()) return live
         val transactions = runCatching {
             walletMutex.withLock { walletRpc().transactions() }
-        }.getOrNull() ?: return stored
-        val stillPending = PendingSendReconciler.resolve(stored, transactions)
-        if (stillPending.size != stored.size) pendingSendStore.keep(stillPending)
+        }.getOrNull() ?: return live
+        val stillPending = PendingSendReconciler.resolve(live, transactions)
+        if (stillPending.size != live.size) pendingSendStore.keep(stillPending)
         return stillPending
     }
 
     /**
-     * Drops every pending record, after the user checked History and found no such payment.
+     * Asks the wallet once more, then drops the pending records, after the user checked Transactions.
      *
-     * The record blocks a retry, so it may only be cleared by the user reading the history, never
-     * by a failed lookup: a node that cannot answer must not make the app forget a payment.
+     * The record blocks a retry, so it may only be cleared by the user reading Transactions, never
+     * by a failed lookup: a node that cannot answer must not make the app forget a payment. A
+     * wallet that does answer settles the question both ways, because a payment it lists is
+     * already dropped by [pendingSends] and one it does not list cannot be confirmed from here.
      */
-    override suspend fun clearPendingSends() = pendingSendStore.clear()
+    override suspend fun resolvePendingSends(): List<PendingSend> {
+        val stored = pendingSendStore.all()
+        if (stored.isEmpty()) return emptyList()
+        val transactions = runCatching {
+            walletMutex.withLock { walletRpc().transactions() }
+        }.getOrNull() ?: return stored
+        // The check answered, so nothing is being cleared on a guess. A second send could still pay
+        // twice if the first one never reached the wallet, which the screen says before this call.
+        pendingSendStore.clear()
+        return emptyList()
+    }
 
     /** The stored intents, without asking the node: used by tests to see what a send recorded. */
     internal fun pendingSendIntents(): List<PendingSend> = pendingSendStore.all()

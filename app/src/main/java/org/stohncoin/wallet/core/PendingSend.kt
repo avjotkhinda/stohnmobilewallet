@@ -96,13 +96,34 @@ class PendingSendStore(private val prefs: SharedPreferences) {
  * away, and a wrong guess here would show money as gone when it never left.
  */
 /**
+ * The rule that retires a record the wallet never reports.
+ *
+ * A record exists to stop a second payment while the first one may still show up. After
+ * [WINDOW_MILLIS] the wallet has had long enough: a broadcast that reached the network is listed
+ * within minutes, so a record this old is stale and must not block the send screen forever. The
+ * window is stated on the screen and in `SECURITY.md`, so the user knows when the warning ends.
+ */
+object PendingSendExpiry {
+    /** How long a record waits for the wallet to list its payment. Stated to the user as 24 hours. */
+    const val WINDOW_MILLIS = 24L * 60L * 60_000L
+
+    /** True once the record is older than the window. A record stamped in the future is kept. */
+    fun isExpired(intent: PendingSend, now: Long): Boolean =
+        now - intent.createdAtMillis >= WINDOW_MILLIS
+
+    /** The records still inside the window, in their original order. */
+    fun keepUnexpired(intents: List<PendingSend>, now: Long): List<PendingSend> =
+        intents.filterNot { isExpired(it, now) }
+}
+
+/**
  * A send the controller refused because an earlier payment's outcome is still unknown.
  *
  * Nothing was broadcast for this payment. The earlier one may exist, so the screen shows its
  * pending record and keeps the form blocked instead of reporting a plain failure.
  */
 class PendingSendUnresolvedException(val pending: List<PendingSend>) : IllegalStateException(
-    "An earlier payment's outcome is unknown; check History before sending again"
+    "An earlier payment's outcome is unknown; check Transactions before sending again"
 )
 
 object PendingSendReconciler {

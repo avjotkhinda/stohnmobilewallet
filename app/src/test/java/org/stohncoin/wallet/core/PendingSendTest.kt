@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -57,6 +58,27 @@ class PendingSendTest {
         store.record(intent())
 
         assertEquals(listOf(intent()), PendingSendStore(prefs).all())
+    }
+
+    @Test
+    fun `a record is retired once the stated window has passed`() {
+        val fresh = intent(at = now)
+        val justInside = intent(amount = 2_000L, at = now - PendingSendExpiry.WINDOW_MILLIS + 1L)
+        val atTheEdge = intent(amount = 3_000L, at = now - PendingSendExpiry.WINDOW_MILLIS)
+
+        assertFalse("a fresh record must stay pending", PendingSendExpiry.isExpired(fresh, now))
+        assertFalse(
+            "a record one millisecond inside the window must stay",
+            PendingSendExpiry.isExpired(justInside, now)
+        )
+        assertTrue(
+            "a record at the window must be retired",
+            PendingSendExpiry.isExpired(atTheEdge, now)
+        )
+        assertEquals(
+            listOf(fresh, justInside),
+            PendingSendExpiry.keepUnexpired(listOf(fresh, justInside, atTheEdge), now)
+        )
     }
 
     @Test

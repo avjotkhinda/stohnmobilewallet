@@ -17,15 +17,19 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   drift from what is sent. A failed broadcast is not retried automatically, because Core may have
   accepted the first payment and lost the reply. A refusal Core spells out is shown as "Payment not
   sent" with its reason; a lost reply is different, so the app writes that send intent to its own
-  preference key and reports the outcome as unknown, telling the user to check History before
-  sending again. The whole cause chain is checked, so a lost reply wrapped in another error is
-  still reported as unknown, and a failure after the broadcast cannot undo or mislabel it. The send
+  preference key and reports the outcome as unknown, telling the user to check Transactions before
+  sending again. The same warning is shown on the wallet home, so leaving the send screen does
+  not hide a payment that may already be on its way. The whole cause chain is checked, so a lost
+  reply wrapped in another error is still reported as unknown, and a failure after the broadcast cannot undo or mislabel it. The send
   intent is written to disk before the broadcast, so a process death during the RPC still leaves
   the payment visible. The node controller itself refuses another send while a record is
   unresolved, not only the screen's button, and asks the wallet whether it lists the payment
   first. The record stays until the wallet lists a matching transaction or the user confirms
-  History has no such payment. It survives a restart, so closing the screen cannot turn a payment
-  that may exist into a payment the user has forgotten.
+  Transactions has no such payment. That confirmation asks the wallet once more and clears the record
+  only when the node answers; a check that fails leaves the record and the warning in place. It
+  survives a restart, so closing the screen cannot turn a payment that may exist into a payment
+  the user has forgotten. A record the wallet never lists is retired 24 hours after the attempt,
+  so one unknown payment cannot block sending forever; the screen states that window.
 - App lock: the PIN is stored only as a salted PBKDF2-HMAC-SHA256 verifier (210k iterations, 16-byte
   random salt) inside `EncryptedSharedPreferences`; the old unsalted digest is still accepted but is
   rewritten on the first correct entry. Failed attempts are throttled with an exponential backoff
