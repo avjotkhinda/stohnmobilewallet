@@ -1,6 +1,7 @@
 package org.stohncoin.wallet.core
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import android.content.Intent
 import android.os.StatFs
@@ -448,7 +449,8 @@ class NodeController private constructor(context: Context) : SendGateway {
             recipient = estimate.address,
             recipientSatoshis = estimate.recipientSatoshis,
             feeSatoshis = estimate.feeSatoshis,
-            createdAtMillis = System.currentTimeMillis()
+            createdAtMillis = System.currentTimeMillis(),
+            createdAtElapsedRealtime = SystemClock.elapsedRealtime()
         )
         // Written before the broadcast on purpose: the gap between sending and recording is
         // exactly where a process death would lose the only evidence that money may have moved.

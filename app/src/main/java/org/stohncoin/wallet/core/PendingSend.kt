@@ -1,6 +1,7 @@
 package org.stohncoin.wallet.core
 
 import android.content.SharedPreferences
+import android.os.SystemClock
 import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,13 +19,19 @@ data class PendingSend(
     val recipient: String,
     val recipientSatoshis: Long,
     val feeSatoshis: Long,
-    val createdAtMillis: Long
+    val createdAtMillis: Long,
+    // Monotonic time since boot when the record was written. The device clock can be moved by the
+    // user, so the expiry is measured against this when it is present; a record written before a
+    // reboot has a larger value than the current one and is therefore never treated as expired by
+    // that reboot. Missing on records written by older builds, which then fall back to the wall clock.
+    val createdAtElapsedRealtime: Long = 0L
 ) {
     fun encode(): String = JSONObject()
         .put("recipient", recipient)
         .put("recipientSatoshis", recipientSatoshis)
         .put("feeSatoshis", feeSatoshis)
         .put("createdAtMillis", createdAtMillis)
+        .put("createdAtElapsedRealtime", createdAtElapsedRealtime)
         .toString()
 
     companion object {
@@ -36,7 +43,8 @@ data class PendingSend(
                 recipient = recipient,
                 recipientSatoshis = json.optLong("recipientSatoshis"),
                 feeSatoshis = json.optLong("feeSatoshis"),
-                createdAtMillis = json.optLong("createdAtMillis")
+                createdAtMillis = json.optLong("createdAtMillis"),
+                createdAtElapsedRealtime = json.optLong("createdAtElapsedRealtime")
             )
         }
     }
@@ -50,7 +58,9 @@ class PendingSendStore(
     private val prefs: SharedPreferences,
     // One clock for the whole store, so the expiry window is measured the same way no matter
     // who asks: the screen and the controller both end up here.
-    private val clock: () -> Long = System::currentTimeMillis
+    private val clock: () -> Long = System::currentTimeMillis,
+    // Monotonic clock the user cannot move. Used when the record carries one.
+    private val elapsedClock: () -> Long = SystemClock::elapsedRealtime
 ) {
     fun all(): List<PendingSend> = decode(prefs.getString(KEY, null))
 
@@ -86,10 +96,11 @@ class PendingSendStore(
     fun live(): List<PendingSend> {
         val stored = all()
         if (stored.isEmpty()) return stored
-        val now = clock()
-        val live = PendingSendExpiry.keepUnexpired(stored, now)
+        val nowWall = clock()
+        val nowElapsed = elapsedClock()
+        val live = PendingSendExpiry.keepUnexpired(stored, nowWall, nowElapsed)
         if (live.size == stored.size) return live
-        retire(stored.filter { PendingSendExpiry.isExpired(it, now) })
+        retire(stored.filter { PendingSendExpiry.isExpired(it, nowWall, nowElapsed) })
         keep(live)
         return live
     }
@@ -159,13 +170,23 @@ object PendingSendExpiry {
     /** How long a record waits for the wallet to list its payment, stated to the user as 24 hours. */
     const val WINDOW_MILLIS = WINDOW_HOURS * 60L * 60_000L
 
-    /** True once the record is older than the window. A record stamped in the future is kept. */
-    fun isExpired(intent: PendingSend, now: Long): Boolean =
-        now - intent.createdAtMillis >= WINDOW_MILLIS
+    /**
+     * True once the record is older than the window.
+     *
+     * A record that carries a monotonic stamp is measured against the monotonic clock, which the
+     * user cannot move; otherwise it falls back to the wall clock of older builds.
+     */
+    fun isExpired(intent: PendingSend, nowWall: Long, nowElapsed: Long = nowWall): Boolean {
+        return if (intent.createdAtElapsedRealtime > 0L) {
+            nowElapsed - intent.createdAtElapsedRealtime >= WINDOW_MILLIS
+        } else {
+            nowWall - intent.createdAtMillis >= WINDOW_MILLIS
+        }
+    }
 
     /** The records still inside the window, in their original order. */
-    fun keepUnexpired(intents: List<PendingSend>, now: Long): List<PendingSend> =
-        intents.filterNot { isExpired(it, now) }
+    fun keepUnexpired(intents: List<PendingSend>, nowWall: Long, nowElapsed: Long = nowWall): List<PendingSend> =
+        intents.filterNot { isExpired(it, nowWall, nowElapsed) }
 }
 
 /**

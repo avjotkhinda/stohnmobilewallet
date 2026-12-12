@@ -66,18 +66,18 @@ class PendingSendTest {
         val justInside = intent(amount = 2_000L, at = now - PendingSendExpiry.WINDOW_MILLIS + 1L)
         val atTheEdge = intent(amount = 3_000L, at = now - PendingSendExpiry.WINDOW_MILLIS)
 
-        assertFalse("a fresh record must stay pending", PendingSendExpiry.isExpired(fresh, now))
+        assertFalse("a fresh record must stay pending", PendingSendExpiry.isExpired(fresh, now, now))
         assertFalse(
             "a record one millisecond inside the window must stay",
-            PendingSendExpiry.isExpired(justInside, now)
+            PendingSendExpiry.isExpired(justInside, now, now)
         )
         assertTrue(
             "a record at the window must be retired",
-            PendingSendExpiry.isExpired(atTheEdge, now)
+            PendingSendExpiry.isExpired(atTheEdge, now, now)
         )
         assertEquals(
             listOf(fresh, justInside),
-            PendingSendExpiry.keepUnexpired(listOf(fresh, justInside, atTheEdge), now)
+            PendingSendExpiry.keepUnexpired(listOf(fresh, justInside, atTheEdge), now, now)
         )
     }
 
@@ -99,6 +99,28 @@ class PendingSendTest {
         assertEquals(listOf(expired), clockStore.retired())
 
         clockStore.dismissRetired()
+        assertEquals(emptyList<PendingSend>(), clockStore.retired())
+    }
+
+    @Test
+    fun `moving the device clock forward does not expire a record`() {
+        // The expiry is measured against the monotonic clock, which the user cannot move. A wall
+        // clock jump of days must not retire a record that was written moments ago.
+        var wall = now
+        val elapsed = 5_000L
+        val clockStore = PendingSendStore(prefs, { wall }, { elapsed })
+        val intent = PendingSend(
+            recipient = recipient,
+            recipientSatoshis = 125_000_000L,
+            feeSatoshis = 1_000L,
+            createdAtMillis = wall,
+            createdAtElapsedRealtime = elapsed
+        )
+        clockStore.record(intent)
+
+        wall += 3L * 24L * 60L * 60_000L
+
+        assertEquals(listOf(intent), clockStore.live())
         assertEquals(emptyList<PendingSend>(), clockStore.retired())
     }
 
