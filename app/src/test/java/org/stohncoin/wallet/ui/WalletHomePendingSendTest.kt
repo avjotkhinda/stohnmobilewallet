@@ -3,7 +3,9 @@ package org.stohncoin.wallet.ui
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Before
 import org.junit.Rule
@@ -74,5 +76,47 @@ class WalletHomePendingSendTest {
         render(emptyList())
 
         compose.onNodeWithText("Outcome unknown").assertDoesNotExist()
+    }
+
+    @Test
+    fun `the resolve button opens the confirm dialog`() {
+        val intent = PendingSend(
+            recipient = "SRecipientAddressForTests0000000000000000",
+            recipientSatoshis = 125_000_000L,
+            feeSatoshis = 1_000L,
+            createdAtMillis = System.currentTimeMillis()
+        )
+
+        render(listOf(intent))
+
+        compose.onNodeWithText("Resolve").performClick()
+        compose.onNodeWithText("Resolve this payment?").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Resolve this payment?").assertDoesNotExist()
+    }
+
+    @Test
+    fun `confirming resolve closes the dialog`() {
+        val intent = PendingSend(
+            recipient = "SRecipientAddressForTests0000000000000000",
+            recipientSatoshis = 125_000_000L,
+            feeSatoshis = 1_000L,
+            createdAtMillis = System.currentTimeMillis()
+        )
+
+        render(listOf(intent))
+
+        compose.onNodeWithText("Resolve").performClick()
+        compose.onNodeWithText("Resolve this payment?").assertIsDisplayed()
+        // The row and the dialog both say "Resolve"; the confirm button is the second one.
+        compose.onAllNodesWithText("Resolve").get(1).performClick()
+        compose.waitUntil(5_000) {
+            try {
+                compose.onAllNodesWithText("Resolve this payment?").fetchSemanticsNodes().isEmpty()
+            } catch (t: Throwable) {
+                true
+            }
+        }
+        compose.onNodeWithText("Resolve this payment?").assertDoesNotExist()
     }
 }
