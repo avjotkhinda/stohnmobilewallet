@@ -51,6 +51,7 @@ import org.stohncoin.wallet.core.SendGateway
 import org.stohncoin.wallet.wallet.AddressBook
 import org.stohncoin.wallet.wallet.AddressBookLabel
 import org.stohncoin.wallet.wallet.Amounts
+import org.stohncoin.wallet.wallet.PaymentAlreadyKnownException
 import org.stohncoin.wallet.wallet.WalletRpc
 import org.stohncoin.wallet.wallet.isAmbiguousBroadcast
 import org.stohncoin.wallet.security.AddressBookKey
@@ -69,6 +70,9 @@ fun SendPage(
     onAddressBook: () -> Unit,
     onBusy: (Boolean) -> Unit,
     onComplete: () -> Unit,
+    // The screen that lists payments. The warning tells the user to check it, so it needs a way
+    // there from this screen.
+    onTransactions: () -> Unit = {},
     selectedInputs: List<WalletRpc.Utxo> = emptyList()
 ) {
     val context = LocalContext.current
@@ -175,6 +179,9 @@ fun SendPage(
                                     }
                                 }
                             ) { Text("Check again", color = Electric, fontSize = 12.sp) }
+                            TextButton(onClick = onTransactions) {
+                                Text("Open Transactions", color = Electric, fontSize = 12.sp)
+                            }
                         }
                     }
                 }
@@ -347,6 +354,12 @@ fun SendPage(
                             node.send(confirmed, passChars)
                             runCatching { withContext(Dispatchers.IO) { persistLabel(addressBookDir, address.trim(), label, addressBookKey) } }
                             toast(context, "Transaction sent")
+                            passphrase = ""
+                            onComplete()
+                        } catch (t: PaymentAlreadyKnownException) {
+                            // Core already holds this transaction, so the payment exists. It is not a
+                            // failure, and a retry is not needed: show it as sent and refresh.
+                            toast(context, "This payment is already in the mempool or the blockchain.")
                             passphrase = ""
                             onComplete()
                         } catch (t: PendingSendUnresolvedException) {

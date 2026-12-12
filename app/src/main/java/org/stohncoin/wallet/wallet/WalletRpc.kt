@@ -126,6 +126,10 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
     private suspend fun broadcast(hex: String): String = try {
         runtime.rpcString("sendrawtransaction", JSONArray().put(hex), walletName)
     } catch (t: CoreRpcException) {
+        // "already in mempool" and "already in block chain" are refusals that mean the payment
+        // exists. They are not failures, and they are not unknown either: the transaction is on
+        // the network, so the caller reports it as sent.
+        if (t.isAlreadyKnownBroadcast()) throw PaymentAlreadyKnownException("Core already has this transaction: ${t.message}", t)
         throw t
     } catch (c: CancellationException) {
         throw c
@@ -135,6 +139,15 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
                 "the payment may have been sent",
             t
         )
+    }
+
+    /** Core's refusal wording that means this exact transaction is already on the network. */
+    internal fun CoreRpcException.isAlreadyKnownBroadcast(): Boolean {
+        val text = message?.lowercase() ?: return false
+        return text.contains("already in mempool") ||
+            text.contains("txn-already-in-mempool") ||
+            text.contains("already in block chain") ||
+            text.contains("already-in-chain")
     }
 
     data class Utxo(

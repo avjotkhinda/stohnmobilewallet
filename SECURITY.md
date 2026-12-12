@@ -16,7 +16,9 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   button signs and broadcasts that exact funded PSBT, so the displayed fee and recipient cannot
   drift from what is sent. A failed broadcast is not retried automatically, because Core may have
   accepted the first payment and lost the reply. A refusal Core spells out is shown as "Payment not
-  sent" with its reason; a lost reply is different, so the app writes that send intent to its own
+  sent" with its reason, except for "already in mempool" and "already in block chain": those say
+  the transaction exists, so the app reports the payment as sent and leaves no pending record. A
+  lost reply is different, so the app writes that send intent to its own
   preference key and reports the outcome as unknown, telling the user to check Transactions before
   sending again. The same warning is shown on the wallet home, so leaving the send screen does
   not hide a payment that may already be on its way. The whole cause chain is checked, so a lost

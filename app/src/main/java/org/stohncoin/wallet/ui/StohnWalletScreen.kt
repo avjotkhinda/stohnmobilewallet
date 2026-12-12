@@ -484,6 +484,7 @@ fun StohnWalletScreen(node: NodeController) {
                             selectedInputs = pendingSendInputs,
                             onAddressBook = { addressBookFrom = "send"; route = "addressbook" },
                             onBusy = { busy = it },
+                            onTransactions = { route = "activity" },
                             onComplete = {
                                 route = "home"
                                 pendingSendInputs = emptyList()

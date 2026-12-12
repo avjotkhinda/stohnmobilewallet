@@ -20,3 +20,19 @@ class AmbiguousBroadcastException(
  */
 fun Throwable.isAmbiguousBroadcast(): Boolean =
     generateSequence(this) { it.cause }.any { it is AmbiguousBroadcastException }
+
+/**
+ * A broadcast Core refused because the transaction already exists in the mempool or the chain.
+ *
+ * This is not a failure and not an unknown outcome: the payment is on the network, so the app
+ * shows it as sent and never invites a retry. Treating it as "Payment not sent" would tell the
+ * user a payment that exists never left.
+ */
+class PaymentAlreadyKnownException(
+    message: String,
+    cause: Throwable? = null
+) : Exception(message, cause)
+
+/** True when this error, or anything it wraps, says the payment already exists on the network. */
+fun Throwable.isPaymentAlreadyKnown(): Boolean =
+    generateSequence(this) { it.cause }.any { it is PaymentAlreadyKnownException }

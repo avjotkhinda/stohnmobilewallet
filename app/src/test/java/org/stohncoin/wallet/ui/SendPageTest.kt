@@ -26,6 +26,7 @@ import org.robolectric.RobolectricTestRunner
 import org.stohncoin.wallet.core.PendingSend
 import org.stohncoin.wallet.core.SendGateway
 import org.stohncoin.wallet.wallet.AmbiguousBroadcastException
+import org.stohncoin.wallet.wallet.PaymentAlreadyKnownException
 import org.stohncoin.wallet.wallet.WalletRpc
 
 /**
@@ -79,7 +80,12 @@ class SendPageTest {
         }
     }
 
-    private fun render(gateway: SendGateway = this.gateway, encrypted: Boolean = false, selectedInputs: List<WalletRpc.Utxo> = emptyList()) {
+    private fun render(
+        gateway: SendGateway = this.gateway,
+        encrypted: Boolean = false,
+        selectedInputs: List<WalletRpc.Utxo> = emptyList(),
+        onTransactions: () -> Unit = {}
+    ) {
         compose.setContent {
             SendPage(
                 node = gateway,
@@ -95,6 +101,7 @@ class SendPageTest {
                 onAddressBook = {},
                 onBusy = {},
                 onComplete = { completed = true },
+                onTransactions = onTransactions,
                 selectedInputs = selectedInputs
             )
         }
@@ -360,6 +367,67 @@ class SendPageTest {
         // The second payment is what the warning exists to stop, so the send stays blocked.
         scrollTo("Review & Send")
         compose.onNodeWithText("Review & Send").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `a payment Core already holds is reported as sent`() {
+        // Core refusing with "already in mempool" or "already in block chain" means the payment is
+        // on the network. It must not be shown as "Payment not sent".
+        val alreadyKnown = object : SendGateway {
+            override suspend fun estimateFee(
+                address: String,
+                amountSatoshis: Long,
+                subtractFeeFromAmount: Boolean,
+                confTarget: Int?,
+                inputs: List<WalletRpc.Utxo>
+            ): WalletRpc.FeeEstimate {
+                estimatedFor = Triple(address, amountSatoshis, subtractFeeFromAmount)
+                return WalletRpc.FeeEstimate(1_000L, amountSatoshis + 1_000L, amountSatoshis, fundedPsbt = "psbt", address = address)
+            }
+
+            override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String =
+                throw PaymentAlreadyKnownException("Core already has this transaction: txn-already-in-mempool")
+        }
+        render(gateway = alreadyKnown)
+        type("To", recipient)
+        type("Amount", "1.25")
+        requestEstimate()
+
+        scrollTo("Review & Send")
+        compose.onNodeWithText("Review & Send").performClick()
+        compose.onNodeWithText("Send").performClick()
+
+        compose.waitUntil(5_000) { completed }
+        assertTrue("a payment Core already holds must leave the send screen as sent", completed)
+    }
+
+    @Test
+    fun `the outcome-unknown card opens the transactions screen`() {
+        var opened = false
+        val withPending = object : SendGateway {
+            override suspend fun estimateFee(
+                address: String,
+                amountSatoshis: Long,
+                subtractFeeFromAmount: Boolean,
+                confTarget: Int?,
+                inputs: List<WalletRpc.Utxo>
+            ): WalletRpc.FeeEstimate =
+                WalletRpc.FeeEstimate(1_000L, amountSatoshis + 1_000L, amountSatoshis, fundedPsbt = "psbt", address = address)
+
+            override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String =
+                throw AssertionError("this test does not send")
+
+            override suspend fun pendingSends(): List<PendingSend> = listOf(
+                PendingSend(recipient, 125_000_000L, 1_000L, createdAtMillis = System.currentTimeMillis())
+            )
+        }
+        render(gateway = withPending, onTransactions = { opened = true })
+
+        // The card tells the user to check Transactions, so it carries the way there.
+        scrollTo("Open Transactions")
+        compose.onNodeWithText("Open Transactions").performClick()
+
+        assertTrue("the card must open the transactions screen", opened)
     }
 
     @Test

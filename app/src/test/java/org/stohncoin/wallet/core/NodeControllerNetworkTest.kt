@@ -639,6 +639,63 @@ class NodeControllerNetworkTest {
     }
 
     @Test
+    fun aBroadcastCoreAlreadyHoldsIsSettledAndNotRecordedAsPending() {
+        // "already in mempool" and "already in block chain" mean the payment exists. Reading them as
+        // a failure would tell the user a payment that is on the network never left.
+        val node = node()
+        for (refusal in listOf("txn-already-in-mempool", "Transaction already in block chain")) {
+            val fakeBackend = object : RuntimeBackend {
+                override val dataDir: java.io.File get() = java.io.File("/tmp/fake-send-known")
+                override val rpcPort: Int get() = 10804
+                override fun corePath(file: java.io.File): String = file.absolutePath
+                override suspend fun start() = Unit
+                override suspend fun stop() = Unit
+                override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
+                    RuntimeBackend.ToolResult(0, "", "")
+                override suspend fun rpcVoid(method: String, params: JSONArray, walletName: String?) = Unit
+                override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject =
+                    when (method) {
+                        "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
+                        "finalizepsbt" -> JSONObject().put("hex", "rawhex").put("complete", true)
+                        else -> JSONObject()
+                    }
+                override suspend fun rpcString(method: String, params: JSONArray, walletName: String?): String {
+                    if (method != "sendrawtransaction") return ""
+                    throw org.stohncoin.wallet.runtime.CoreRpcException(refusal)
+                }
+                override suspend fun rpcArray(method: String, params: JSONArray, walletName: String?): JSONArray = JSONArray()
+            }
+            val backendField = NodeController::class.java.getDeclaredField("backend")
+            backendField.isAccessible = true
+            val previousBackend = backendField.get(node)
+            backendField.set(node, fakeBackend)
+            try {
+                val estimate = org.stohncoin.wallet.wallet.WalletRpc.FeeEstimate(
+                    feeSatoshis = 1_000L,
+                    totalSatoshis = 11_000L,
+                    recipientSatoshis = 10_000L,
+                    fundedPsbt = "psbt-quoted",
+                    address = "SRecipientAddressForTests0000000000000000"
+                )
+                val outcome = runCatching {
+                    kotlinx.coroutines.runBlocking { node.send(estimate, "hunter2".toCharArray()) }
+                }
+
+                assertTrue(
+                    "'$refusal' must not read as a plain failure",
+                    outcome.exceptionOrNull() is org.stohncoin.wallet.wallet.PaymentAlreadyKnownException
+                )
+                assertTrue(
+                    "a payment Core already holds must not be left pending",
+                    node.pendingSendIntents().isEmpty()
+                )
+            } finally {
+                backendField.set(node, previousBackend)
+            }
+        }
+    }
+
+    @Test
     fun resolvingOnePendingSendLeavesTheOthersAndNeedsAnAnsweredCheck() {
         // A record that the wallet never lists must be resolvable, but only after the wallet itself
         // answers once more, and only the record the user confirmed: a check that fails, or a
