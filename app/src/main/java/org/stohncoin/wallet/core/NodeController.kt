@@ -504,8 +504,9 @@ class NodeController private constructor(context: Context) : SendGateway {
         val transactions = runCatching {
             walletMutex.withLock { walletRpc().transactions() }
         }.getOrNull() ?: run {
-            // The check did not answer, so nothing is dropped, not even the expired records: this
-            // call must not clear a payment on a guess.
+            // The check did not answer, so nothing is dropped. live() has already retired any
+            // record past the window, so only live records reach here; clearing one on a guess
+            // is what this call must not do.
             return live
         }
         // The check answered. Payments it now lists are settled, and the one the user confirmed
