@@ -109,14 +109,16 @@ class PendingSendStore(
     fun retire(intents: List<PendingSend>) {
         if (intents.isEmpty()) return
         val kept = (retired() + intents).distinct()
-        prefs.edit { putString(RETIRED_KEY, encode(kept)) }
+        prefs.edit(commit = true) { putString(RETIRED_KEY, encode(kept)) }
     }
 
     /** Forgets the retired records: the user has read the warning and chosen to move on. */
-    fun dismissRetired() = prefs.edit { putString(RETIRED_KEY, "[]") }
+    fun dismissRetired() = prefs.edit(commit = true) { putString(RETIRED_KEY, "[]") }
 
     private fun write(intents: List<PendingSend>) {
-        prefs.edit { putString(KEY, encode(intents)) }
+        // A pending record is the only proof that money may have moved, so it must reach disk
+        // before anything else happens. apply() is asynchronous and could lose it on a crash.
+        prefs.edit(commit = true) { putString(KEY, encode(intents)) }
     }
 
     private fun encode(intents: List<PendingSend>): String {
