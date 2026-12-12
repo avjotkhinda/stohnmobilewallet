@@ -241,13 +241,7 @@ fun StohnWalletScreen(node: NodeController) {
                 // wallet that is already installed.
                 Toast.makeText(
                     context,
-                    when {
-                        // A load failure is part of a finished restore, not a failed one: the
-                        // wallet is installed, so the user must not be told to restore again.
-                        !restored.walletLoaded -> "Wallet restored, but the app could not open it."
-                        !restored.labelsRestored -> "Wallet restored. Your saved address labels could not be restored."
-                        else -> "Wallet restored successfully"
-                    },
+                    restoreToastMessage(restored.walletLoaded, restored.labelsRestored),
                     Toast.LENGTH_LONG
                 ).show()
                 route = "home"
@@ -856,4 +850,14 @@ internal fun WalletHome(
             dismissButton = { TextButton(onClick = { resolveTarget = null }) { Text("Cancel") } }
         )
     }
+}
+
+/**
+ * The toast shown after a restore. Kept as a pure function so the three cases are
+ * testable without driving the Compose UI.
+ */
+internal fun restoreToastMessage(walletLoaded: Boolean, labelsRestored: Boolean): String = when {
+    !walletLoaded -> "Wallet restored, but the app could not open it."
+    !labelsRestored -> "Wallet restored. Your saved address labels could not be restored."
+    else -> "Wallet restored successfully"
 }
