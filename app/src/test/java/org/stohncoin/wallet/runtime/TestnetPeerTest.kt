@@ -77,7 +77,7 @@ class TestnetPeerTest {
         assertEquals(listOf("-testnet"), RuntimeBackend.networkArguments(RuntimeBackend.Network.TESTNET, "node_bad.example:47218"))
         // A dropped custom peer does not take the bundled fixed peer with it.
         assertEquals(
-            listOf("-addnode=38.183.46.128"),
+            listOf("-addnode=64.23.178.66"),
             RuntimeBackend.networkArguments(RuntimeBackend.Network.MAINNET, "-node.example")
         )
         assertEquals(
@@ -96,10 +96,10 @@ class TestnetPeerTest {
 
     @Test
     fun mainnetDialsTheBundledFixedPeerWhenNoCustomPeerIsSaved() {
-        assertEquals("38.183.46.128", RuntimeBackend.fixedPeer(RuntimeBackend.Network.MAINNET))
+        assertEquals("64.23.178.66", RuntimeBackend.fixedPeer(RuntimeBackend.Network.MAINNET))
         assertNull(RuntimeBackend.fixedPeer(RuntimeBackend.Network.TESTNET))
         assertEquals(
-            listOf("-addnode=38.183.46.128"),
+            listOf("-addnode=64.23.178.66"),
             RuntimeBackend.networkArguments(RuntimeBackend.Network.MAINNET)
         )
         // The fixed address passes the same validation as a typed peer, so Core never skips it.
@@ -115,6 +115,6 @@ class TestnetPeerTest {
     fun mainnetAlsoAcceptsACustomPeer() {
         val args = RuntimeBackend.networkArguments(RuntimeBackend.Network.MAINNET, "node.example.org")
         // The saved peer is added beside the fixed one, not instead of it: both stay dialable.
-        assertEquals(listOf("-addnode=38.183.46.128", "-addnode=node.example.org"), args)
+        assertEquals(listOf("-addnode=64.23.178.66", "-addnode=node.example.org"), args)
     }
 }

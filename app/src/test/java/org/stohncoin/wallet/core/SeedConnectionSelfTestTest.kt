@@ -242,7 +242,7 @@ class SeedConnectionSelfTestTest {
         assertEquals(SeedConnectionSelfTest.MAINNET_FIXED_SEEDS.size + 1, targets.size)
         val fixed = targets.last()
         assertEquals("fixed peer", fixed.label)
-        assertEquals("38.183.46.128", fixed.host)
+        assertEquals("64.23.178.66", fixed.host)
         assertEquals(SeedConnectionSelfTest.MAINNET_PORT, fixed.port)
     }
 
@@ -263,8 +263,8 @@ class SeedConnectionSelfTestTest {
             connector = { _, _, _ -> Result.success(Unit) },
         )
 
-        assertTrue(report.contains("Fixed peer: 38.183.46.128:${SeedConnectionSelfTest.MAINNET_PORT}"))
-        assertTrue(report.contains("fixed peer: 38.183.46.128:${SeedConnectionSelfTest.MAINNET_PORT}"))
+        assertTrue(report.contains("Fixed peer: 64.23.178.66:${SeedConnectionSelfTest.MAINNET_PORT}"))
+        assertTrue(report.contains("fixed peer: 64.23.178.66:${SeedConnectionSelfTest.MAINNET_PORT}"))
     }
 
     @Test
@@ -276,7 +276,7 @@ class SeedConnectionSelfTestTest {
             connector = { _, _, _ -> Result.success(Unit) },
         )
 
-        val address = "38.183.46.128:${SeedConnectionSelfTest.MAINNET_PORT}"
+        val address = "64.23.178.66:${SeedConnectionSelfTest.MAINNET_PORT}"
         val summary = SeedConnectionSelfTest.summary(result)
         assertTrue(summary.contains("Fixed peer $address is reachable"))
         assertTrue(summary.contains("restart the node"))
@@ -289,14 +289,14 @@ class SeedConnectionSelfTestTest {
             customPeer = null,
             resolver = { host -> Result.success(listOf(host)) },
             connector = { host, _, _ ->
-                if (host == "38.183.46.128") Result.failure(java.net.ConnectException("Connection refused"))
+                if (host == "64.23.178.66") Result.failure(java.net.ConnectException("Connection refused"))
                 else Result.success(Unit)
             },
         )
 
         val seeds = SeedConnectionSelfTest.MAINNET_FIXED_SEEDS.size
         val summary = SeedConnectionSelfTest.summary(result)
-        assertTrue(summary.contains("Fixed peer 38.183.46.128:${SeedConnectionSelfTest.MAINNET_PORT} refused the connection"))
+        assertTrue(summary.contains("Fixed peer 64.23.178.66:${SeedConnectionSelfTest.MAINNET_PORT} refused the connection"))
         assertTrue(summary.contains("Bundled seeds: $seeds of $seeds responded"))
         assertTrue(summary.contains("Set a custom peer"))
     }

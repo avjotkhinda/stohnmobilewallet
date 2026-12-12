@@ -135,7 +135,7 @@ class NativeLaunchTest {
                 "-daemon=0",
                 "-prune=550",
                 // Mainnet offers the bundled fixed peer on every launch.
-                "-addnode=38.183.46.128"
+                "-addnode=64.23.178.66"
             ),
             args
         )
