@@ -966,7 +966,7 @@ class NodeController private constructor(context: Context) : SendGateway {
         private const val DATADIR_LOCK_FAILURE = "Cannot obtain a lock on data directory"
         private const val RPC_READY_POLL_MILLIS = 500L
         // How long a run may report zero peers before it explains itself, unprompted, once.
-        private const val NO_PEER_PROBE_DELAY_MILLIS = 30_000L
+        private const val NO_PEER_PROBE_DELAY_MILLIS = 10_000L
         private const val RPC_FAILURE_OUTPUT_BYTES = 4096
         private const val RPC_FAILURE_OUTPUT_CHARS = 1500
         private const val DIAGNOSTICS_MAX_BYTES = 512L * 1024L
