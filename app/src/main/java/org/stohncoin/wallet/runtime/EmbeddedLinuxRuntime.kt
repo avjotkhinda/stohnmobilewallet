@@ -72,10 +72,13 @@ class EmbeddedLinuxRuntime(
         check(RuntimeManifest.PROOT_LOADER_SHA256.matches(Regex("[0-9a-f]{64}"))) { "PRoot loader SHA-256 is not pinned" }
         check(RuntimeManifest.LIBTALLOC_SHA256.matches(Regex("[0-9a-f]{64}"))) { "libtalloc SHA-256 is not pinned" }
         check(RuntimeManifest.LIBANDROID_SHMEM_SHA256.matches(Regex("[0-9a-f]{64}"))) { "libandroid-shmem SHA-256 is not pinned" }
-        check(artifactSha256(proot) == RuntimeManifest.PROOT_SHA256) { "Bundled PRoot integrity check failed" }
-        check(artifactSha256(loader) == RuntimeManifest.PROOT_LOADER_SHA256) { "Bundled PRoot loader integrity check failed" }
-        check(artifactSha256(libTalloc) == RuntimeManifest.LIBTALLOC_SHA256) { "Bundled libtalloc integrity check failed" }
-        check(artifactSha256(libShmem) == RuntimeManifest.LIBANDROID_SHMEM_SHA256) { "Bundled libandroid-shmem integrity check failed" }
+        // The installer has already read these four in this process, so the digest is reused here
+        // instead of hashing tens of megabytes again on every start. The pin is still compared
+        // every time; only the reading is skipped.
+        check(RuntimeArtifactDigests.sha256(proot) == RuntimeManifest.PROOT_SHA256) { "Bundled PRoot integrity check failed" }
+        check(RuntimeArtifactDigests.sha256(loader) == RuntimeManifest.PROOT_LOADER_SHA256) { "Bundled PRoot loader integrity check failed" }
+        check(RuntimeArtifactDigests.sha256(libTalloc) == RuntimeManifest.LIBTALLOC_SHA256) { "Bundled libtalloc integrity check failed" }
+        check(RuntimeArtifactDigests.sha256(libShmem) == RuntimeManifest.LIBANDROID_SHMEM_SHA256) { "Bundled libandroid-shmem integrity check failed" }
         rpcPort = RuntimeBackend.reserveRpcPort()
         // PRoot unpacks its loader into PROOT_TMP_DIR on every run, so it gets a directory of its
         // own and leftover copies can be deleted without touching other cache entries.

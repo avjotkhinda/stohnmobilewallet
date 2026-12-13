@@ -334,7 +334,9 @@ object RuntimeInstaller {
             "$name SHA-256 is not pinned; release build blocked"
         }
 
-        require(sha256(file) == expected.lowercase()) {
+        // The launcher checks the same four libraries again on every start, so the digest is
+        // reused there rather than read from disk twice in one process.
+        require(RuntimeArtifactDigests.sha256(file) == expected.lowercase()) {
             "Bundled $name integrity check failed"
         }
     }

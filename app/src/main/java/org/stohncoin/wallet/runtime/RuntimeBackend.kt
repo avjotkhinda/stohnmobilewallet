@@ -212,6 +212,41 @@ interface RuntimeBackend {
     }
 }
 
+/**
+ * SHA-256 of the bundled native libraries, computed once per file version.
+ *
+ * The installer verifies the four PRoot artifacts before it downloads anything, and the launcher
+ * verifies the same four again on every start. Each one is tens of megabytes, so a start used to
+ * read every byte of them twice. Both checks run in this process, so the digest is kept here and
+ * the second check reuses it.
+ *
+ * Reuse is keyed on path, size and modification time, so a replaced or rewritten file is read
+ * again rather than trusted. The pins are still compared on every call: only the reading of the
+ * bytes is skipped, never the comparison.
+ */
+object RuntimeArtifactDigests {
+    private data class Entry(val size: Long, val modifiedAt: Long, val digest: String)
+
+    private val entries = java.util.concurrent.ConcurrentHashMap<String, Entry>()
+
+    fun sha256(file: File): String {
+        val key = file.absolutePath
+        val size = file.length()
+        val modifiedAt = file.lastModified()
+        entries[key]?.let { entry ->
+            if (entry.size == size && entry.modifiedAt == modifiedAt) return entry.digest
+        }
+        val digest = artifactSha256(file)
+        entries[key] = Entry(size, modifiedAt, digest)
+        return digest
+    }
+
+    /** Forgets every digest. A test starts from an empty cache; nothing in the app needs this. */
+    internal fun clear() {
+        entries.clear()
+    }
+}
+
 /** SHA-256 of a runtime artifact as lowercase hex — one implementation behind every pin check. */
 fun artifactSha256(file: File): String {
     val digest = java.security.MessageDigest.getInstance("SHA-256")

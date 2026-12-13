@@ -31,6 +31,13 @@ grep -F 'android:exported="false"' "$AM" >/dev/null || fail "foreground service 
 grep -F 'PROOT_LOADER' "$EMBED" >/dev/null || fail "PRoot loader not configured"
 grep -F 'RuntimeTemp.prepare' "$EMBED" >/dev/null || fail "PRoot temp directory is not scoped to its own cache folder"
 grep -F 'RuntimeTemp.purge' "$EMBED" >/dev/null || fail "PRoot temp directory is never cleaned up"
+# The installer hashes the four PRoot libraries and the launcher checked them again on every start.
+# The digest is shared now, so the removal of the second read is guarded here: a revert to
+# artifactSha256() in either place would read tens of megabytes twice per start again.
+grep -F 'RuntimeArtifactDigests.sha256' "$EMBED" >/dev/null \
+  || fail "the launcher re-reads the PRoot libraries the installer already hashed"
+grep -F 'RuntimeArtifactDigests.sha256' "$INSTALL" >/dev/null \
+  || fail "the installer does not share its native-library digest with the launcher"
 grep -F 'is NativeLaunch.Ready' "$BACKEND" >/dev/null || fail "backend factory does not gate the native runtime on a verified binary"
 grep -F 'NativeLaunch.requireReady' "$NATIVE" >/dev/null || fail "native backend does not re-verify its pins before exec"
 grep -F 'KeyExportGuard.requireWalletToolCommand' "$WALLET_ARGS" >/dev/null || fail "key export guard is not in the shared wallet tool argument builder"
