@@ -89,9 +89,10 @@ branch = sys.argv[2]
 for ruleset in rulesets if isinstance(rulesets, list) else []:
     if ruleset.get("target") != "branch" or ruleset.get("enforcement") != "active":
         continue
-    refs = (ruleset.get("conditions") or {}).get("ref_name") or {}
-    includes = refs.get("include") or []
-    if "~DEFAULT_BRANCH" in includes or f"refs/heads/{branch}" in includes:
+    # The list endpoint does not always carry `conditions`, so a ruleset that targets this
+    # branch would be dropped here and the repository reported as having no ruleset at all.
+    # Collect every active branch ruleset and let the full payload decide whether it applies.
+    if "id" in ruleset:
         print(ruleset["id"])
 PY
   while IFS= read -r id; do
@@ -164,6 +165,14 @@ rules = {}
 bypass = []
 for ruleset in rulesets:
     if not isinstance(ruleset, dict):
+        continue
+    # A ruleset read in full still has to target this branch; the list filter above is
+    # deliberately loose, so drop the ones that do not apply here.
+    refs = (ruleset.get("conditions") or {}).get("ref_name") or {}
+    includes = refs.get("include") or []
+    if includes and not ("~DEFAULT_BRANCH" in includes
+                        or f"refs/heads/{branch}" in includes
+                        or "~ALL" in includes):
         continue
     for rule in ruleset.get("rules") or []:
         rules.setdefault(rule.get("type"), rule.get("parameters") or {})
