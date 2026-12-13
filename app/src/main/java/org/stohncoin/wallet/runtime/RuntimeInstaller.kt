@@ -134,17 +134,25 @@ object RuntimeInstaller {
             val coreHashFile = File(root, ".stohncoind.sha256")
             val walletHashFile = File(root, ".stohncoin-wallet.sha256")
 
-            val coreValid =
-                core.isFile &&
-                    coreHashFile.isFile &&
-                    coreHashFile.readText().trim().matches(HEX64) &&
-                    sha256(core) == coreHashFile.readText().trim()
+            val coreStoredHash = coreHashFile
+                .takeIf { it.isFile }
+                ?.readText()
+                ?.trim()
+                ?.takeIf { it.matches(HEX64) }
 
-            val walletValid =
-                walletTool.isFile &&
-                    walletHashFile.isFile &&
-                    walletHashFile.readText().trim().matches(HEX64) &&
-                    sha256(walletTool) == walletHashFile.readText().trim()
+            val walletStoredHash = walletHashFile
+                .takeIf { it.isFile }
+                ?.readText()
+                ?.trim()
+                ?.takeIf { it.matches(HEX64) }
+
+            // Read and hash each large binary once per start. The result is reused for the validity
+            // check and for the stored hash files, instead of hashing both a second time below.
+            var coreDigest = if (core.isFile) sha256(core) else null
+            var walletDigest = if (walletTool.isFile) sha256(walletTool) else null
+
+            val coreValid = coreDigest != null && coreDigest == coreStoredHash
+            val walletValid = walletDigest != null && walletDigest == walletStoredHash
 
             if (coreValid && walletValid) {
                 stage("install: core present")
@@ -163,6 +171,9 @@ object RuntimeInstaller {
                 extractCore(archive, bin)
                 stage("install: core extracted")
                 archive.delete()
+
+                coreDigest = sha256(core)
+                walletDigest = sha256(walletTool)
             }
 
             verifyArm64Elf(core, "stohncoind")
@@ -171,8 +182,8 @@ object RuntimeInstaller {
             core.setExecutable(true)
             walletTool.setExecutable(true)
 
-            val coreHash = sha256(core)
-            val walletHash = sha256(walletTool)
+            val coreHash = requireNotNull(coreDigest)
+            val walletHash = requireNotNull(walletDigest)
 
             coreHashFile.writeText("$coreHash\n")
             walletHashFile.writeText("$walletHash\n")
