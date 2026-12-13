@@ -1,0 +1,33 @@
+name: repository-controls
+
+# Findings F-10 and F-11 are repository settings, so nothing in the build can fail when they are
+# missing: an unprotected main merges a review-less change and a commit without a signature just
+# as green as any other. This asks the API on a schedule instead, so a setting that is silently
+# turned off (or lost to a repository migration) shows up as a red run rather than staying
+# invisible until the next audit.
+#
+# It is deliberately not part of android-build: branch protection is not branch content, and a
+# failing protection check would block the very pull requests it is asking for. A weekly run and a
+# hand-run button are enough for a setting that changes when someone opens a settings page.
+on:
+  schedule:
+    # Mondays, 06:00 UTC. Offset from the pin-liveness schedule so the two alerts do not collide.
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The branch-protection endpoint answers without authentication for a public repository,
+      # and the runner's own token does not carry the administration scope, so the token is passed
+      # only as a hint: the script falls back to an unauthenticated read when it is refused.
+      - name: Check main is protected and requires signed commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: bash tools/verify-repository-controls.sh

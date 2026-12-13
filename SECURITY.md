@@ -221,6 +221,30 @@ The rule is exercised by `KeyExportGuardTest`: a backup or migration copies only
 
 Before a release is recommended for real funds, the project needs an independent security review, a successful Android build and testing on supported physical devices, and verified repository and release-signing access controls. Source code and CI checks alone cannot enforce GitHub branch protection, require independent reviewers, or protect an offline signing key; those controls must be configured and verified by repository maintainers.
 
+## Repository controls
+
+Two controls live outside the source, because they are settings on GitHub rather than code on a
+branch. Neither can be turned on by a commit, so both are listed here rather than left assumed:
+
+- **Branch protection (F-10).** `main` must merge only a reviewed pull request that passed CI.
+  `tools/verify-repository-controls.sh` reads the protection of `main` from the API and reports each
+  missing setting, accepting either a classic protection rule or a ruleset. It fails while a review
+  requirement, a code-owner review, stale-approval dismissal, the required checks, conversation
+  resolution, a force-push block, a deletion block or the admin binding is missing.
+  `.github/CODEOWNERS` names the security-sensitive paths, so "Require review from Code Owners"
+  means something, and `.github/workflows/repository-controls.yml` runs the check weekly so a
+  setting that is later switched off shows up instead of staying invisible.
+- **Signed commits (F-11).** Every commit on `main` must carry a signature GitHub verifies, so a
+  rewritten or injected commit cannot pass as one of ours. The release job pushes its own record
+  commit, so that commit is signed with `STOHN_COMMIT_SIGNING_KEY`, checked with `git verify-commit`
+  before the push, and the job asks the API before building whether the push can land at all. A
+  main that requires pull requests blocks that push, and the job says so rather than failing after
+  the build.
+
+`docs/REPOSITORY_CONTROLS.md` lists the exact settings a maintainer has to change, the three status
+checks to require, and the key-registration steps. Until those settings are on, the weekly check is
+red; that is the finding, not a broken workflow.
+
 ## Reporting
 
 Please do not publish exploitable wallet vulnerabilities as public issues. Contact the project maintainers privately with a concise description, affected version or commit, and reproduction steps. No formal security response SLA is currently established.

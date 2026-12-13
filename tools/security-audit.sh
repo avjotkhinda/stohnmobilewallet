@@ -112,6 +112,31 @@ grep -F 'fun migrateToLatest(' "$BACKUPCRYPTO" >/dev/null || fail "older backup 
 # guess forever. Test Backup is the path, so both the app-layer call and its button must exist.
 grep -F 'fun upgradeWalletBackup(' "$NODE" >/dev/null || fail "the app has no path that upgrades an older backup"
 grep -R -F 'backupUpgradeLauncher.launch' "$UIDIR" >/dev/null || fail "the backup upgrade has no button in the UI"
+# Findings F-10 and F-11 from the deep audit. Branch protection and required signatures are GitHub
+# settings, so the source side of them is the check that reports a missing setting, the rule that
+# names who must review, and a release record commit that can be signed and is verified before it
+# is pushed. Every guard here fails when a rewrite drops one of those, because the setting itself
+# cannot be enforced from the tree.
+CONTROLS="$ROOT/tools/verify-repository-controls.sh"
+CONTROLS_WORKFLOW="$ROOT/.github/workflows/repository-controls.yml"
+CODEOWNERS="$ROOT/.github/CODEOWNERS"
+[[ -f "$CONTROLS" ]] || fail "repository controls check missing"
+[[ -f "$CONTROLS_WORKFLOW" ]] || fail "repository controls are not checked on a schedule"
+[[ -f "$CODEOWNERS" ]] || fail "CODEOWNERS missing: a code-owner review has nothing to act on"
+grep -F 'tools/verify-repository-controls.sh' "$CONTROLS_WORKFLOW" >/dev/null \
+  || fail "the scheduled control check does not run the control script"
+grep -F 'required_signatures' "$CONTROLS" >/dev/null || fail "repository controls do not read the signed-commit requirement"
+grep -F 'required_approving_review_count' "$CONTROLS" >/dev/null \
+  || fail "repository controls do not read the review requirement"
+grep -F 'allow_force_pushes' "$CONTROLS" >/dev/null || fail "repository controls do not read the force-push setting"
+for owned in '/app/src/main/java/org/stohncoin/wallet/security/' '/app/src/main/java/org/stohncoin/wallet/runtime/' '/.github/'; do
+  grep -F "$owned" "$CODEOWNERS" >/dev/null || fail "CODEOWNERS does not cover $owned"
+done
+grep -F 'tools/verify-repository-controls.sh --push' "$WORKFLOW" >/dev/null \
+  || fail "the release job does not check that its record commit can land"
+grep -F 'STOHN_COMMIT_SIGNING_KEY' "$WORKFLOW" >/dev/null || fail "the release record commit has no signing key"
+grep -F 'git commit "${sign[@]}"' "$WORKFLOW" >/dev/null || fail "the release record commit is never signed"
+grep -F 'git verify-commit HEAD' "$WORKFLOW" >/dev/null || fail "the release record signature is not verified before the push"
 readonly_jobs=$(grep -c '^      contents: read$' "$WORKFLOW" || true)
 (( readonly_jobs == 5 )) || fail "only $readonly_jobs of the five read-only jobs declare permissions: contents: read"
 grep -F 'contents: write' "$WORKFLOW" >/dev/null || fail "release job lost its contents: write"

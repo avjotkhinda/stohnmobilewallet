@@ -1,3 +1,4 @@
+./.github/CODEOWNERS
 ./.github/ISSUE_TEMPLATE/bug_report.yml
 ./.github/ISSUE_TEMPLATE/config.yml
 ./.github/ISSUE_TEMPLATE/feature_request.yml
@@ -7,6 +8,7 @@
 ./.github/workflows/mirror-runtime-rootfs.yml
 ./.github/workflows/pin-liveness.yml
 ./.github/workflows/proot-android-bundle.yml
+./.github/workflows/repository-controls.yml
 ./.github/workflows/schedule-watchdog.yml
 ./.gitignore
 ./CONTRIBUTING.md
@@ -156,6 +158,7 @@
 ./docs/ARCHITECTURE.md
 ./docs/BUILD.md
 ./docs/RECOVERY.md
+./docs/REPOSITORY_CONTROLS.md
 ./docs/ROADMAP.md
 ./docs/THREAT_MODEL.md
 ./gradle.properties
@@ -211,6 +214,7 @@
 ./tools/verify-metadata-minimal.sh
 ./tools/verify-plugin-marker-retry.sh
 ./tools/verify-record-release-baseline.sh
+./tools/verify-repository-controls.sh
 ./tools/verify-schedule-watch-errors.sh
 ./tools/verify-script-modes.sh
 ./tools/verify-transient-regex.sh

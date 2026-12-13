@@ -1,0 +1,26 @@
+# Finding F-10: a pull request review only stops a change when someone has to give it. This names
+# the paths where a mistake costs more than a fix - the runtime pins and their update path, the app
+# lock, the wallet and backup code, the release pipeline, and the checks that hold all of it in
+# place - so "Require review from Code Owners" has a meaning in the branch protection rule.
+#
+# A later rule wins, so the narrower paths come after the catch-all.
+*                                   @avjotkhinda
+
+# Runtime pins, installers and the signed update path. A substituted artifact executes in the app.
+/app/src/main/java/org/stohncoin/wallet/runtime/   @avjotkhinda
+
+# App lock and the address-book key.
+/app/src/main/java/org/stohncoin/wallet/security/  @avjotkhinda
+
+# Wallet, backups and the RPC client that carries the passphrase.
+/app/src/main/java/org/stohncoin/wallet/wallet/    @avjotkhinda
+
+# Release pipeline, its signing steps and the pinned action SHAs.
+/.github/                                          @avjotkhinda
+
+# The check scripts, which are the gates themselves.
+/scripts/                                          @avjotkhinda
+/tools/                                            @avjotkhinda
+
+# Dependency pins: verification metadata decides which bytes the build accepts.
+/gradle/                                           @avjotkhinda
