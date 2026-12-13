@@ -1,0 +1,201 @@
+package org.stohncoin.wallet.core
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.test.core.app.ApplicationProvider
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.stohncoin.wallet.runtime.RuntimeBackend
+import org.stohncoin.wallet.wallet.WalletRpc
+import org.stohncoin.wallet.wallet.isAmbiguousBroadcast
+
+/**
+ * The send gate at the controller: one lock around the whole send, an exact txid per record, and a
+ * refusal while the record of earlier payments is damaged.
+ */
+@RunWith(RobolectricTestRunner::class)
+class PendingSendGateTest {
+    private lateinit var context: Context
+    private lateinit var node: NodeController
+    private lateinit var store: PendingSendStore
+    private lateinit var prefs: SharedPreferences
+    private lateinit var backendField: java.lang.reflect.Field
+    private var previousBackend: RuntimeBackend? = null
+
+    private val recipient = "SRecipientAddressForTests0000000000000000"
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        context.getSharedPreferences("stohn_wallet", Context.MODE_PRIVATE).edit().clear().commit()
+        node = NodeController.get(context)
+        store = field("pendingSendStore") as PendingSendStore
+        store.clear()
+        store.dismissRetired()
+        prefs = field("prefs") as SharedPreferences
+        backendField = NodeController::class.java.getDeclaredField("backend")
+        backendField.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        previousBackend = backendField.get(node) as RuntimeBackend?
+    }
+
+    @After
+    fun tearDown() {
+        store.clear()
+        store.dismissRetired()
+        backendField.set(node, previousBackend)
+    }
+
+    private fun field(name: String): Any? =
+        NodeController::class.java.getDeclaredField(name).apply { isAccessible = true }.get(node)
+
+    private fun estimate() = WalletRpc.FeeEstimate(
+        feeSatoshis = 1_000L,
+        totalSatoshis = 11_000L,
+        recipientSatoshis = 10_000L,
+        fundedPsbt = "psbt-quoted",
+        address = recipient
+    )
+
+    /** A backend that fails the broadcast the way a dropped socket does: the payment may exist. */
+    private class FakeNode(
+        private val listed: JSONArray = JSONArray(),
+        private val unlockDelayMillis: Long = 0L,
+        private val broadcastFails: Boolean = true
+    ) : RuntimeBackend {
+        var broadcasts = 0
+        var finalized = 0
+
+        override val dataDir: File = File("/tmp/fake-gate")
+        override val rpcPort: Int = 10810
+        override fun corePath(file: File): String = file.absolutePath
+        override suspend fun start() = Unit
+        override suspend fun stop() = Unit
+        override fun runWalletTool(
+            workspace: File,
+            walletName: String,
+            command: String,
+            dumpFile: File?,
+            walletFormat: String?
+        ): RuntimeBackend.ToolResult = RuntimeBackend.ToolResult(0, "", "")
+
+        override suspend fun rpcVoid(method: String, params: JSONArray, walletName: String?) {
+            // Holds the first send inside its RPC long enough for a second caller to reach the gate.
+            if (method == "walletpassphrase" && unlockDelayMillis > 0L) delay(unlockDelayMillis)
+        }
+
+        override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject =
+            when (method) {
+                "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
+                "finalizepsbt" -> {
+                    finalized++
+                    JSONObject().put("hex", "00").put("complete", true)
+                }
+                else -> JSONObject()
+            }
+
+        override suspend fun rpcString(method: String, params: JSONArray, walletName: String?): String {
+            if (method != "sendrawtransaction") return ""
+            broadcasts++
+            if (broadcastFails) throw IOException("connection reset after Core broadcast the payment")
+            return "sent"
+        }
+
+        override suspend fun rpcArray(method: String, params: JSONArray, walletName: String?): JSONArray = listed
+    }
+
+    private fun listedSend(txid: String) = JSONObject()
+        .put("txid", txid)
+        .put("category", "send")
+        .put("amount", -0.0001)
+        .put("address", recipient)
+        .put("confirmations", 0)
+        .put("timereceived", System.currentTimeMillis() / 1_000L)
+
+    @Test
+    fun `two concurrent sends reach Core once`() = runBlocking {
+        // The pending check and the record are not enough on their own: without one lock over the
+        // whole flow both callers see an empty list and both broadcast a payment.
+        val fake = FakeNode(unlockDelayMillis = 300L)
+        backendField.set(node, fake)
+
+        val results = listOf(
+            async(Dispatchers.IO) { runCatching { node.send(estimate(), "hunter2".toCharArray()) } },
+            async(Dispatchers.IO) { runCatching { node.send(estimate(), "hunter2".toCharArray()) } }
+        ).awaitAll()
+
+        assertEquals("only one transaction may reach Core", 1, fake.broadcasts)
+        assertEquals("only one transaction may be finalized", 1, fake.finalized)
+        val failures = results.mapNotNull { it.exceptionOrNull() }
+        assertEquals("both calls must report an outcome", 2, failures.size)
+        assertEquals(
+            "the second caller must be refused by the pending gate, not broadcast",
+            1,
+            failures.count { it is PendingSendUnresolvedException }
+        )
+        assertEquals(
+            "only the first call reaches the broadcast, and its lost reply is reported",
+            1,
+            failures.count { it.isAmbiguousBroadcast() }
+        )
+        assertEquals("one ambiguous payment is recorded", 1, node.pendingSendIntents().size)
+    }
+
+    @Test
+    fun `a damaged pending store blocks every send`() = runBlocking {
+        // An unreadable record may describe a payment with an unknown outcome. Reading it as empty
+        // would let a second payment out, so nothing may be sent until it is repaired.
+        val fake = FakeNode()
+        backendField.set(node, fake)
+        prefs.edit().putString(PendingSendStore.KEY, "[{\"recipient\":").commit()
+
+        val outcome = runCatching { node.send(estimate(), null) }
+
+        assertTrue(
+            "the send must be refused as corrupt",
+            outcome.exceptionOrNull() is PendingSendStateCorruptException
+        )
+        assertEquals("nothing may reach Core", 0, fake.broadcasts)
+        assertEquals("nothing may be finalized", 0, fake.finalized)
+    }
+
+    @Test
+    fun `only the transaction the record names settles it`() = runBlocking {
+        val listed = JSONArray()
+        val fake = FakeNode(listed = listed)
+        backendField.set(node, fake)
+
+        runCatching { node.send(estimate(), null) }
+        val recorded = node.pendingSendIntents().single()
+        assertTrue("the record must name its transaction", recorded.txid.isNotBlank())
+
+        // Same address, same amount, another transaction: the older lookalike must not settle it.
+        listed.put(listedSend(txid = "bb".repeat(32)))
+        assertFalse(
+            "a lookalike payment must leave the record pending",
+            node.pendingSends().isEmpty()
+        )
+
+        listed.put(listedSend(txid = recorded.txid))
+        assertTrue(
+            "the named transaction must settle the record",
+            node.pendingSends().isEmpty()
+        )
+        assertTrue("the settled record must be gone from disk", node.pendingSendIntents().isEmpty())
+    }
+}

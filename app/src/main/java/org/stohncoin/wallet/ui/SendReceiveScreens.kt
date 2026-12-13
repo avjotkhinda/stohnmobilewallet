@@ -47,6 +47,7 @@ import kotlinx.coroutines.withContext
 import org.stohncoin.wallet.R
 import org.stohncoin.wallet.core.PendingSend
 import org.stohncoin.wallet.core.PendingSendExpiry
+import org.stohncoin.wallet.core.PendingSendStateCorruptException
 import org.stohncoin.wallet.core.PendingSendUnresolvedException
 import org.stohncoin.wallet.core.SendGateway
 import org.stohncoin.wallet.wallet.AddressBook
@@ -415,6 +416,11 @@ fun SendPage(
                                     toast(context, "Core already holds this payment; it may not appear in Transactions.")
                                     passphrase = ""
                                     onComplete()
+                                }
+                                t is PendingSendStateCorruptException -> {
+                                    // Nothing was broadcast. The record of an earlier payment cannot be
+                                    // read, so its outcome is unknown and the form stays blocked.
+                                    toast(context, "The record of earlier payments is damaged. Check Transactions before you send again.")
                                 }
                                 t is PendingSendUnresolvedException -> {
                                     // The controller refused before broadcasting: an earlier payment may

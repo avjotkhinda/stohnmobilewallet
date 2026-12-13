@@ -103,7 +103,15 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
      * between the confirmation the user sees and the bytes that reach the network. Nothing here
      * rebuilds a transaction from address and amount; a missing quote is refused.
      */
-    suspend fun send(estimate: FeeEstimate): String {
+    suspend fun send(estimate: FeeEstimate): String = broadcastHex(finalize(estimate))
+
+    /**
+     * Signs and finalizes the quoted transaction, and returns its raw hex without broadcasting.
+     *
+     * The caller needs the bytes before the broadcast when it has to record which transaction the
+     * payment is: the txid comes from these bytes, so a lost reply can be matched exactly later.
+     */
+    suspend fun finalize(estimate: FeeEstimate): String {
         val psbt = estimate.fundedPsbt
         require(psbt.isNotBlank()) { "No funded transaction to send; estimate the fee again" }
         val processed = runtime.rpcCall("walletprocesspsbt", JSONArray().put(psbt), walletName)
@@ -112,6 +120,12 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
         require(finalized.optBoolean("complete", false)) { "Transaction could not be finalized" }
         val hex = finalized.optString("hex")
         require(hex.isNotBlank()) { "Core did not return a finalized transaction" }
+        return hex
+    }
+
+    /** Broadcasts a transaction [finalize] already produced. */
+    suspend fun broadcastHex(hex: String): String {
+        require(hex.isNotBlank()) { "No finalized transaction to broadcast" }
         return broadcast(hex)
     }
 
@@ -270,6 +284,29 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
         val txCount: Int,
         val encrypted: Boolean
     )
+
+    companion object {
+        /**
+         * The txid Core would report for [rawHex]: the double SHA-256 of its bytes, byte-reversed.
+         *
+         * Computed here so the pending record can name its exact transaction before the broadcast,
+         * when Core has not answered yet and the reply may never arrive.
+         */
+        internal fun transactionIdOf(rawHex: String): String {
+            require(rawHex.length % 2 == 0 && rawHex.isNotEmpty()) { "Invalid transaction hex" }
+            val bytes = ByteArray(rawHex.length / 2)
+            for (i in bytes.indices) {
+                val hi = Character.digit(rawHex[i * 2], 16)
+                val lo = Character.digit(rawHex[i * 2 + 1], 16)
+                require(hi >= 0 && lo >= 0) { "Invalid transaction hex" }
+                bytes[i] = ((hi shl 4) or lo).toByte()
+            }
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            val once = digest.digest(bytes)
+            val twice = digest.digest(once)
+            return twice.reversed().joinToString("") { "%02x".format(it) }
+        }
+    }
 
     data class WalletTransaction(
         val txid: String,

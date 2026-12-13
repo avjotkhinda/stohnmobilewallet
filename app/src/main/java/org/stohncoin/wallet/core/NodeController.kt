@@ -49,6 +49,9 @@ class NodeController private constructor(context: Context) : SendGateway {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val startMutex = Mutex()
     private val walletMutex = Mutex()
+    // Held across the whole send: the pending check, the record, the broadcast and the settlement.
+    // Without it two callers can both see an empty pending list and both broadcast a payment.
+    private val sendMutex = Mutex()
     private val prefs = appContext.getSharedPreferences("stohn_wallet", Context.MODE_PRIVATE)
     private val pendingSendStore = PendingSendStore(prefs)
     private val dataDir = RuntimeBackend.dataDirectory(appContext)
@@ -145,12 +148,15 @@ class NodeController private constructor(context: Context) : SendGateway {
                 if (backend != null) return@withLock
                 var started: RuntimeBackend? = null
                 try {
-                    runningSinceMillis = System.currentTimeMillis()
+                    // TEMPORARY startup timing: remove once the slow device step is known.
+                    val timingStart = System.currentTimeMillis()
+                    runningSinceMillis = timingStart
                     zeroPeerSinceMillis = null
                     peerProbeLogged = false
                     zeroPeerProbe = null
                     _state.value = State(status = Status.STARTING, message = "Installing Full Mode runtime…")
                     install(appContext)
+                    logDiagnostic("startupTiming", "install done in ${System.currentTimeMillis() - timingStart} ms")
                     _state.value = State(status = Status.STARTING, message = "Starting Stohn Core…")
                     val storedPeer = peer()
                     // Recorded here, next to the arguments Core is launched with: the stored value
@@ -168,12 +174,20 @@ class NodeController private constructor(context: Context) : SendGateway {
                         logDiagnostic("startCoreFromService", warning)
                     }
                     started = createBackend(appContext, pruneMode().pruneMiB, activeNetwork, storedPeer, pinnedPeers)
+                    val launchStart = System.currentTimeMillis()
                     started.start()
+                    logDiagnostic(
+                        "startupTiming",
+                        "core launch returned in ${System.currentTimeMillis() - launchStart} ms " +
+                            "(${System.currentTimeMillis() - timingStart} ms after start)"
+                    )
                     backend = started
                     logDiagnostic("startCoreFromService", "backend created on ${activeNetwork.name}")
                     waitForRpcWithLockRecovery(started)
+                    logDiagnostic("startupTiming", "RPC ready in ${System.currentTimeMillis() - timingStart} ms")
                     restoreWallet(started)
-                    poll(started)
+                    logDiagnostic("startupTiming", "wallet restored in ${System.currentTimeMillis() - timingStart} ms")
+                    poll(started, timingStart)
                 } catch (c: CancellationException) {
                     // A network switch cancels this job on purpose; stop what it started and let
                     // the switch install the new backend instead of reporting an ERROR state.
@@ -318,8 +332,10 @@ class NodeController private constructor(context: Context) : SendGateway {
         prefs.edit { putString(walletNameKey(activeNetwork), name) }
     }
 
-    private suspend fun poll(b: RuntimeBackend) {
+    private suspend fun poll(b: RuntimeBackend, runStartedAtMillis: Long) {
         var failures = 0
+        // TEMPORARY startup timing: the first successful status call, and how late it landed.
+        var firstTickLogged = false
         while (scope.coroutineContext.isActive && backend === b) {
             // A stop request wins: keep the last counters on screen but never flip the status back
             // to SYNCING or READY while the service is on its way out.
@@ -338,6 +354,10 @@ class NodeController private constructor(context: Context) : SendGateway {
                 continue
             }
             failures = 0
+            if (!firstTickLogged) {
+                firstTickLogged = true
+                logDiagnostic("startupTiming", "first sync tick in ${System.currentTimeMillis() - runStartedAtMillis} ms")
+            }
             logDiagnostic("poll", "blocks=${info.blocks} headers=${info.headers} peers=${info.peers} ibd=${info.ibd}")
             val ready = info.headers > 0 && info.blocks >= info.headers && !info.ibd
             explainZeroPeersOnce(info)
@@ -402,34 +422,6 @@ class NodeController private constructor(context: Context) : SendGateway {
      * second payment. A timeout is not proof that the first payment failed, so the caller has to
      * resolve the outcome before sending again.
      */
-    private suspend fun broadcastConfirmed(
-    estimate: WalletRpc.FeeEstimate,
-    passphrase: CharArray?
-): String {
-        val secret = passphrase?.takeIf { it.isNotEmpty() }
-        try {
-            return walletMutex.withLock {
-                val rpc = walletRpc()
-                // WalletRpc.unlock wipes the array it is given, so it gets its own writable copy.
-                val attemptSecret = secret?.copyOf()
-                try {
-                    if (attemptSecret != null) rpc.unlock(attemptSecret)
-                    val txid = rpc.send(estimate)
-                    // A spend is when a stale backup starts losing real money, so count it. The
-                    // payment has already gone out, so a bookkeeping failure must never turn this
-                    // success into an error the screen calls a failed send.
-                    runCatching { recordSend() }
-                    txid
-                } finally {
-                    if (attemptSecret != null) runCatching { rpc.lock() }
-                }
-            }
-        } finally {
-            // One wipe for the caller-owned copy.
-            secret?.fill('\u0000')
-        }
-    }
-
     /**
      * Sends one payment, and never lets a second one out while an earlier outcome is unknown.
      *
@@ -439,37 +431,68 @@ class NodeController private constructor(context: Context) : SendGateway {
      * place. A payment the wallet now lists is dropped by [pendingSends] before this check, so the
      * block lifts by itself once the earlier payment shows up. Nothing is retried here.
      */
-    override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String {
-        // Checked in the controller, not only on the screen: a double tap or a second caller must
-        // hit the same wall, and the wallet's own state decides, not a button's last render.
-        val unresolved = pendingSends()
-        if (unresolved.isNotEmpty()) throw PendingSendUnresolvedException(unresolved)
-        require(estimate.address.isNotBlank()) { "No recipient to record; estimate the fee again" }
-        val intent = PendingSend(
-            recipient = estimate.address,
-            recipientSatoshis = estimate.recipientSatoshis,
-            feeSatoshis = estimate.feeSatoshis,
-            createdAtMillis = System.currentTimeMillis(),
-            createdAtElapsedRealtime = SystemClock.elapsedRealtime()
-        )
-        // Written before the broadcast on purpose: the gap between sending and recording is
-        // exactly where a process death would lose the only evidence that money may have moved.
-        pendingSendStore.record(intent)
-        return try {
-            val txid = broadcastConfirmed(estimate, passphrase)
-            // Definite success: the wallet will list it, so the record has done its job.
-            runCatching { pendingSendStore.remove(intent) }
-            txid
-        } catch (t: Throwable) {
-            // The chain is checked, not the top exception: a wrapped unknown outcome is still one.
-            // A refusal or a success is settled. An unknown outcome and a cancellation are not:
-            // Core may have accepted the payment, so the record stays and blocks the next send.
-            if (!t.isAmbiguousBroadcast() && t !is CancellationException) {
-                runCatching { pendingSendStore.remove(intent) }
+    override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String =
+        sendMutex.withLock {
+            // A damaged record may describe a payment whose outcome is unknown, so nothing may be
+            // sent while it cannot be read. Checked before the unresolved list, which cannot see it.
+            if (pendingSendStore.isCorrupt()) throw PendingSendStateCorruptException()
+            // Checked in the controller, not only on the screen: a double tap or a second caller
+            // must hit the same wall, and the wallet's own state decides, not a button's render.
+            val unresolved = pendingSends()
+            if (unresolved.isNotEmpty()) throw PendingSendUnresolvedException(unresolved)
+            require(estimate.address.isNotBlank()) { "No recipient to record; estimate the fee again" }
+            val secret = passphrase?.takeIf { it.isNotEmpty() }
+            var intent: PendingSend? = null
+            try {
+                val txid = walletMutex.withLock {
+                    val rpc = walletRpc()
+                    // WalletRpc.unlock wipes the array it is given, so it gets its own copy.
+                    val attemptSecret = secret?.copyOf()
+                    try {
+                        if (attemptSecret != null) rpc.unlock(attemptSecret)
+                        // Finalize first: the bytes give the exact txid, so the record can name the
+                        // transaction even when Core never confirms the broadcast.
+                        val hex = rpc.finalize(estimate)
+                        val pending = PendingSend(
+                            recipient = estimate.address,
+                            recipientSatoshis = estimate.recipientSatoshis,
+                            feeSatoshis = estimate.feeSatoshis,
+                            createdAtMillis = System.currentTimeMillis(),
+                            createdAtElapsedRealtime = SystemClock.elapsedRealtime(),
+                            txid = WalletRpc.transactionIdOf(hex)
+                        )
+                        // Written before the broadcast on purpose: the gap between sending and
+                        // recording is where a process death would lose the only evidence that
+                        // money may have moved.
+                        pendingSendStore.record(pending)
+                        intent = pending
+                        val sent = rpc.broadcastHex(hex)
+                        // A spend is when a stale backup starts losing real money, so count it. The
+                        // payment has already gone out, so a bookkeeping failure must never turn
+                        // this success into an error the screen calls a failed send.
+                        runCatching { recordSend() }
+                        sent
+                    } finally {
+                        if (attemptSecret != null) runCatching { rpc.lock() }
+                    }
+                }
+                // Definite success: the wallet will list it, so the record has done its job.
+                intent?.let { runCatching { pendingSendStore.remove(it) } }
+                txid
+            } catch (t: Throwable) {
+                // The chain is checked, not the top exception: a wrapped unknown outcome is still
+                // one. A refusal or a success is settled. An unknown outcome and a cancellation are
+                // not: Core may have accepted the payment, so the record stays and blocks the next
+                // send.
+                if (!t.isAmbiguousBroadcast() && t !is CancellationException) {
+                    intent?.let { runCatching { pendingSendStore.remove(it) } }
+                }
+                throw t
+            } finally {
+                // One wipe for the caller-owned copy.
+                secret?.fill('\u0000')
             }
-            throw t
         }
-    }
 
     /**
      * Pending payments, after dropping the ones the wallet reports or the window has retired.

@@ -35,16 +35,23 @@ class PendingSendTest {
         store = PendingSendStore(prefs)
     }
 
-    private fun intent(amount: Long = 125_000_000L, at: Long = now) =
-        PendingSend(recipient = recipient, recipientSatoshis = amount, feeSatoshis = 1_000L, createdAtMillis = at)
+    private fun intent(amount: Long = 125_000_000L, at: Long = now, txid: String = "") =
+        PendingSend(
+            recipient = recipient,
+            recipientSatoshis = amount,
+            feeSatoshis = 1_000L,
+            createdAtMillis = at,
+            txid = txid
+        )
 
     private fun tx(
         category: String = "send",
         amount: Long = -125_000_000L,
         address: String = recipient,
-        time: Long = now / 1_000L
+        time: Long = now / 1_000L,
+        txid: String = "txid"
     ) = WalletRpc.WalletTransaction(
-        txid = "txid",
+        txid = txid,
         category = category,
         amountSatoshis = amount,
         feeSatoshis = 1_000L,
@@ -158,6 +165,61 @@ class PendingSendTest {
     }
 
     @Test
+    fun `a corrupt list is reported as corrupt, not as an empty one`() {
+        // The send gate must be able to tell a damaged record from a wallet with nothing pending.
+        prefs.edit().putString(PendingSendStore.KEY, "[{").commit()
+        assertTrue("an unreadable list must be reported as corrupt", store.isCorrupt())
+
+        prefs.edit().putString(PendingSendStore.KEY, "[]").commit()
+        assertFalse("a valid empty list is not corrupt", store.isCorrupt())
+
+        prefs.edit().remove(PendingSendStore.KEY).commit()
+        assertFalse("no stored list at all is not corrupt", store.isCorrupt())
+    }
+
+    @Test
+    fun `a record keeps the txid it will be matched on across a restart`() {
+        val named = intent(txid = "ab".repeat(32))
+        store.record(named)
+
+        assertEquals(listOf(named), PendingSendStore(prefs).all())
+    }
+
+    @Test
+    fun `a record that names a txid is settled only by that transaction`() {
+        val named = intent(txid = "aa".repeat(32))
+
+        val lookalike = PendingSendReconciler.resolve(
+            listOf(named),
+            listOf(tx(txid = "bb".repeat(32)))
+        )
+        assertEquals("a lookalike payment must not settle the record", listOf(named), lookalike)
+
+        val match = PendingSendReconciler.resolve(listOf(named), listOf(tx(txid = named.txid)))
+        assertTrue("the named transaction settles it", match.isEmpty())
+    }
+
+    @Test
+    fun `an older lookalike payment does not settle a record without a txid`() {
+        // Two minutes before the intent, which the old 15-minute window would have accepted.
+        val older = tx(time = (now - 2L * 60_000L) / 1_000L)
+
+        val left = PendingSendReconciler.resolve(listOf(intent()), listOf(older))
+
+        assertEquals(listOf(intent()), left)
+    }
+
+    @Test
+    fun `an older transaction just before the intent does not settle it`() {
+        // Inside the window the old rule accepted, and seconds before the record was written.
+        val justBefore = tx(time = (now - 5_000L) / 1_000L)
+
+        val left = PendingSendReconciler.resolve(listOf(intent()), listOf(justBefore))
+
+        assertEquals(listOf(intent()), left)
+    }
+
+    @Test
     fun `an entry that is not an object is skipped`() {
         prefs.edit().putString(PendingSendStore.KEY, "[42,{\"recipient\":\"$recipient\"}]").commit()
 
@@ -194,7 +256,7 @@ class PendingSendTest {
 
     @Test
     fun `a transaction from before the intent does not resolve it`() {
-        val old = tx(time = (now - PendingSendReconciler.MATCH_WINDOW_MILLIS - 1_000L) / 1_000L)
+        val old = tx(time = (now - 60_000L) / 1_000L)
 
         val left = PendingSendReconciler.resolve(listOf(intent()), listOf(old))
 

@@ -24,7 +24,11 @@ data class PendingSend(
     // user, so the expiry is measured against this when it is present; a record written before a
     // reboot has a larger value than the current one and is therefore never treated as expired by
     // that reboot. Missing on records written by older builds, which then fall back to the wall clock.
-    val createdAtElapsedRealtime: Long = 0L
+    val createdAtElapsedRealtime: Long = 0L,
+    // The txid of the transaction this record is about. Written before the broadcast, so a lost
+    // reply can be matched against the exact transaction instead of a lookalike payment. Empty on
+    // records written by older builds, which are matched by address, amount and time instead.
+    val txid: String = ""
 ) {
     fun encode(): String = JSONObject()
         .put("recipient", recipient)
@@ -32,6 +36,7 @@ data class PendingSend(
         .put("feeSatoshis", feeSatoshis)
         .put("createdAtMillis", createdAtMillis)
         .put("createdAtElapsedRealtime", createdAtElapsedRealtime)
+        .put("txid", txid)
         .toString()
 
     companion object {
@@ -44,7 +49,8 @@ data class PendingSend(
                 recipientSatoshis = json.optLong("recipientSatoshis"),
                 feeSatoshis = json.optLong("feeSatoshis"),
                 createdAtMillis = json.optLong("createdAtMillis"),
-                createdAtElapsedRealtime = json.optLong("createdAtElapsedRealtime")
+                createdAtElapsedRealtime = json.optLong("createdAtElapsedRealtime"),
+                txid = json.optString("txid").trim()
             )
         }
     }
@@ -63,6 +69,19 @@ class PendingSendStore(
     private val elapsedClock: () -> Long = SystemClock::elapsedRealtime
 ) {
     fun all(): List<PendingSend> = decode(prefs.getString(KEY, null))
+
+    /**
+     * True when the stored list cannot be read at all.
+     *
+     * An unreadable list may hide a payment with an unknown outcome, so it must not be treated as
+     * an empty one: the send gate refuses to send until it is repaired. A list that parses but
+     * holds one bad entry is not corrupt in this sense; the healthy entries are still read.
+     */
+    fun isCorrupt(): Boolean {
+        val raw = prefs.getString(KEY, null) ?: return false
+        if (raw.isBlank()) return false
+        return runCatching { JSONArray(raw) }.isFailure
+    }
 
     fun record(intent: PendingSend) = write(all() + intent)
 
@@ -152,10 +171,11 @@ class PendingSendStore(
 /**
  * Decides which pending payments the wallet has now reported.
  *
- * A payment is resolved when the wallet lists a `send` entry to the same address for the same
- * amount, after the intent was written. A received transaction, a different amount, or an older
- * entry leaves it pending: the point of the record is to stop hiding a payment, not to guess one
- * away, and a wrong guess here would show money as gone when it never left.
+ * A payment is resolved when the wallet lists a `send` entry with the exact txid the record names.
+ * A record written by an older build has no txid and falls back to the same address and amount, but
+ * never to a transaction from before the record. A received transaction, a different amount, or a
+ * lookalike payment leaves it pending: the point of the record is to stop hiding a payment, not to
+ * guess one away.
  */
 /**
  * The rule that retires a record the wallet never reports.
@@ -201,24 +221,51 @@ class PendingSendUnresolvedException(val pending: List<PendingSend>) : IllegalSt
     "An earlier payment's outcome is unknown; check Transactions before sending again"
 )
 
+/**
+ * A send the controller refused because the pending-payment record is damaged.
+ *
+ * An unreadable record may describe a payment whose outcome is unknown. Reading it as empty would
+ * let a second payment out, so the gate stops every send until the damage is dealt with.
+ */
+class PendingSendStateCorruptException : IllegalStateException(
+    "The record of earlier payments is damaged, so a payment's outcome may be unknown; " +
+        "check Transactions before sending again"
+)
+
 object PendingSendReconciler {
-    /** How far before the intent a matching transaction may be timestamped. */
-    const val MATCH_WINDOW_MILLIS = 15L * 60_000L
+    /**
+     * The rounding a legacy match allows: Core reports a time in whole seconds, so a transaction
+     * from the same second as the record can look up to a second older than it.
+     */
+    const val CLOCK_ROUNDING_MILLIS = 1_000L
 
     fun resolve(
         intents: List<PendingSend>,
         transactions: List<WalletRpc.WalletTransaction>
     ): List<PendingSend> {
-        val unmatched = transactions.filter { it.category == "send" }.toMutableList()
+        val unmatched = transactions
+            .filter { it.category == "send" && it.txid.isNotBlank() }
+            .toMutableList()
         return intents.filter { intent ->
-            val index = unmatched.indexOfFirst { tx ->
-                tx.address == intent.recipient &&
-                    abs(tx.amountSatoshis) == intent.recipientSatoshis &&
-                    (tx.time <= 0L || tx.time * 1_000L >= intent.createdAtMillis - MATCH_WINDOW_MILLIS)
-            }
+            val index = unmatched.indexOfFirst { tx -> matches(intent, tx) }
             if (index < 0) return@filter true
             unmatched.removeAt(index)
             false
         }
+    }
+
+    /**
+     * True when [tx] is the transaction [intent] is about.
+     *
+     * A record that names its txid is matched on that identity alone, so a lookalike payment to the
+     * same address for the same amount cannot settle it. A record written by an older build has no
+     * txid and falls back to address and amount, but never to a transaction that predates the
+     * record: such an older payment may already have existed when the user pressed send.
+     */
+    internal fun matches(intent: PendingSend, tx: WalletRpc.WalletTransaction): Boolean {
+        if (intent.txid.isNotBlank()) return tx.txid == intent.txid
+        return tx.address == intent.recipient &&
+            abs(tx.amountSatoshis) == intent.recipientSatoshis &&
+            (tx.time <= 0L || tx.time * 1_000L >= intent.createdAtMillis - CLOCK_ROUNDING_MILLIS)
     }
 }

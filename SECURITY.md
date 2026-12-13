@@ -26,7 +26,13 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   intent is written to disk before the broadcast, so a process death during the RPC still leaves
   the payment visible. The node controller itself refuses another send while a record is
   unresolved, not only the screen's button, and asks the wallet whether it lists the payment
-  first. The record stays until the wallet lists a matching transaction or the user confirms
+  first. One lock covers the pending check, the record, the broadcast and the settlement, so two
+  callers cannot both pass an empty pending list. The record names the txid of the funded
+  transaction, computed from its bytes before the broadcast, and only that exact transaction
+  settles it; a record from an older build falls back to address and amount, and never to a
+  transaction older than the record. If the stored record cannot be read at all, every send is
+  refused and the screen says so, because the damaged record may describe a payment with an
+  unknown outcome. The record stays until the wallet lists a matching transaction or the user confirms
   Transactions has no such payment. That confirmation names one payment's amount and address,
   asks the wallet once more, and clears only that record, and only when the node answers; a check
   that fails leaves every record and the warning in place. It
