@@ -5,7 +5,7 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
 ## Controls present in the source
 
 - Android app-data backup is disabled in the manifest.
-- PRoot, its loader, native dependencies, and downloaded runtime artifacts have pinned SHA-256 values and are checked by the installer/runtime before use.
+- PRoot, its loader, native dependencies, and downloaded runtime artifacts have pinned SHA-256 values and are checked by the installer/runtime before use. The four PRoot library digests are computed once per process and reused by the launcher, keyed on path, size and modification time, so a replaced file is hashed again and the pin is still compared every time.
 - Core RPC binds to `127.0.0.1` and uses Core's per-instance `.cookie` authentication. The app reads that cookie from its private data directory, and its client dials the `127.0.0.1` literal rather than `localhost`, so a hosts-file or resolver change cannot redirect a call that carries that cookie.
 - Address-book labels are encrypted at rest with an Android Keystore key and live only in
   app-private storage (`filesDir/addressbook/labels.json`); they also travel inside the same
@@ -32,7 +32,10 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   settles it; a record from an older build falls back to address and amount, and never to a
   transaction older than the record. If the stored record cannot be read at all, every send is
   refused and the screen says so, because the damaged record may describe a payment with an
-  unknown outcome. The record stays until the wallet lists a matching transaction or the user confirms
+  unknown outcome. A record that cannot be read at all has a way out that keeps that rule: the
+  screen says the record is damaged, the user checks Transactions, and a confirmation clears it only
+  after the wallet answers once more; the damaged text is kept under its own key instead of being
+  deleted. The record stays until the wallet lists a matching transaction or the user confirms
   Transactions has no such payment. That confirmation names one payment's amount and address,
   asks the wallet once more, and clears only that record, and only when the node answers; a check
   that fails leaves every record and the warning in place. It
