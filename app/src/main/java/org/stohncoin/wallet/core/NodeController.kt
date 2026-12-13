@@ -156,7 +156,7 @@ class NodeController private constructor(context: Context) : SendGateway {
                     zeroPeerProbe = null
                     _state.value = State(status = Status.STARTING, message = "Installing Full Mode runtime…")
                     install(appContext)
-                    logDiagnostic("startupTiming", "install done in ${System.currentTimeMillis() - timingStart} ms")
+                    logStartupTiming(timingStart, "install done")
                     _state.value = State(status = Status.STARTING, message = "Starting Stohn Core…")
                     val storedPeer = peer()
                     // Recorded here, next to the arguments Core is launched with: the stored value
@@ -176,17 +176,18 @@ class NodeController private constructor(context: Context) : SendGateway {
                     started = createBackend(appContext, pruneMode().pruneMiB, activeNetwork, storedPeer, pinnedPeers)
                     val launchStart = System.currentTimeMillis()
                     started.start()
+                    val launchedAt = System.currentTimeMillis()
                     logDiagnostic(
                         "startupTiming",
-                        "core launch returned in ${System.currentTimeMillis() - launchStart} ms " +
-                            "(${System.currentTimeMillis() - timingStart} ms after start)"
+                        "core launch returned in ${launchedAt - launchStart} ms " +
+                            "(${launchedAt - timingStart} ms after start)"
                     )
                     backend = started
                     logDiagnostic("startCoreFromService", "backend created on ${activeNetwork.name}")
                     waitForRpcWithLockRecovery(started)
-                    logDiagnostic("startupTiming", "RPC ready in ${System.currentTimeMillis() - timingStart} ms")
+                    logStartupTiming(timingStart, "RPC ready")
                     restoreWallet(started)
-                    logDiagnostic("startupTiming", "wallet restored in ${System.currentTimeMillis() - timingStart} ms")
+                    logStartupTiming(timingStart, "wallet restored")
                     poll(started, timingStart)
                 } catch (c: CancellationException) {
                     // A network switch cancels this job on purpose; stop what it started and let
@@ -356,7 +357,7 @@ class NodeController private constructor(context: Context) : SendGateway {
             failures = 0
             if (!firstTickLogged) {
                 firstTickLogged = true
-                logDiagnostic("startupTiming", "first sync tick in ${System.currentTimeMillis() - runStartedAtMillis} ms")
+                logStartupTiming(runStartedAtMillis, "first sync tick")
             }
             logDiagnostic("poll", "blocks=${info.blocks} headers=${info.headers} peers=${info.peers} ibd=${info.ibd}")
             val ready = info.headers > 0 && info.blocks >= info.headers && !info.ibd
@@ -908,6 +909,13 @@ class NodeController private constructor(context: Context) : SendGateway {
         }
         delay(500)
     }
+
+    /**
+     * One temporary startup timing line: [step] and how long it took from [start], a
+     * `currentTimeMillis` reading taken once. The clock is read here, so each line costs one call.
+     */
+    private fun logStartupTiming(start: Long, step: String) =
+        logDiagnostic("startupTiming", "$step in ${System.currentTimeMillis() - start} ms")
 
     private fun logDiagnostic(tag: String, message: String, throwable: Throwable? = null) =
         appendDiagnostic(appContext, tag, message, throwable)
