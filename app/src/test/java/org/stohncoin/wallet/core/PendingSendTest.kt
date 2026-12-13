@@ -178,6 +178,28 @@ class PendingSendTest {
     }
 
     @Test
+    fun `discarding a corrupt list keeps the damaged text and lets the store be read again`() {
+        // The user has checked Transactions and confirmed. The record cannot be decoded, so it
+        // cannot be reconciled or named: clearing it is the only way out, and the raw text is kept
+        // so nothing is silently thrown away.
+        prefs.edit().putString(PendingSendStore.KEY, "[{\"recipient\":").commit()
+
+        store.discardCorrupt()
+
+        assertFalse("the store must be readable after the clear", store.isCorrupt())
+        assertTrue("a cleared record leaves nothing pending", store.all().isEmpty())
+        assertEquals(
+            "the damaged text is kept under its own key",
+            "[{\"recipient\":",
+            prefs.getString(PendingSendStore.DAMAGED_KEY, null)
+        )
+
+        // The clear leaves a usable store: the next payment is recorded normally.
+        store.record(intent(txid = "cc".repeat(32)))
+        assertEquals(listOf(intent(txid = "cc".repeat(32))), store.all())
+    }
+
+    @Test
     fun `a record keeps the txid it will be matched on across a restart`() {
         val named = intent(txid = "ab".repeat(32))
         store.record(named)

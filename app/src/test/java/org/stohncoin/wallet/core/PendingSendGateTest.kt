@@ -175,6 +175,45 @@ class PendingSendGateTest {
     }
 
     @Test
+    fun `a user-confirmed clear lifts the damaged block`() = runBlocking {
+        // The block has to have a way out, or one unreadable record stops every payment for good.
+        // The user checks Transactions, confirms, and the wallet is asked once more first.
+        val fake = FakeNode()
+        backendField.set(node, fake)
+        prefs.edit().putString(PendingSendStore.KEY, "[{\"recipient\":").commit()
+        assertTrue("the store must start damaged", node.isPendingSendsCorrupt())
+
+        assertTrue("the clear goes through when the wallet answers", node.discardCorruptPendingSends())
+        assertFalse("the record is readable again", node.isPendingSendsCorrupt())
+        assertEquals(
+            "the damaged text is kept for the record",
+            "[{\"recipient\":",
+            prefs.getString(PendingSendStore.DAMAGED_KEY, null)
+        )
+
+        val outcome = runCatching { node.send(estimate(), null) }
+        assertFalse(
+            "the send must no longer be refused as corrupt",
+            outcome.exceptionOrNull() is PendingSendStateCorruptException
+        )
+        assertEquals("the cleared gate lets the send reach Core", 1, fake.broadcasts)
+    }
+
+    @Test
+    fun `the clear is refused while the wallet cannot answer`() = runBlocking {
+        // Clearing is the user's decision, not a guess: a node that cannot list transactions could
+        // not have shown the payment that may be hiding behind the damaged record.
+        backendField.set(node, null)
+        prefs.edit().putString(PendingSendStore.KEY, "[{\"recipient\":").commit()
+
+        assertFalse(
+            "a node that cannot answer must not clear the record",
+            node.discardCorruptPendingSends()
+        )
+        assertTrue("the record stays damaged", node.isPendingSendsCorrupt())
+    }
+
+    @Test
     fun `only the transaction the record names settles it`() = runBlocking {
         val listed = JSONArray()
         val fake = FakeNode(listed = listed)

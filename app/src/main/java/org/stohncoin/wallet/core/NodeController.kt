@@ -543,6 +543,25 @@ class NodeController private constructor(context: Context) : SendGateway {
         return remaining
     }
 
+    /** True while the stored record of earlier payments cannot be read at all. */
+    override fun isPendingSendsCorrupt(): Boolean = pendingSendStore.isCorrupt()
+
+    /**
+     * Clears a damaged record after the user has checked Transactions and confirmed.
+     *
+     * A damaged record cannot be reconciled or named, because none of it decodes, so no lookup can
+     * decide it: clearing is the user's decision. The wallet is still asked once more first, so a
+     * node that cannot answer keeps the block instead of letting the keyboard alone decide. The
+     * raw text is kept under its own key by the store, so nothing is silently thrown away.
+     */
+    override suspend fun discardCorruptPendingSends(): Boolean = sendMutex.withLock {
+        if (!pendingSendStore.isCorrupt()) return@withLock false
+        runCatching { walletMutex.withLock { walletRpc().transactions() } }
+            .getOrNull() ?: return@withLock false
+        pendingSendStore.discardCorrupt()
+        true
+    }
+
     /** Payments the window retired, kept until the user dismisses the warning. */
     override fun retiredSends(): List<PendingSend> = pendingSendStore.retired()
 

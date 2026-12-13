@@ -54,4 +54,21 @@ interface SendGateway {
 
     /** Forgets the retired records, after the user has read the warning. */
     fun dismissRetiredSends() = Unit
+
+    /**
+     * True while the record of earlier payments cannot be read at all.
+     *
+     * The form is blocked in that state, so the screen has to be able to say why. False by
+     * default, so a scripted gateway models a healthy wallet.
+     */
+    fun isPendingSendsCorrupt(): Boolean = false
+
+    /**
+     * Clears a record that cannot be read, after the user checked Transactions and confirmed.
+     *
+     * True only when it was actually cleared. The wallet is asked once more first, so a node that
+     * cannot answer keeps the block; false by default, so a scripted gateway cannot clear one by
+     * accident.
+     */
+    suspend fun discardCorruptPendingSends(): Boolean = false
 }

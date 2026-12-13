@@ -119,6 +119,75 @@ class SendPageTest {
         compose.onAllNodesWithText("Earlier payment retired").assertCountEquals(0)
     }
 
+    @Test
+    fun `a damaged record blocks the form until the user clears it`() {
+        // A record that cannot be read blocks every send, so the screen has to say so and offer a
+        // way out. The way out is the user's: check Transactions, confirm, and only then is the
+        // record cleared, and only when the wallet answers once more.
+        var corrupt = true
+        var clearCalls = 0
+        var walletAnswers = true
+        val damaged = object : SendGateway {
+            override suspend fun estimateFee(
+                address: String,
+                amountSatoshis: Long,
+                subtractFeeFromAmount: Boolean,
+                confTarget: Int?,
+                inputs: List<WalletRpc.Utxo>
+            ): WalletRpc.FeeEstimate {
+                estimatedFor = Triple(address, amountSatoshis, subtractFeeFromAmount)
+                return WalletRpc.FeeEstimate(1_000L, amountSatoshis + 1_000L, amountSatoshis, fundedPsbt = "psbt", address = address)
+            }
+
+            override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String =
+                throw AssertionError("a damaged record must block the send")
+
+            override fun isPendingSendsCorrupt(): Boolean = corrupt
+
+            override suspend fun discardCorruptPendingSends(): Boolean {
+                clearCalls++
+                if (!walletAnswers) return false
+                corrupt = false
+                return true
+            }
+        }
+        render(gateway = damaged)
+        type("To", recipient)
+        type("Amount", "1.25")
+        requestEstimate()
+
+        // The form is blocked, and the screen says why instead of failing on the press.
+        scrollTo("Payment record damaged")
+        compose.onNodeWithText("Payment record damaged").assertIsDisplayed()
+        scrollTo("Review & Send")
+        compose.onNodeWithText("Review & Send").assertIsNotEnabled()
+
+        // A clear the wallet cannot confirm leaves the record where it was.
+        walletAnswers = false
+        scrollTo("Clear the damaged record")
+        compose.onNodeWithText("Clear the damaged record").performClick()
+        compose.onNodeWithText("Clear the damaged record?").assertIsDisplayed()
+        compose.onNodeWithText("Clearing unblocks sending", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Clear the record").performClick()
+        compose.waitUntil(5_000) { clearCalls == 1 }
+        scrollTo("Payment record damaged")
+        compose.onNodeWithText("Payment record damaged").assertIsDisplayed()
+        scrollTo("Review & Send")
+        compose.onNodeWithText("Review & Send").assertIsNotEnabled()
+
+        // The wallet answers, the user confirms again, and the form can send.
+        walletAnswers = true
+        scrollTo("Clear the damaged record")
+        compose.onNodeWithText("Clear the damaged record").performClick()
+        compose.onNodeWithText("Clear the record").performClick()
+        compose.waitUntil(5_000) { clearCalls == 2 }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Payment record damaged").fetchSemanticsNodes().isEmpty()
+        }
+        scrollTo("Review & Send")
+        compose.onNodeWithText("Review & Send").assertIsEnabled()
+    }
+
     private fun render(
         gateway: SendGateway = this.gateway,
         encrypted: Boolean = false,

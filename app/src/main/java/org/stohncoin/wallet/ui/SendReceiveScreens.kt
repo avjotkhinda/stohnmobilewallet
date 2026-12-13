@@ -105,9 +105,15 @@ fun SendPage(
     var retired by remember { mutableStateOf<List<PendingSend>>(emptyList()) }
     // The one payment the user is about to resolve. Held so the confirmation can name it exactly.
     var resolveTarget by remember { mutableStateOf<PendingSend?>(null) }
+    // True while the stored record of earlier payments cannot be read at all. Nothing can be sent
+    // in that state, so the screen shows why and offers the one way out: the user checks
+    // Transactions and then clears the damaged record.
+    var corrupt by remember { mutableStateOf(false) }
+    var showClearDamaged by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         pending = runCatching { node.pendingSends() }.getOrDefault(emptyList())
         retired = runCatching { node.retiredSends() }.getOrDefault(emptyList())
+        corrupt = node.isPendingSendsCorrupt()
     }
     val confTarget = FeePreset.of(feePreset).confTarget
     val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
@@ -142,6 +148,39 @@ fun SendPage(
                     Icon(Icons.Default.Person, null, Modifier.size(16.dp), tint = Electric)
                     Spacer(Modifier.width(6.dp))
                     Text("Address book", color = Electric, fontSize = 12.sp)
+                }
+            }
+        }
+        if (corrupt) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(15.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF2A2410)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Danger)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Payment record damaged", color = Danger, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Text(
+                            "The record of an earlier payment cannot be read, so its outcome is unknown " +
+                                "and sending stays blocked. Check Transactions first: if this payment " +
+                                "went out, it may not be listed while the record is damaged, so compare " +
+                                "the balance and the address before you clear it.",
+                            fontSize = 11.sp
+                        )
+                        Text(
+                            "Clearing keeps a copy of the damaged text under its own key and asks the wallet once more. If the wallet cannot answer, the record stays.",
+                            color = DarkMuted,
+                            fontSize = 10.sp
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = onTransactions) {
+                                Text("Open Transactions", color = Electric, fontSize = 12.sp)
+                            }
+                            TextButton(onClick = { showClearDamaged = true }) {
+                                Text("Clear the damaged record", color = Danger, fontSize = 12.sp)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -348,7 +387,7 @@ fun SendPage(
         item {
             Button(
                 onClick = { showConfirm = true },
-                enabled = !busy && pending.isEmpty() && estimate != null && address.isNotBlank() && (Amounts.parse(amountText) ?: 0L) > 0L && (info?.encrypted != true || passphrase.isNotEmpty()),
+                enabled = !busy && pending.isEmpty() && !corrupt && estimate != null && address.isNotBlank() && (Amounts.parse(amountText) ?: 0L) > 0L && (info?.encrypted != true || passphrase.isNotEmpty()),
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 shape = RoundedCornerShape(16.dp)
             ) { Text("Review & Send", fontWeight = FontWeight.Bold) }
@@ -456,6 +495,52 @@ fun SendPage(
                 }) { Text("Send") }
             },
             dismissButton = { TextButton(onClick = { showConfirm = false; passphrase = "" }) { Text("Cancel") } }
+        )
+    }
+
+    // A damaged record cannot be named, so the confirmation says what clearing means instead: the
+    // contents were unreadable, a copy is kept, and the wallet must answer before it goes.
+    if (showClearDamaged) {
+        AlertDialog(
+            onDismissRequest = { showClearDamaged = false },
+            title = { Text("Clear the damaged record?", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "The record of earlier payments cannot be read, so the app cannot tell you what it held. Its outcome may be unknown.",
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        "Check Transactions first. Clearing unblocks sending, and a payment that already went out could pay twice if you send again without checking.",
+                        color = DarkMuted,
+                        fontSize = 10.sp
+                    )
+                    Text(
+                        "A copy of the damaged text is kept in app storage. The wallet is asked once more before the record goes.",
+                        color = DarkMuted,
+                        fontSize = 10.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            onBusy(true)
+                            val cleared = runCatching { node.discardCorruptPendingSends() }.getOrDefault(false)
+                            corrupt = node.isPendingSendsCorrupt()
+                            onBusy(false)
+                            showClearDamaged = false
+                            toast(
+                                context,
+                                if (cleared) "Damaged record cleared. Check Transactions before you send."
+                                else "Could not check the wallet. The record stays."
+                            )
+                        }
+                    }
+                ) { Text("Clear the record", color = Danger) }
+            },
+            dismissButton = { TextButton(onClick = { showClearDamaged = false }) { Text("Cancel") } }
         )
     }
 

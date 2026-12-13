@@ -83,6 +83,23 @@ class PendingSendStore(
         return runCatching { JSONArray(raw) }.isFailure
     }
 
+    /**
+     * Clears a list that cannot be read, after the user has checked Transactions and confirmed.
+     *
+     * A damaged list cannot be reconciled: no record in it can be decoded, so none can be matched
+     * against the wallet or named to the user. Reading it as empty silently would drop the only
+     * evidence that a payment may exist, so it takes a deliberate clear instead. The raw text is
+     * kept under its own key rather than deleted: a future build, or a person reading the file,
+     * can still see what was damaged, and nothing in the send gate reads that key.
+     */
+    fun discardCorrupt() {
+        val raw = prefs.getString(KEY, null)
+        prefs.edit(commit = true) {
+            if (raw != null) putString(DAMAGED_KEY, raw)
+            putString(KEY, "[]")
+        }
+    }
+
     fun record(intent: PendingSend) = write(all() + intent)
 
     /** Drops one settled intent: the first exact match, so identical twins are not all forgotten. */
@@ -152,6 +169,12 @@ class PendingSendStore(
 
         /** On-disk key for records whose window ran out and that the user has not dismissed. */
         const val RETIRED_KEY = "retired_send_intents"
+
+        /**
+         * On-disk key for a list the user cleared because it could not be read. Kept for the
+         * record, never read back as pending payments.
+         */
+        const val DAMAGED_KEY = "damaged_send_intents"
 
         private fun decode(raw: String?): List<PendingSend> {
             if (raw.isNullOrBlank()) return emptyList()
