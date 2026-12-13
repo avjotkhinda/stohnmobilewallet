@@ -46,6 +46,17 @@ grep -F 'walletpassphrasechange' "$RPC" >/dev/null || fail "wallet passphrase ch
 grep -F 'encryptwallet' "$RPC" >/dev/null || fail "wallet encryption RPC missing"
 grep -F 'passphrase.fill' "$RPC" >/dev/null || fail "RPC passphrase wipe missing"
 grep -R -F 'passphrase = ""' "$UIDIR" >/dev/null || fail "UI passphrase clearing missing"
+# A damaged pending record refuses every send, so it needs a way out that is the user's decision
+# and not a lookup's: the clear asks the wallet once more and keeps the raw text instead of
+# deleting the only evidence that a payment may exist.
+PENDING="$ROOT/app/src/main/java/org/stohncoin/wallet/core/PendingSend.kt"
+grep -F 'discardCorruptPendingSends' "$NODE" >/dev/null \
+  || fail "a damaged pending record has no user-confirmed way out"
+grep -F 'fun discardCorrupt()' "$PENDING" >/dev/null \
+  || fail "clearing a damaged pending record does not keep the damaged text"
+UI_SEND="$ROOT/app/src/main/java/org/stohncoin/wallet/ui/SendReceiveScreens.kt"
+grep -F 'Clear the damaged record' "$UI_SEND" >/dev/null \
+  || fail "the send screen offers no way to clear a damaged pending record"
 grep -F 'walletMutex' "$NODE" >/dev/null || fail "wallet operation serialization missing"
 grep -F 'keepDebugSymbols += "**/*.so"' "$BUILD" >/dev/null || fail "native packaging hardening missing"
 if grep -R -nE 'TODO|FIXME|XXX' "$ROOT/app/src/main/java" >/tmp/stohn_todos.txt 2>/dev/null; then
