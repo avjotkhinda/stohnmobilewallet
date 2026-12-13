@@ -6,7 +6,7 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
 
 - Android app-data backup is disabled in the manifest.
 - PRoot, its loader, native dependencies, and downloaded runtime artifacts have pinned SHA-256 values and are checked by the installer/runtime before use.
-- Core RPC binds to `127.0.0.1` and uses Core's per-instance `.cookie` authentication. The app reads that cookie from its private data directory.
+- Core RPC binds to `127.0.0.1` and uses Core's per-instance `.cookie` authentication. The app reads that cookie from its private data directory, and its client dials the `127.0.0.1` literal rather than `localhost`, so a hosts-file or resolver change cannot redirect a call that carries that cookie.
 - Address-book labels are encrypted at rest with an Android Keystore key and live only in
   app-private storage (`filesDir/addressbook/labels.json`); they also travel inside the same
   password-encrypted backup container as `wallet.dat`. If the Keystore key is unavailable a save is
@@ -59,7 +59,12 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   the recents thumbnail or the lock-screen shade.
 - Runtime pins are not merely documented: `RuntimeBackendFactory` selects the native backend only
   when both native binaries match their `RuntimeManifest` pins, and a malformed or mismatched pin is
-  a hard failure rather than a quiet fallback.
+  a hard failure rather than a quiet fallback. The highest accepted manifest version is written
+  beside the staged document and renamed into place, so a crash mid-write cannot leave a short mark
+  that would refuse every later update.
+- The wallet tool runs as a child process with a 120-second timeout, and both of its output streams
+  are drained to the end but kept only up to 1 MiB each. A tool that prints without end is marked
+  `[output truncated at …]` instead of growing the heap.
 - Wallet encryption and locking are available through Stohn Core.
 
 ## Passkeys and passwords in memory
@@ -149,7 +154,11 @@ shares it deliberately:
 - Encryption is AES-GCM with a 128-bit tag. Format v3 derives the key with scrypt at N=2^16, so
   each guess costs 64 MiB of memory on top of a 16-byte random salt. Format v2 (32 MiB, N=2^15)
   stays readable so backups from the previous release keep restoring, and the legacy v1 path
-  (PBKDF2-HMAC-SHA256, 600k iterations) stays readable too so no backup is bricked.
+  (PBKDF2-HMAC-SHA256, 600k iterations) stays readable too so no backup is bricked. A v1 container
+  is held to its own GCM tag: a flipped bit or a cut-off tag is refused, and the test for that was
+  added after the audit found the path untested. `Scrypt` clears its password bytes, its PBKDF2
+  block buffer and each ROMix and Salsa stage as it finishes with them, so a derivation does not
+  leave key material for the collector to reclaim.
 - Migration is explicit rather than silent, and it is reachable: `BackupCrypto.containerVersion`
   reads the format without the passphrase and `needsMigration` says whether a file is older than
   v3. Test Backup reports the format of the file it just checked, and for an older file it offers

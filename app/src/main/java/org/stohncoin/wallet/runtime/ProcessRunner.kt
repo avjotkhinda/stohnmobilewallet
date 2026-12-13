@@ -13,6 +13,13 @@ import java.util.concurrent.TimeUnit
 internal object ProcessRunner {
     private const val DEFAULT_TIMEOUT_SECONDS = 120L
 
+    /**
+     * Most text kept from one stream. A wallet-tool report is a few kilobytes; a runaway or
+     * hostile tool can print without end, and the capture must not grow the heap with it. Both
+     * pipes are still read to the end, because an unread pipe would block the child.
+     */
+    private const val MAX_CAPTURED_BYTES = 1024 * 1024
+
     fun run(
         command: List<String>,
         directory: File? = null,
@@ -29,8 +36,8 @@ internal object ProcessRunner {
             .start()
         val stdout = StringBuilder()
         val stderr = StringBuilder()
-        val stdoutDrain = Thread { process.inputStream.bufferedReader().forEachLine { line -> stdout.append(line).append('\n') } }
-        val stderrDrain = Thread { process.errorStream.bufferedReader().forEachLine { line -> stderr.append(line).append('\n') } }
+        val stdoutDrain = Thread { drain(process.inputStream, stdout) }
+        val stderrDrain = Thread { drain(process.errorStream, stderr) }
         stdoutDrain.start()
         stderrDrain.start()
         if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
@@ -43,5 +50,30 @@ internal object ProcessRunner {
         stdoutDrain.join(2_000)
         stderrDrain.join(2_000)
         return RuntimeBackend.ToolResult(process.exitValue(), stdout.toString(), stderr.toString())
+    }
+
+    /**
+     * Copies [input] into [sink] until [MAX_CAPTURED_BYTES], then keeps reading and discarding.
+     * The read continues so the child never blocks on a full pipe, and the marker makes a short
+     * report visibly short instead of looking complete.
+     */
+    private fun drain(input: java.io.InputStream, sink: StringBuilder) {
+        var total = 0
+        var truncated = false
+        input.bufferedReader().use { reader ->
+            while (true) {
+                val line = reader.readLine() ?: break
+                if (total >= MAX_CAPTURED_BYTES) {
+                    truncated = true
+                    continue
+                }
+                val room = MAX_CAPTURED_BYTES - total
+                val kept = if (line.length <= room) line else line.substring(0, room)
+                sink.append(kept).append('\n')
+                total += kept.length + 1
+                if (kept.length < line.length) truncated = true
+            }
+        }
+        if (truncated) sink.append("[output truncated at $MAX_CAPTURED_BYTES bytes]\n")
     }
 }

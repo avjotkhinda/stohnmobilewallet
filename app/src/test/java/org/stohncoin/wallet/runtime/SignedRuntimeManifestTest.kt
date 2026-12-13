@@ -336,6 +336,28 @@ class SignedRuntimeManifestTest {
         assertEquals(newer, SignedRuntimeManifest.effective(dir, publicKeyOf(keyPair)))
     }
 
+    @Test fun theHighWaterMarkIsInstalledWholeAndLeavesNoPartialFile() {
+        val dir = updateDir()
+        val newer = pins(version = SignedRuntimeManifest.builtin().version + 2)
+        SignedRuntimeManifest.stage(dir, document(newer), publicKeyOf(keyPair))
+
+        // Written beside the real mark and renamed, so only a complete line can ever be read.
+        assertEquals("${newer.version}\n", File(dir, SignedRuntimeManifest.HIGH_WATER_FILE).readText())
+        assertTrue(!File(dir, SignedRuntimeManifest.HIGH_WATER_FILE + ".part").exists())
+        assertEquals(newer, SignedRuntimeManifest.effective(dir, publicKeyOf(keyPair)))
+    }
+
+    @Test fun aLeftoverPartialMarkIsNeverReadAsTheAcceptedVersion() {
+        val dir = updateDir()
+        val newer = pins(version = SignedRuntimeManifest.builtin().version + 2)
+        SignedRuntimeManifest.stage(dir, document(newer), publicKeyOf(keyPair))
+
+        // What a crash between the write and the rename can leave behind. It must change nothing:
+        // the accepted version comes from the installed mark only.
+        File(dir, SignedRuntimeManifest.HIGH_WATER_FILE + ".part").writeText("999999\n")
+        assertEquals(newer, SignedRuntimeManifest.effective(dir, publicKeyOf(keyPair)))
+    }
+
     @Test fun anOlderDocumentPlacedOverTheStagedOneIsRefused() {
         val dir = updateDir()
         val newer = pins(version = SignedRuntimeManifest.builtin().version + 2)

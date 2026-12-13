@@ -22,7 +22,9 @@ object AddressBookKey {
             val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             (keyStore.getKey(ALIAS, null) as? SecretKey) ?: generate()
         } catch (e: Exception) {
-            runCatching { Log.e(TAG, "address-book key unavailable, degrading to plaintext", e) }
+            // The write path refuses plaintext when this key is null, so the log must not claim a
+            // fallback that never happens: it would send a reader looking for a plaintext book.
+            runCatching { Log.e(TAG, "address-book key unavailable; encrypted writes are refused", e) }
             null
         }
     }

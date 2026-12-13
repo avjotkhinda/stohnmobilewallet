@@ -97,6 +97,17 @@ UTF8="$ROOT/app/src/main/java/org/stohncoin/wallet/security/Utf8Chars.kt"
 BACKUPFILE="$ROOT/app/src/main/java/org/stohncoin/wallet/wallet/WalletBackupManager.kt"
 WORKFLOW="$ROOT/.github/workflows/android-build.yml"
 grep -F 'MAX_COOKIE_BYTES' "$LOCALRPC" >/dev/null || fail "RPC cookie size cap missing"
+# Findings F-04 to F-09 from the deep audit. The RPC client must dial the loopback literal (a name
+# is resolved before connecting), child-process output must be capped, the high-water mark must be
+# renamed into place, and the address-book key log must not claim a plaintext fallback it refuses.
+grep -F 'URL("http://127.0.0.1:' "$LOCALRPC" >/dev/null || fail "RPC client does not dial the loopback literal"
+! grep -F 'http://localhost:' "$LOCALRPC" >/dev/null || fail "RPC client still dials the localhost name"
+PROCESS="$ROOT/app/src/main/java/org/stohncoin/wallet/runtime/ProcessRunner.kt"
+ADDRESSKEY="$ROOT/app/src/main/java/org/stohncoin/wallet/security/AddressBookKey.kt"
+grep -F 'MAX_CAPTURED_BYTES' "$PROCESS" >/dev/null || fail "child-process output is not bounded"
+grep -F 'HIGH_WATER_FILE.part' "$UPDATER" >/dev/null || fail "runtime manifest high-water mark is not written atomically"
+grep -F 'encrypted writes are refused' "$ADDRESSKEY" >/dev/null \
+  || fail "address-book key log still claims a plaintext fallback"
 grep -F 'readLimited(it, MAX_RESPONSE_BYTES)' "$LOCALRPC" >/dev/null || fail "RPC response size cap is not applied"
 grep -F 'wipe(encoded)' "$UTF8" >/dev/null || fail "UTF-8 encoder buffer is not cleared"
 grep -F 'copyLimited(zip, baos, MAX_LABELS_BYTES, "Backup labels.json")' "$BACKUPFILE" >/dev/null \

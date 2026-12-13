@@ -280,6 +280,34 @@ class BackupCryptoGuardsTest {
         assertFalse(target.exists())
     }
 
+    @Test
+    fun `a legacy container with a damaged or missing GCM tag is refused`() {
+        // v1 has one GCM stream, so its 16-byte tag is the end of the file. Nothing asserted that
+        // before: a flipped tag bit must fail authentication, and a tag cut off must fail too,
+        // rather than the stream being handed on as if it had been checked.
+        val damaged = File(temporaryFolder.root, "legacy-tag-${System.nanoTime()}.backup")
+        writeLegacyV1(damaged)
+        val bytes = damaged.readBytes()
+        bytes[bytes.size - 1] = (bytes[bytes.size - 1].toInt() xor 0x01).toByte()
+        damaged.writeBytes(bytes)
+        val damagedTarget = destination()
+        val tagFailure = runCatching {
+            BackupCrypto.decrypt(damaged, damagedTarget, password.toCharArray())
+        }.exceptionOrNull()
+        assertTrue("a legacy container with a flipped tag bit was accepted", tagFailure != null)
+        assertFalse("a refused legacy container installed plaintext", damagedTarget.exists())
+
+        val untagged = File(temporaryFolder.root, "legacy-notag-${System.nanoTime()}.backup")
+        writeLegacyV1(untagged)
+        untagged.writeBytes(untagged.readBytes().let { it.copyOfRange(0, it.size - 16) })
+        val untaggedTarget = destination()
+        val truncationFailure = runCatching {
+            BackupCrypto.decrypt(untagged, untaggedTarget, password.toCharArray())
+        }.exceptionOrNull()
+        assertTrue("a legacy container with no tag was accepted", truncationFailure != null)
+        assertFalse("a refused legacy container installed plaintext", untaggedTarget.exists())
+    }
+
     private fun assertNoPartFiles(dir: File) {
         val leftovers = dir.listFiles().orEmpty().filter { it.name.endsWith(".part") }
         assertEquals("a failed operation left a partial file: $leftovers", emptyList<File>(), leftovers)

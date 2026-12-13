@@ -322,13 +322,28 @@ object SignedRuntimeManifest {
         return text.toInt()
     }
 
-    /** Persists [version] as the new high-water mark, monotonically. */
+    /**
+     * Persists [version] as the new high-water mark, monotonically.
+     *
+     * Written beside the real file and renamed into place, like the manifest itself. A crash in the
+     * middle of a direct write would otherwise leave a short or empty file, and [acceptedFloor]
+     * reads that as corrupt and refuses every later update, so one unlucky power loss would lock
+     * the install out of runtime updates for good.
+     */
     private fun rememberHighWater(updateDir: File, version: Int) {
         updateDir.mkdirs()
         val file = File(updateDir, HIGH_WATER_FILE)
-        FileOutputStream(file).use { out ->
-            out.write("$version\n".toByteArray(Charsets.US_ASCII))
-            out.fd.sync()
+        val staging = File(updateDir, "$HIGH_WATER_FILE.part")
+        try {
+            FileOutputStream(staging).use { out ->
+                out.write("$version\n".toByteArray(Charsets.US_ASCII))
+                out.fd.sync()
+            }
+            if (!staging.renameTo(file)) fail("Unable to install the runtime manifest high-water mark")
+        } finally {
+            // A failed rename leaves only the staging file, and a leftover `.part` must never be
+            // read as the accepted version, so it is removed on every path.
+            if (staging.exists()) staging.delete()
         }
     }
 

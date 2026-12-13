@@ -21,7 +21,10 @@ internal class LocalRpc(private val dataDir: File, private val rpcPort: Int, pri
         check(cookie.length() <= MAX_COOKIE_BYTES) { "Core RPC cookie is too large" }
         val endpoint = walletName?.let { "/wallet/" + java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") } ?: "/"
         check(rpcPort in 1024..65535) { "Core RPC port is not available" }
-        val connection = (URL("http://localhost:$rpcPort$endpoint").openConnection() as HttpURLConnection)
+        // The loopback literal, not the name: a host name is resolved before connecting, so
+        // `localhost` could be pointed at another address by a hosts-file change or a resolver
+        // that prefers a name lookup. The literal is the address Core binds and allows.
+        val connection = (URL("http://127.0.0.1:$rpcPort$endpoint").openConnection() as HttpURLConnection)
         try {
             connection.requestMethod = "POST"
             connection.doOutput = true

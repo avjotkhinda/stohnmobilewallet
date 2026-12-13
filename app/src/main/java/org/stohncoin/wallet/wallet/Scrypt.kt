@@ -43,16 +43,22 @@ object Scrypt {
         require(length in 1..1024) { "scrypt output length is out of range" }
         require(128L * n * r <= MAX_MEMORY_BYTES) { "scrypt parameters exceed the memory budget" }
         val passwordBytes = Utf8Chars.toBytes(password)
-        val blockLength = 128 * r
         try {
+            val blockLength = 128 * r
             val blocks = pbkdf2(passwordBytes, salt, p * blockLength)
-            for (i in 0 until p) {
-                val offset = i * blockLength
-                val mixed = romix(blocks.copyOfRange(offset, offset + blockLength), n, r)
-                System.arraycopy(mixed, 0, blocks, offset, blockLength)
-                mixed.fill(0)
+            try {
+                for (i in 0 until p) {
+                    val offset = i * blockLength
+                    val mixed = romix(blocks.copyOfRange(offset, offset + blockLength), n, r)
+                    System.arraycopy(mixed, 0, blocks, offset, blockLength)
+                    mixed.fill(0)
+                }
+                return pbkdf2(passwordBytes, blocks, length)
+            } finally {
+                // Wiped on the failure path too: a refused or aborted derivation must not leave a
+                // full key schedule in the heap for the collector to find later.
+                blocks.fill(0)
             }
-            return pbkdf2(passwordBytes, blocks, length).also { blocks.fill(0) }
         } finally {
             passwordBytes.fill(0)
         }
@@ -65,13 +71,19 @@ object Scrypt {
         try {
             for (i in 0 until n) {
                 System.arraycopy(x, 0, scratch, i * blockLength, blockLength)
-                x = blockMix(x, r)
+                // Each intermediate block is wiped as soon as the next one replaces it; otherwise
+                // every generation of the key schedule would stay readable in the heap.
+                val next = blockMix(x, r)
+                x.fill(0)
+                x = next
             }
             for (i in 0 until n) {
                 val j = (readLongLe(x, (2 * r - 1) * BLOCK_BYTES) and (n - 1).toLong()).toInt()
                 val offset = j * blockLength
                 for (k in 0 until blockLength) x[k] = (x[k].toInt() xor scratch[offset + k].toInt()).toByte()
-                x = blockMix(x, r)
+                val next = blockMix(x, r)
+                x.fill(0)
+                x = next
             }
             return x
         } finally {
@@ -83,16 +95,21 @@ object Scrypt {
         val output = ByteArray(128 * r)
         var x = input.copyOfRange((2 * r - 1) * BLOCK_BYTES, 2 * r * BLOCK_BYTES)
         val mixed = ByteArray(BLOCK_BYTES)
-        for (i in 0 until 2 * r) {
-            for (k in 0 until BLOCK_BYTES) {
-                mixed[k] = (x[k].toInt() xor input[i * BLOCK_BYTES + k].toInt()).toByte()
+        try {
+            for (i in 0 until 2 * r) {
+                for (k in 0 until BLOCK_BYTES) {
+                    mixed[k] = (x[k].toInt() xor input[i * BLOCK_BYTES + k].toInt()).toByte()
+                }
+                salsa208(mixed)
+                System.arraycopy(mixed, 0, x, 0, BLOCK_BYTES)
+                val target = if (i % 2 == 0) (i / 2) * BLOCK_BYTES else (r + i / 2) * BLOCK_BYTES
+                System.arraycopy(x, 0, output, target, BLOCK_BYTES)
             }
-            salsa208(mixed)
-            System.arraycopy(mixed, 0, x, 0, BLOCK_BYTES)
-            val target = if (i % 2 == 0) (i / 2) * BLOCK_BYTES else (r + i / 2) * BLOCK_BYTES
-            System.arraycopy(x, 0, output, target, BLOCK_BYTES)
+            return output
+        } finally {
+            mixed.fill(0)
+            x.fill(0)
         }
-        return output
     }
 
     /** Salsa20/8 core over one 64-byte block, in place. */
@@ -134,6 +151,9 @@ object Scrypt {
             x[15] = x[15] xor rotl(x[14] + x[13], 18)
         }
         for (i in 0 until 16) writeIntLe(block, i * 4, x[i] + original[i])
+        // The Salsa state is key material in Int form; clear it like the byte buffers.
+        x.fill(0)
+        original.fill(0)
     }
 
     /**
