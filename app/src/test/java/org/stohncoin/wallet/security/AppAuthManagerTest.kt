@@ -298,6 +298,53 @@ class AppAuthManagerTest {
     }
 
     @Test
+    fun `a valid legacy PIN authenticates and migrates before the deadline`() {
+        store.edit()
+            .putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.legacySha256Hex("123456".toCharArray()))
+            .putBoolean(AppAuthManager.KEY_APP_LOCK_ENABLED, true)
+            .commit()
+
+        assertEquals(
+            AppAuthManager.PinVerdict.Success,
+            AppAuthManager.submitPin(store, "123456", NOW, NOW, "0.9", "1.0")
+        )
+
+        val upgraded = store.getString(AppAuthManager.KEY_UNLOCK_PIN, null)
+        assertFalse("the weak digest survived a successful unlock", PinHasher.isLegacy(upgraded))
+        assertTrue(PinHasher.verify("123456".toCharArray(), upgraded))
+    }
+
+    @Test
+    fun `an invalid legacy PIN never triggers migration`() {
+        store.edit().putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.legacySha256Hex("123456".toCharArray())).commit()
+
+        assertEquals(AppAuthManager.PinVerdict.Incorrect, AppAuthManager.submitPin(store, "999999", NOW, NOW, "0.9", "1.0"))
+
+        assertTrue(PinHasher.isLegacy(store.getString(AppAuthManager.KEY_UNLOCK_PIN, null)))
+    }
+
+    @Test
+    fun `after the deadline a legacy record is refused and reported as unset`() {
+        store.edit()
+            .putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.legacySha256Hex("123456".toCharArray()))
+            .putBoolean(AppAuthManager.KEY_APP_LOCK_ENABLED, true)
+            .commit()
+
+        // Reported as unset: the record no longer counts as a PIN.
+        assertFalse(AppAuthManager.hasPin(store, "99.0", "1.0"))
+
+        // Refused: no unlock and no migration.
+        assertEquals(
+            AppAuthManager.PinVerdict.Incorrect,
+            AppAuthManager.submitPin(store, "123456", NOW, NOW, "99.0", "1.0")
+        )
+        assertTrue(
+            "a refused legacy record must not be migrated",
+            PinHasher.isLegacy(store.getString(AppAuthManager.KEY_UNLOCK_PIN, null))
+        )
+    }
+
+    @Test
     fun `the re-lock grace defaults, is stored, and is clamped at both ends`() {
         assertEquals(AppAuthManager.DEFAULT_LOCK_GRACE_MILLIS, AppAuthManager.lockGraceMillis(store))
 

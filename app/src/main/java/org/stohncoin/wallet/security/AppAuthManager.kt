@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.core.content.edit
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import org.stohncoin.wallet.runtime.RuntimeManifest
 
 /**
  * App-lock state: PIN verifier, biometric preference and attempt throttling.
@@ -49,6 +50,35 @@ object AppAuthManager {
     // not check the length, so a PIN set by an older release still unlocks the app.
     const val MIN_PIN_LENGTH = 6
     const val MAX_PIN_LENGTH = 6
+
+    // The release after which an unsalted legacy PIN verifier is no longer accepted. Empty means
+    // "no deadline yet": every release keeps reading legacy records until this is set to a real
+    // version. Compared against [RuntimeManifest.APP_VERSION].
+    const val LEGACY_PIN_DEADLINE_VERSION = ""
+
+    /**
+     * Whether the running release is at or past the legacy-PIN deadline. A blank deadline disables
+     * the check entirely, so a normal build never refuses a legacy record.
+     */
+    fun isLegacyPinDeadlineReached(
+        currentVersion: String = RuntimeManifest.APP_VERSION,
+        deadlineVersion: String = LEGACY_PIN_DEADLINE_VERSION
+    ): Boolean {
+        if (deadlineVersion.isBlank()) return false
+        return compareVersions(currentVersion, deadlineVersion) >= 0
+    }
+
+    private fun compareVersions(a: String, b: String): Int {
+        val pa = a.split(".")
+        val pb = b.split(".")
+        val n = maxOf(pa.size, pb.size)
+        for (i in 0 until n) {
+            val x = pa.getOrElse(i) { "0" }.toIntOrNull() ?: 0
+            val y = pb.getOrElse(i) { "0" }.toIntOrNull() ?: 0
+            if (x != y) return x.compareTo(y)
+        }
+        return 0
+    }
 
     /**
      * How to say the PIN length in one phrase: "6" when the floor and ceiling agree, "4-6" when
@@ -183,8 +213,17 @@ object AppAuthManager {
     /** Fail closed: reported as present so nothing reads a broken store as "no lock configured". */
     fun hasPin(context: Context): Boolean = prefs(context)?.let { hasPin(it) } ?: true
 
-    internal fun hasPin(store: SharedPreferences): Boolean =
-        !store.getString(KEY_UNLOCK_PIN, null).isNullOrBlank()
+    internal fun hasPin(
+        store: SharedPreferences,
+        currentVersion: String = RuntimeManifest.APP_VERSION,
+        deadlineVersion: String = LEGACY_PIN_DEADLINE_VERSION
+    ): Boolean {
+        val stored = store.getString(KEY_UNLOCK_PIN, null)
+        if (stored.isNullOrBlank()) return false
+        // Past the deadline a legacy record counts as no PIN at all: the user sets a new one.
+        if (PinHasher.isLegacy(stored) && isLegacyPinDeadlineReached(currentVersion, deadlineVersion)) return false
+        return true
+    }
 
     /**
      * Verifies a PIN under the throttle policy and records the outcome.
@@ -199,7 +238,14 @@ object AppAuthManager {
         elapsedNow: Long = SystemClock.elapsedRealtime()
     ): PinVerdict = prefs(context)?.let { submitPin(it, pin, now, elapsedNow) } ?: PinVerdict.Unavailable
 
-    internal fun submitPin(store: SharedPreferences, pin: String, now: Long, elapsedNow: Long = now): PinVerdict {
+    internal fun submitPin(
+        store: SharedPreferences,
+        pin: String,
+        now: Long,
+        elapsedNow: Long = now,
+        currentVersion: String = RuntimeManifest.APP_VERSION,
+        deadlineVersion: String = LEGACY_PIN_DEADLINE_VERSION
+    ): PinVerdict {
         val persisted = PinThrottle.State(
             failures = store.getInt(KEY_FAILURES, 0),
             blockedUntilWall = store.getLong(KEY_BLOCKED_UNTIL, 0L),
@@ -221,6 +267,10 @@ object AppAuthManager {
             return PinVerdict.Blocked(PinThrottle.remainingMillis(state, now, elapsedNow))
         }
         val stored = store.getString(KEY_UNLOCK_PIN, null) ?: return PinVerdict.Incorrect
+        // Past the deadline a legacy record is refused and reported as unset: no unlock, no migration.
+        if (PinHasher.isLegacy(stored) && isLegacyPinDeadlineReached(currentVersion, deadlineVersion)) {
+            return PinVerdict.Incorrect
+        }
         val secret = pin.toCharArray()
         try {
             if (PinHasher.verify(secret, stored)) {
