@@ -60,6 +60,8 @@ object PinHasher {
     }
 
     /** True when the record is the old unsalted SHA-256 digest and must be upgraded. */
+    // Removed once LEGACY_PIN_DEADLINE_VERSION is set and that release ships: past the deadline
+    // AppAuthManager refuses a legacy record before verify() is ever called.
     fun isLegacy(stored: String?): Boolean =
         !stored.isNullOrBlank() && !stored.startsWith("$PREFIX\$")
 

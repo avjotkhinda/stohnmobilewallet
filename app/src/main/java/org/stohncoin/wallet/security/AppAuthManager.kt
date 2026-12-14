@@ -44,6 +44,7 @@ object AppAuthManager {
     internal const val KEY_ELAPSED_ANCHOR = "unlock_elapsed_anchor"
     internal const val KEY_ELAPSED_STALE = "unlock_elapsed_stale"
     internal const val KEY_LOCK_GRACE = "lock_grace_millis"
+    internal const val KEY_LEGACY_PIN_NOTICE_SHOWN = "legacy_pin_notice_shown"
 
     // A longer PIN is the cheapest strength a local lock can gain: the throttle caps guessing, but
     // a 4-digit PIN is only 10,000 values. The floor applies when a PIN is set; [submitPin] does
@@ -223,6 +224,27 @@ object AppAuthManager {
         // Past the deadline a legacy record counts as no PIN at all: the user sets a new one.
         if (PinHasher.isLegacy(stored) && isLegacyPinDeadlineReached(currentVersion, deadlineVersion)) return false
         return true
+    }
+
+    /** True when the stored verifier is the old unsalted SHA-256 digest. */
+    fun hasLegacyPin(context: Context): Boolean = prefs(context)?.let { hasLegacyPin(it) } ?: false
+
+    internal fun hasLegacyPin(store: SharedPreferences): Boolean =
+        PinHasher.isLegacy(store.getString(KEY_UNLOCK_PIN, null))
+
+    /** True once the one-time legacy notice has been shown. */
+    fun isLegacyPinNoticeShown(context: Context): Boolean =
+        prefs(context)?.let { isLegacyPinNoticeShown(it) } ?: false
+
+    internal fun isLegacyPinNoticeShown(store: SharedPreferences): Boolean =
+        store.getBoolean(KEY_LEGACY_PIN_NOTICE_SHOWN, false)
+
+    fun markLegacyPinNoticeShown(context: Context) {
+        prefs(context)?.let { markLegacyPinNoticeShown(it) }
+    }
+
+    internal fun markLegacyPinNoticeShown(store: SharedPreferences) {
+        store.edit { putBoolean(KEY_LEGACY_PIN_NOTICE_SHOWN, true) }
     }
 
     /**

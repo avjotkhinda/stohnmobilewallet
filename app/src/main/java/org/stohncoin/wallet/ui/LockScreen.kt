@@ -146,11 +146,18 @@ fun LockScreen(onUnlocked: () -> Unit) {
         error = error,
         blockedMillis = blockedMillis,
         onUnlock = {
+            // Capture whether this PIN is still on the legacy format before it is rewritten, so the
+            // one-time migration notice can be shown exactly once.
+            val wasLegacy = AppAuthManager.hasLegacyPin(context)
             when (val verdict = AppAuthManager.submitPin(context, pin)) {
                 is AppAuthManager.PinVerdict.Success -> {
                     pin = ""
                     error = null
                     blockedMillis = 0L
+                    if (wasLegacy && !AppAuthManager.isLegacyPinNoticeShown(context)) {
+                        toast(context, "Your PIN was upgraded to the new format.")
+                        AppAuthManager.markLegacyPinNoticeShown(context)
+                    }
                     onUnlocked()
                 }
                 is AppAuthManager.PinVerdict.Incorrect -> {
