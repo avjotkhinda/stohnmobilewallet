@@ -41,6 +41,10 @@ class RuntimeArtifactDigestsTest {
         require(bytes.size.toLong() == size) { "the replacement must have the same length" }
         file.writeBytes(bytes)
         check(file.setLastModified(modifiedAt)) { "the file system refused to restore the time" }
+        // The proof is only valid if the cache key really stayed the same. If the swap moved the
+        // size or the time, fail here instead of letting a cache miss look like reuse.
+        check(file.length() == size) { "the size changed; the cache key would not match" }
+        check(file.lastModified() == modifiedAt) { "the time was not restored; the cache key would not match" }
     }
 
     @Test
