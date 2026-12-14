@@ -175,6 +175,18 @@ class NodeControllerNetworkTest {
     }
 
     @Test
+    fun theAutomaticProbeTestsOnlyTheFirstSavedPeer() {
+        val node = node()
+        // The background probe must not cost one connect timeout per entry; the button tests all.
+        assertEquals("1.2.3.4", node.firstPeerForProbe("1.2.3.4, 5.6.7.8"))
+        assertEquals("node.example.org", node.firstPeerForProbe("node.example.org"))
+        // A value that no longer validates is still probed as typed, so the report can explain it.
+        assertEquals("node_bad.example:47218", node.firstPeerForProbe("node_bad.example:47218"))
+        assertNull(node.firstPeerForProbe("  "))
+        assertNull(node.firstPeerForProbe(null))
+    }
+
+    @Test
     fun restoreWalletFallsBackWhenSavedWalletMissing() {
         val node = node()
         val prefs = prefs(node)

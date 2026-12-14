@@ -378,10 +378,25 @@ class NodeController private constructor(context: Context) : SendGateway {
     }
 
     /**
+     * The one saved peer the automatic zero-peer probe tests.
+     *
+     * The field takes a list, and this probe runs in the background without the user asking, so it
+     * must not spend one connect timeout per entry: Node Status tests the whole list on demand. A
+     * value that no longer validates is still returned as typed, so the report can say why it
+     * fails instead of the probe having nothing to test.
+     */
+    internal fun firstPeerForProbe(raw: String?): String? =
+        TestnetPeer.peersOrEmpty(raw).firstOrNull() ?: raw?.trim()?.takeIf { it.isNotEmpty() }
+
+    /**
      * Probes the peers this run was given, once, when it has sat at zero peers long enough for that
      * to be the answer rather than a slow start. A node with no peer downloads nothing, and only a
      * probe can say whether that is DNS, a refused port, or an address that never answers — which
      * is the thing the user needs to know, whether or not they open Node Status.
+     *
+     * Only the first saved peer is tested here, so a list of eight cannot hold the background for
+     * eight timeouts; the bundled seeds are probed at the same time, so this stays about one
+     * connect timeout. The full list is what the button on Node Status tests.
      */
     private fun explainZeroPeersOnce(info: RuntimeBackend.NodeInfo) {
         if (info.peers > 0) {
@@ -394,7 +409,7 @@ class NodeController private constructor(context: Context) : SendGateway {
         if (peerProbeLogged || now - since < NO_PEER_PROBE_DELAY_MILLIS) return
         peerProbeLogged = true
         scope.launch {
-            val answer = runCatching { SeedConnectionSelfTest.probe(activeNetwork, peer()) }
+            val answer = runCatching { SeedConnectionSelfTest.probe(activeNetwork, firstPeerForProbe(peer())) }
             answer.onSuccess { result -> logDiagnostic("SeedSelfTest", SeedConnectionSelfTest.report(result)) }
                 .onFailure { failure -> logDiagnostic("SeedSelfTest", "automatic peer probe failed", failure) }
             // Shown on Node Status without the user pressing anything, so it is written to the state

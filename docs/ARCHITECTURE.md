@@ -168,6 +168,6 @@ Stohn Core's testnet chain parameters clear both its DNS seeds and fixed seeds, 
 - **Testnet** remains at 0 peers until a reachable testnet peer is entered this way, unless the
   signed manifest pins one (`testnet-peer`) — see **Publishing a peer in the signed manifest** above.
 
-A run that reports 0 peers is described as such rather than as progress: the node's message says it cannot download the chain until a peer connects. Half a minute into that state the controller runs the seed self-test by itself — the same probe **Test connection** runs — and shows its one-sentence answer inline on **Node Status**, so the screen explains DNS failures, refused ports and stale seeds without the user having to ask. The answer is dropped when a peer connects or the run ends.
+A run that reports 0 peers is described as such rather than as progress: the node's message says it cannot download the chain until a peer connects. Half a minute into that state the controller runs the seed self-test by itself — the same probe **Test connection** runs, but with only the first saved peer, so a list of eight cannot hold the background for eight connect timeouts — and shows its one-sentence answer inline on **Node Status**, so the screen explains DNS failures, refused ports and stale seeds without the user having to ask. The answer is dropped when a peer connects or the run ends.
 
 Connection and DNS failures are captured in **Settings → Node diagnostics** under the Core output section (`core_output.log`).
