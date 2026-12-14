@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import org.stohncoin.wallet.core.NodeController
+import org.stohncoin.wallet.core.SendGateway
 import org.stohncoin.wallet.core.SeedConnectionSelfTest
 import org.stohncoin.wallet.runtime.RuntimeBackend
 import org.stohncoin.wallet.wallet.Amounts
@@ -55,11 +56,63 @@ fun WalletManagerPage(balance: Long, info: WalletRpc.WalletInfoSnapshot?, onImpo
 
 
 @Composable
-fun ActivityPage(state: NodeController.State, txs: List<WalletRpc.WalletTransaction>, onTransaction: (WalletRpc.WalletTransaction) -> Unit) {
+fun ActivityPage(
+    state: NodeController.State,
+    txs: List<WalletRpc.WalletTransaction>,
+    onTransaction: (WalletRpc.WalletTransaction) -> Unit,
+    // The same seam the send screen uses: this screen also needs to know whether the pending
+    // record is damaged, and to clear it once the user has checked the payments here.
+    node: SendGateway,
+    onBusy: (Boolean) -> Unit = {},
+    onSend: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var filter by rememberSaveable { mutableStateOf("All") }
+    // True while the stored record of earlier payments cannot be read. Sending is blocked in that
+    // state, so the list offers the same way out the send screen does: check the payments here,
+    // then clear the damaged record, and only when the wallet answers once more.
+    var corrupt by remember { mutableStateOf(false) }
+    var showClearDamaged by remember { mutableStateOf(false) }
+    LaunchedEffect(node) {
+        corrupt = runCatching { node.isPendingSendsCorrupt() }.getOrDefault(false)
+    }
     val visible = txs.filter { filter == "All" || (filter == "Received" && it.amountSatoshis >= 0) || (filter == "Sent" && it.amountSatoshis < 0) }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 18.dp)) {
         item { Text("Transactions", fontSize = 25.sp, fontWeight = FontWeight.Bold); Text("${state.peers} peers connected to your node", color = DarkMuted, fontSize = 12.sp) }
+        if (corrupt) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(15.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF2A2410)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Danger)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Payment record damaged", color = Danger, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Text(
+                            "The record of an earlier payment cannot be read, so its outcome is unknown " +
+                                "and sending stays blocked. This is the list to check: if this payment went " +
+                                "out, it may not be shown while the record is damaged, so compare the " +
+                                "balance and the address before you clear it.",
+                            fontSize = 11.sp
+                        )
+                        Text(
+                            "Clearing keeps a copy of the damaged text under its own key and asks the wallet once more. If the wallet cannot answer, the record stays.",
+                            color = DarkMuted,
+                            fontSize = 10.sp
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = onSend) {
+                                Text("Open Send", color = Electric, fontSize = 12.sp)
+                            }
+                            TextButton(onClick = { showClearDamaged = true }) {
+                                Text("Clear the damaged record", color = Danger, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
         item {
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("All", "Received", "Sent").forEach { option ->
@@ -69,6 +122,53 @@ fun ActivityPage(state: NodeController.State, txs: List<WalletRpc.WalletTransact
         }
         if (visible.isEmpty()) item { EmptyCard(if (txs.isEmpty()) "No transactions yet" else "No ${filter.lowercase()} transactions") }
         items(visible, key = { it.txid + it.time }) { tx -> TransactionRow(tx) { onTransaction(tx) } }
+    }
+
+    // The same confirmation the send screen shows: the damaged text cannot be named, so the user
+    // confirms what clearing means, and the wallet is asked once more before the record goes.
+    if (showClearDamaged) {
+        AlertDialog(
+            onDismissRequest = { showClearDamaged = false },
+            title = { Text("Clear the damaged record?", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "The record of earlier payments cannot be read, so the app cannot tell you what it held. Its outcome may be unknown.",
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        "You are on Transactions, so check the payments below before you clear. Clearing unblocks sending, and a payment that already went out could pay twice if you send again without checking.",
+                        color = DarkMuted,
+                        fontSize = 10.sp
+                    )
+                    Text(
+                        "A copy of the damaged text is kept in app storage. The wallet is asked once more before the record goes.",
+                        color = DarkMuted,
+                        fontSize = 10.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            onBusy(true)
+                            val cleared = runCatching { node.discardCorruptPendingSends() }.getOrDefault(false)
+                            corrupt = runCatching { node.isPendingSendsCorrupt() }.getOrDefault(corrupt)
+                            onBusy(false)
+                            showClearDamaged = false
+                            Toast.makeText(
+                                context,
+                                if (cleared) "Damaged record cleared. Check Transactions before you send."
+                                else "Could not check the wallet. The record stays.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                ) { Text("Clear the record", color = Danger) }
+            },
+            dismissButton = { TextButton(onClick = { showClearDamaged = false }) { Text("Cancel") } }
+        )
     }
 }
 

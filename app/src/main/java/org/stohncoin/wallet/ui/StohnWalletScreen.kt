@@ -449,7 +449,12 @@ fun StohnWalletScreen(node: NodeController) {
                         "activity" -> ActivityPage(
                             state = state,
                             txs = transactions,
-                            onTransaction = { tx -> selectedTx = tx; route = "txdetail" }
+                            onTransaction = { tx -> selectedTx = tx; route = "txdetail" },
+                            node = node,
+                            onBusy = { busy = it },
+                            // The damaged-record notice on this screen also offers the way back to
+                            // the form it unblocks.
+                            onSend = { pendingSendAddress = ""; pendingSendInputs = emptyList(); route = "send" }
                         )
                         "txdetail" -> TransactionDetailPage(selectedTx)
                         "settings" -> SettingsPage(
