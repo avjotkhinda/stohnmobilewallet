@@ -68,9 +68,22 @@ fun LockScreen(onUnlocked: () -> Unit) {
         val executor = ContextCompat.getMainExecutor(context)
         // A CryptoObject needs a strong (Class 3) biometric; device credentials cannot carry one.
         val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG
-        if (BiometricManager.from(context).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) return
+        if (BiometricManager.from(context).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+            // Device credential alone cannot carry a CryptoObject, so it cannot gate access. Tell
+            // the user instead of failing silently.
+            if (BiometricManager.from(context).canAuthenticate(BiometricManager.Authenticators.DEVICE_CREDENTIAL) == BiometricManager.BIOMETRIC_SUCCESS) {
+                toast(context, "Biometric unlock requires a fingerprint or face unlock. Use your PIN.")
+            }
+            return
+        }
+        // Users who enabled biometric before the CryptoObject change have no token yet. Create one
+        // lazily so they are not locked out; if that fails, fall back to the PIN.
         val token = BiometricKey.readToken(context) ?: run {
-            error = "Biometric unlock is not set up"
+            if (BiometricKey.createToken(context)) BiometricKey.readToken(context) else null
+        } ?: run {
+            AppAuthManager.setBiometricEnabled(context, false)
+            BiometricKey.delete(context)
+            error = "Biometric unlock needs to be set up again"
             return
         }
         val key = BiometricKey.getOrCreateKey() ?: run {

@@ -30,7 +30,19 @@ object BiometricKey {
     fun getOrCreateKey(): SecretKey? {
         return try {
             val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            (ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey ?: generateKey()
+            val existing = (ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey
+            if (existing != null) {
+                // A key invalidated by a biometric change (or a stale key) must be replaced, not
+                // reused: init() throws KeyPermanentlyInvalidatedException in that case.
+                return try {
+                    Cipher.getInstance("AES/GCM/NoPadding").init(Cipher.ENCRYPT_MODE, existing)
+                    existing
+                } catch (e: Exception) {
+                    try { ks.deleteEntry(KEY_ALIAS) } catch (ignored: Exception) { }
+                    generateKey()
+                }
+            }
+            generateKey()
         } catch (e: Exception) {
             null
         }
