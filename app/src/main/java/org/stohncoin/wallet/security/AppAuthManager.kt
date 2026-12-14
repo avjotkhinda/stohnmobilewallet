@@ -44,8 +44,18 @@ object AppAuthManager {
     internal const val KEY_ELAPSED_STALE = "unlock_elapsed_stale"
     internal const val KEY_LOCK_GRACE = "lock_grace_millis"
 
-    const val MIN_PIN_LENGTH = 4
+    // A longer PIN is the cheapest strength a local lock can gain: the throttle caps guessing, but
+    // a 4-digit PIN is only 10,000 values. The floor applies when a PIN is set; [submitPin] does
+    // not check the length, so a PIN set by an older release still unlocks the app.
+    const val MIN_PIN_LENGTH = 6
     const val MAX_PIN_LENGTH = 6
+
+    /**
+     * How to say the PIN length in one phrase: "6" when the floor and ceiling agree, "4-6" when
+     * they do not. Never "6-6", which reads like a mistake rather than a rule.
+     */
+    fun pinLengthText(min: Int = MIN_PIN_LENGTH, max: Int = MAX_PIN_LENGTH): String =
+        if (min == max) "$min" else "$min-$max"
 
     /**
      * How long the app may stay in the background before a return requires unlocking again.

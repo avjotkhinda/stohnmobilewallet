@@ -32,7 +32,8 @@ tests about the throttle.
 ## Row 6 result: Android 11 emulator
 
 Run on 2026-12-12 with the debug APK built from `pr-14` (five free attempts, a 30 s first delay) and
-PIN `1234`, on an Android 11 `google_apis` image, API 30, x86_64. It covers the clock and uptime
+PIN `1234` (four digits, because the floor was four then), on an Android 11 `google_apis` image,
+API 30, x86_64. It covers the clock and uptime
 manipulation that a phone will not allow. Times are the device clock.
 
 | Step | Result |
@@ -72,18 +73,23 @@ boundaries.
 
 ## What each row proves, and the rule it supports
 
-1. **A wrong PIN is cheap for a user, not for an attacker.** A user types four to six digits and
+1. **A wrong PIN is cheap for a user, not for an attacker.** A user types six digits and
    can mistype. Free attempts therefore have to cover ordinary fumbling: two tries that miss a
    digit, a third after a screen protector, and a spare. Five is thin once a phone is used one
    handed; eight covers it without giving an attacker anything worth the delay that follows.
+   The six-digit floor applies when a PIN is set, not when it is checked: a four-digit PIN chosen
+   under an earlier release still unlocks the app, so an upgraded user keeps the weaker value
+   until they set a new one.
 2. **The first delay must be longer than the time a person needs to notice.** Thirty seconds is
    short enough to retry inside a single attempt at guessing by hand; one minute is not, and it is
    still short enough that a legitimate user does not think the app has frozen.
 3. **The cap is what bounds the attacker, not the free attempts.** Below the cap, each failure
    doubles. Once at the cap, the attacker is limited to one guess per cap period. Fifteen minutes
-   is a rate of about four guesses an hour, which a 4-digit PIN (10,000 values) reaches in months
-   of continuous work. One hour is a rate of one guess an hour, which pushes the same PIN past a
-   year and makes a 6-digit PIN out of reach. The cost is that a user who is genuinely blocked
+   is a rate of about 96 guesses a day, which a four-digit PIN (10,000 values) reaches in weeks
+   and a six-digit one (1,000,000 values) reaches only after about 14 years of guessing. One hour
+   is a rate of 24 guesses
+   a day, which pushes a four-digit PIN past half a year and keeps a six-digit one out of reach.
+   The cost is that a user who is genuinely blocked
    waits an hour, so the block has to be visible and the remaining time has to be shown - the lock
    screen already shows it, and row 4 checks that it survives process death.
 4. **The clock rules must hold at every cap value.** The block is measured on the monotonic clock
@@ -122,9 +128,9 @@ Do not record a result you did not see. One FAIL on any row means the values sta
 1. Install the build: `adb install -r app-debug.apk`. Write the model, the Android version and the
    RAM size beside the row number.
 2. Turn off automatic time (Settings → System → Date and time), so you can move the clock by hand.
-3. Set the PIN through Settings → Security → App Lock (PIN). Use `1234` and write it down.
+3. Set the PIN through Settings → Security → App Lock (PIN). Use `123456` and write it down.
 4. Note both clocks before the first attempt: `adb shell date` and `adb shell cat /proc/uptime`.
-5. Enter `9999` until the app blocks. For each attempt write down the attempt number and whether
+5. Enter `999999` until the app blocks. For each attempt write down the attempt number and whether
    the app said "Incorrect PIN" or "Too many attempts".
 6. Write down the first delay it shows. Pass: eight attempts free, the block starts on the ninth,
    and the delay is 60 s.

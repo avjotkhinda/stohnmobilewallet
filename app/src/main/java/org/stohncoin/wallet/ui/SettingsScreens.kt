@@ -429,7 +429,7 @@ fun SecurityPage(info: WalletRpc.WalletInfoSnapshot?, onBackup: () -> Unit, onCh
             onDismissRequest = { showPinDialog = false },
             confirmButton = {
                 Button(onClick = {
-                    if (pin.length >= 4 && pin == confirmPin) {
+                    if (pin.length in AppAuthManager.MIN_PIN_LENGTH..AppAuthManager.MAX_PIN_LENGTH && pin == confirmPin) {
                         AppAuthManager.setPin(context, pin)
                         hasPin = true
                         appLockEnabled = true
@@ -438,7 +438,11 @@ fun SecurityPage(info: WalletRpc.WalletInfoSnapshot?, onBackup: () -> Unit, onCh
                         pin = ""
                         confirmPin = ""
                     } else {
-                        Toast.makeText(context, "PINs must match and be at least 4 digits", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            context,
+                            "PINs must match and be ${AppAuthManager.pinLengthText()} digits",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                 }) { Text("Set PIN") }
             },
@@ -461,14 +465,14 @@ fun SecurityPage(info: WalletRpc.WalletInfoSnapshot?, onBackup: () -> Unit, onCh
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = pin,
-                        onValueChange = { if (it.length <= 6) pin = it },
-                        label = { Text("Enter PIN (4-6 digits)") },
+                        onValueChange = { if (it.length <= AppAuthManager.MAX_PIN_LENGTH) pin = it },
+                        label = { Text("Enter PIN (${AppAuthManager.pinLengthText()} digits)") },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword)
                     )
                     OutlinedTextField(
                         value = confirmPin,
-                        onValueChange = { if (it.length <= 6) confirmPin = it },
+                        onValueChange = { if (it.length <= AppAuthManager.MAX_PIN_LENGTH) confirmPin = it },
                         label = { Text("Confirm PIN") },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword)

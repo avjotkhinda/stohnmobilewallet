@@ -51,16 +51,16 @@ class AppAuthManagerStoreUnavailableTest {
 
     @Test
     fun `a PIN cannot be accepted, refused or throttled`() {
-        assertEquals(AppAuthManager.PinVerdict.Unavailable, AppAuthManager.submitPin(context, "1234"))
+        assertEquals(AppAuthManager.PinVerdict.Unavailable, AppAuthManager.submitPin(context, "123456"))
         // Repeated attempts stay unavailable: nothing is counted, so nothing can be blocked either.
         repeat(3) {
-            assertEquals(AppAuthManager.PinVerdict.Unavailable, AppAuthManager.submitPin(context, "9999"))
+            assertEquals(AppAuthManager.PinVerdict.Unavailable, AppAuthManager.submitPin(context, "999999"))
         }
     }
 
     @Test
     fun `mutations are dropped instead of invented`() {
-        AppAuthManager.setPin(context, "1234")
+        AppAuthManager.setPin(context, "123456")
         AppAuthManager.setLockGraceMillis(context, 60_000L)
         AppAuthManager.clearPin(context)
 

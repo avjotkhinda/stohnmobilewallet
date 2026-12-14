@@ -71,22 +71,22 @@ class LockScreenTest {
     }
 
     @Test
-    fun `Unlock stays disabled while the PIN is shorter than one`() {
-        render(pin = "123")
+    fun `Unlock stays disabled while the PIN is shorter than the minimum`() {
+        render(pin = "12345")
 
         compose.onNodeWithText("Unlock").assertIsNotEnabled()
     }
 
     @Test
     fun `Unlock is enabled once the PIN is long enough`() {
-        render(pin = "1234")
+        render(pin = "123456")
 
         compose.onNodeWithText("Unlock").assertIsEnabled()
     }
 
     @Test
     fun `pressing Unlock reports it`() {
-        render(pin = "1234")
+        render(pin = "123456")
 
         compose.onNodeWithText("Unlock").performClick()
 
@@ -95,14 +95,14 @@ class LockScreenTest {
 
     @Test
     fun `a rejected PIN is shown beside the field`() {
-        render(pin = "9999", error = "Incorrect PIN")
+        render(pin = "999999", error = "Incorrect PIN")
 
         compose.onNodeWithText("Incorrect PIN").assertIsDisplayed()
     }
 
     @Test
     fun `a block disables the entry and counts down in whole seconds`() {
-        render(pin = "1234", error = "Too many attempts", blockedMillis = 2_500L)
+        render(pin = "123456", error = "Too many attempts", blockedMillis = 2_500L)
 
         compose.onNodeWithText("Too many attempts").assertIsDisplayed()
         compose.onNodeWithText("Try again in 3s").assertIsDisplayed()

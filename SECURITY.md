@@ -137,11 +137,15 @@ home to. The supported responses are local:
   passphrase. The PIN protects local access only; it is not a wallet passphrase and it cannot
   recover funds.
 - **Lost or stolen device:** the throttle allows five free attempts and then caps an attacker at
-  one attempt per fifteen minutes. A 4-digit PIN therefore takes about 52 days on average and about
-  104 days at worst, and a 6-digit one is out of reach. The verifier itself lives in `EncryptedSharedPreferences` under an Android
+  one attempt per fifteen minutes, about 96 guesses a day. A six-digit PIN has 1,000,000 values, so
+  that rate needs about 14 years to find it on average and about 29 years at worst. The verifier
+  itself lives in `EncryptedSharedPreferences` under an Android
   Keystore key, so copying the preference file off a non-rooted device yields nothing usable.
   Re-importing the backup from a fresh install is the recovery path; consider the device's own
-  remote-wipe facility for the hardware.
+  remote-wipe facility for the hardware. A PIN set by an earlier release, when the app accepted
+  four digits, still unlocks the app: the six-digit floor applies when a PIN is set, never when it
+  is checked, so such a PIN keeps its weaker strength (about 52 days on average at this rate)
+  until the user sets a new one.
 - **Selling or recycling the device:** clear the app's data first. This removes the PIN verifier,
   the address book and the wallet files together, and nothing about the on-chain funds changes —
   they remain recoverable from the backup.
