@@ -50,6 +50,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.stohncoin.wallet.core.NodeController
@@ -483,13 +484,24 @@ internal fun CustomPeerDialogBody(network: RuntimeBackend.Network, state: Custom
                 state.checking = true
                 scope.launch {
                     try {
-                        // Every entry is tested: a list is only useful if the dead one is named.
-                        state.checkResult = peers.mapNotNull { entry ->
-                            TestnetPeer.address(entry, defaultPort)?.let { address ->
-                                val result = SeedConnectionSelfTest.probePeer(address.bareHost, address.port)
-                                "${address.formatted}: ${SeedConnectionSelfTest.reachability(result)}"
+                        // Every entry is probed at the same time: eight peers must cost one
+                        // timeout, not eight, and each line appears as soon as its probe answers.
+                        val lines = arrayOfNulls<String>(peers.size)
+                        coroutineScope {
+                            peers.forEachIndexed { index, entry ->
+                                launch {
+                                    val address = TestnetPeer.address(entry, defaultPort)
+                                    lines[index] = if (address == null) {
+                                        "$entry: not a valid address"
+                                    } else {
+                                        "${address.formatted}: " + SeedConnectionSelfTest.reachability(
+                                            SeedConnectionSelfTest.probePeer(address.bareHost, address.port)
+                                        )
+                                    }
+                                    state.checkResult = lines.filterNotNull().joinToString("\n")
+                                }
                             }
-                        }.joinToString("\n")
+                        }
                     } catch (t: Throwable) {
                         state.checkResult = "Reachability check failed: ${t.message ?: "unknown error"}"
                     } finally {
