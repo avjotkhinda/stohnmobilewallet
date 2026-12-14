@@ -221,6 +221,10 @@ The controls above describe what the source does, not what has been proven. The 
   and the bionic `stohncoind` build has not been produced, so PRoot remains the only live path.
 - A rooted or compromised device defeats the app lock at runtime; the PIN is a local access
   control, not a defence against a hostile OS.
+- Biometric unlock is a convenience over the PIN: the prompt does not gate a Keystore-backed key,
+  so a privileged attacker can bypass it (CodeQL alert #1, dismissed as won't fix). The PIN
+  verifier in EncryptedSharedPreferences under a Keystore key remains the access control; on a
+  compromised device the lock is defeated regardless.
 - See `docs/ROADMAP.md` for the full open-work list.
 
 ## Plaintext key export
