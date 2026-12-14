@@ -40,6 +40,9 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.delay
 import org.stohncoin.wallet.security.AppAuthManager
+import org.stohncoin.wallet.security.BiometricKey
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Gate shown on cold start and after the app returns from a background period longer than the
@@ -63,15 +66,43 @@ fun LockScreen(onUnlocked: () -> Unit) {
         if (!hasPin) return
         val activity = context as? FragmentActivity ?: return
         val executor = ContextCompat.getMainExecutor(context)
-        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
-            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        // A CryptoObject needs a strong (Class 3) biometric; device credentials cannot carry one.
+        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG
         if (BiometricManager.from(context).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) return
+        val token = BiometricKey.readToken(context) ?: run {
+            error = "Biometric unlock is not set up"
+            return
+        }
+        val key = BiometricKey.getOrCreateKey() ?: run {
+            error = "Biometric unlock is not set up"
+            return
+        }
+        val cipher = try {
+            Cipher.getInstance("AES/GCM/NoPadding").apply {
+                init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, token.first))
+            }
+        } catch (e: Exception) {
+            error = "Biometric unlock is not set up"
+            return
+        }
         val prompt = BiometricPrompt(activity, executor, object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                 super.onAuthenticationSucceeded(result)
-                blockedMillis = 0L
-                error = null
-                onUnlocked()
+                // Gate access on a successful decryption: a bypassed callback never reaches here
+                // with a usable result, and doFinal fails if the Keystore key was not authenticated.
+                val cryptoCipher = result.cryptoObject?.cipher
+                val ok = try {
+                    cryptoCipher != null && BiometricKey.decryptWith(cipher, context)
+                } catch (e: Exception) {
+                    false
+                }
+                if (ok) {
+                    blockedMillis = 0L
+                    error = null
+                    onUnlocked()
+                } else {
+                    error = "Biometric authentication failed"
+                }
             }
 
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
@@ -87,7 +118,8 @@ fun LockScreen(onUnlocked: () -> Unit) {
                 .setTitle("Unlock Stohn Wallet")
                 .setSubtitle("Authenticate to access your wallet")
                 .setAllowedAuthenticators(authenticators)
-                .build()
+                .build(),
+            BiometricPrompt.CryptoObject(cipher)
         )
     }
 
