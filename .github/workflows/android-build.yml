@@ -233,11 +233,12 @@ jobs:
     # the token needs actions: read; without this it inherits the repository default and the check
     # fails on scope instead of on a missing commit. Artifact upload uses the runner's own runtime
     # token, so it does not need actions: write here.
-    # contents: write is for the last step only, which commits the release record back to main
-    # with the runner's GITHUB_TOKEN. Pushes made with that token do not trigger another workflow
-    # run, so that commit cannot loop back into this job.
+    # The record commit is not pushed with the runner's own token: a branch pushed with
+    # GITHUB_TOKEN, and a pull request opened with it, start no workflow run, so the required
+    # checks would never report on the pull request and it could never merge. The last step
+    # authenticates as STOHN_RELEASE_RECORD_TOKEN instead, so this job needs no write scope.
     permissions:
-      contents: write
+      contents: read
       actions: read
     outputs:
       signed: ${{ steps.signing.outputs.configured }}
@@ -254,10 +255,10 @@ jobs:
         with:
           cache-provider: basic
 
-      # The record commit at the end of this job is pushed straight to main, and main requires
-      # signed commits, so the commit is signed with an SSH key held in a repository secret. The
-      # step is skippable: without a key the job still builds, and the check below decides whether
-      # an unsigned record commit can land on this repository today.
+      # main requires signed commits, and the release record is committed on the runner, so the
+      # commit is signed with an SSH key held in a repository secret. The step is skippable: without
+      # a key the job still builds, and the check below decides whether an unsigned record commit
+      # could pass its pull request on this repository today.
       - name: Configure commit signing for the release record
         id: commit_signing
         env:
@@ -282,14 +283,20 @@ jobs:
           git config gpg.ssh.allowedSignersFile "$RUNNER_TEMP/allowed-signers"
           echo "configured=true" >> "$GITHUB_OUTPUT"
 
-      # Fails before the build rather than after it: a push that the branch protection rule will
-      # refuse is not worth ten minutes of building. It only knows what it can read, so an
-      # unreadable setting is a warning and GitHub's answer to the push stays the authority.
+      # Fails before the build rather than after it: a record commit that main would refuse is not
+      # worth ten minutes of building. It only knows what it can read, so an unreadable setting is
+      # a warning and GitHub's answer to the pull request stays the authority.
       - name: Check main accepts the release record commit
         env:
           GH_TOKEN: ${{ github.token }}
           SIGNING_CONFIGURED: ${{ steps.commit_signing.outputs.configured }}
-        run: bash tools/verify-repository-controls.sh --push --signed "${SIGNING_CONFIGURED:-false}"
+          RECORD_TOKEN_CONFIGURED: ${{ secrets.STOHN_RELEASE_RECORD_TOKEN != '' }}
+        run: |
+          if [ "${RECORD_TOKEN_CONFIGURED:-false}" != "true" ]; then
+            echo "::error title=Release record token missing::No STOHN_RELEASE_RECORD_TOKEN is set, so the release record could be built but never offered for review. Set it to a token with contents: write and pull requests: write on this repository. A branch pushed with the runner's own GITHUB_TOKEN starts no workflow run, so the required checks would never report on the pull request."
+            exit 1
+          fi
+          bash tools/verify-repository-controls.sh --record --signed "${SIGNING_CONFIGURED:-false}"
 
       # The APK is only valid with the runtime payload: assembleRelease fails the
       # verify step below unless these four libraries are packaged into lib/arm64-v8a.
@@ -433,18 +440,21 @@ jobs:
             runtime/release-history.json
           if-no-files-found: error
 
-      # The emitted baseline is the only record of this release: the next push compares the committed
-      # runtime/release-baseline.json against this run's artifact, so a record left uncommitted fails
-      # the next run. Commit it here, on the runner, so recording a release is not a manual step.
-      - name: Commit the emitted release record
+      # The emitted baseline is the only record of this release: the next release compares the
+      # committed runtime/release-baseline.json against this run's artifact, so a record left
+      # uncommitted fails the next run. main takes reviewed, signed commits only, so the record is
+      # committed on a branch and offered as a pull request: the three required checks run on it
+      # like on any other change, and a maintainer decides the merge.
+      - name: Offer the emitted release record as a pull request
         if: steps.signing.outputs.configured == 'true'
         env:
           SIGNING_CONFIGURED: ${{ steps.commit_signing.outputs.configured }}
           SIGNING_NAME: ${{ vars.STOHN_COMMIT_SIGNING_NAME }}
           SIGNING_EMAIL: ${{ vars.STOHN_COMMIT_SIGNING_EMAIL }}
+          RECORD_TOKEN: ${{ secrets.STOHN_RELEASE_RECORD_TOKEN }}
         run: |
           set -euo pipefail
-          # --emit writes the record beside the APK; runtime/ is the committed copy the next push
+          # --emit writes the record beside the APK; runtime/ is the committed copy the next release
           # compares against this run's artifact, so copy it in before committing.
           cp app/build/outputs/apk/release/release-baseline.json runtime/release-baseline.json
           git add runtime/release-baseline.json runtime/release-history.json
@@ -452,45 +462,65 @@ jobs:
             echo "the committed record already describes this release; nothing to commit"
             exit 0
           fi
+          if [ "${SIGNING_CONFIGURED:-false}" != "true" ]; then
+            echo "::error title=Release record cannot be signed::No STOHN_COMMIT_SIGNING_KEY is set. main requires signatures GitHub can verify, so a pull request carrying an unsigned record could never merge. Set the secret to sign it."
+            exit 1
+          fi
+          if [ -z "${RECORD_TOKEN:-}" ]; then
+            echo "::error title=Release record cannot be offered::No STOHN_RELEASE_RECORD_TOKEN is set. main only accepts pull requests, and a branch pushed with the runner's own GITHUB_TOKEN starts no workflow run, so the required checks would never report and the pull request could never merge. Set the secret to a token with contents: write and pull requests: write on this repository."
+            exit 1
+          fi
           version_name=$(sed -n 's/.*"versionName": "\([^"]*\)".*/\1/p' runtime/release-baseline.json | head -1)
           version_code=$(sed -n 's/.*"versionCode": \([0-9]*\).*/\1/p' runtime/release-baseline.json | head -1)
           record="${version_name} (${version_code})"
-          # Signed commits are checked against the committer email, so a signing key need not
-          # carry the bot identity: set the two variables to the key owner's verified name and
-          # address and the record commit is verified, not merely signed.
+          branch="release-record/${version_name}"
+          # Signed commits are checked against the committer email, so a signing key need not carry
+          # the bot identity: set the two variables to the key owner's verified name and address and
+          # the record commit is verified, not merely signed.
           git config user.name "${SIGNING_NAME:-github-actions[bot]}"
           git config user.email "${SIGNING_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}"
-          sign=()
-          if [ "${SIGNING_CONFIGURED:-false}" = "true" ]; then
-            sign=(-S)
-          fi
-          git commit "${sign[@]}" \
+          git commit -S \
             -m "Record the ${record} release baseline" \
-            -m "The release job emitted runtime/release-baseline.json and appended the same release to runtime/release-history.json, and the next push compares that committed copy against this run's artifact, so a record left uncommitted fails the next run." \
+            -m "The release job emitted runtime/release-baseline.json and appended the same release to runtime/release-history.json, and the next release compares that committed copy against this run's artifact, so a record left uncommitted fails the next run." \
             -m "🤖 Generated with Codebuff" \
             -m "Co-Authored-By: Codebuff <noreply@codebuff.com>"
           # A signing key that is present but does not verify would push a commit GitHub marks
-          # unverified, which a main that requires signatures refuses. Catch it here, where the
-          # message names the key, rather than as a rejected push.
-          if [ "${SIGNING_CONFIGURED:-false}" = "true" ]; then
-            git verify-commit HEAD
-            echo "the release record commit is signed and its signature verifies"
+          # unverified, which main refuses. Catch it here, where the message names the key.
+          git verify-commit HEAD
+          echo "the release record commit is signed and its signature verifies"
+          # Offered with the token, not with GITHUB_TOKEN: a branch pushed with the runner's own
+          # token starts no workflow run, and no required check would ever appear on the pull
+          # request. Clearing the checkout's auth header is what lets this token be used.
+          git config --unset-all http.https://github.com/.extraheader || true
+          export GH_TOKEN="$RECORD_TOKEN"
+          gh auth setup-git
+          git push --force-with-lease origin "HEAD:refs/heads/${branch}"
+          body="$(mktemp)"
+          {
+            echo "The release job emitted \`runtime/release-baseline.json\` and appended the same release to \`runtime/release-history.json\`."
+            echo
+            echo "The record commit is signed. main requires \`build\`, \`release-smoke\` and \`Verification metadata is minimal and complete\` before a merge."
+            echo
+            echo "Run: ${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          } > "$body"
+          pr_url="$(gh pr list --head "$branch" --base main --state open --json url --jq '.[0].url // empty')"
+          if [ -n "$pr_url" ]; then
+            gh pr comment "$pr_url" --body-file "$body" >/dev/null || true
+            echo "the pull request for ${record} already exists: $pr_url"
           else
-            echo "::warning title=Release record commit is unsigned::No STOHN_COMMIT_SIGNING_KEY is set. The push fails on a main that requires signed commits; set the secret to sign it."
+            pr_url="$(gh pr create --base main --head "$branch" \
+              --title "Record the ${record} release baseline" --body-file "$body")"
+            echo "opened the pull request for ${record}: $pr_url"
           fi
-          for attempt in 1 2 3; do
-            if git push origin HEAD:main; then
-              exit 0
-            fi
-            git fetch origin main
-            if ! git rebase origin/main; then
-              git rebase --abort || true
-              echo "::error title=Release record not committed::main moved while this release ran and the record could not be rebased onto it; copy runtime/release-baseline.json out of this run's artifact and commit it by hand."
-              exit 1
-            fi
-          done
-          echo "::error title=Release record not committed::the emitted baseline could not be pushed to main after 3 attempts"
-          exit 1
+          {
+            echo "## Release record"
+            echo
+            echo "The record for ${record} is offered as a pull request, not pushed to main:"
+            echo
+            echo "- PR: $pr_url"
+            echo "- It merges after the three required checks pass and a review approves it."
+            echo "- \`scripts/verify-baseline-committed.sh\` fails the next release until it merges."
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
       - name: Remove the release signing key
         if: always()

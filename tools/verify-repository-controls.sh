@@ -16,13 +16,15 @@ set -euo pipefail
 # to use rulesets now; the report says which one answered.
 #
 # usage: verify-repository-controls.sh [--repo owner/name] [--branch main]
-#                                     [--push --signed true|false]
+#                                     [--record --signed true|false]
 #
-# --push is the narrower question the release job asks before it builds anything: it commits the
-# release record straight to `main` with `git push`, so it needs to know whether such a push can
-# land at all. It fails when `main` requires signatures the job cannot produce, or requires a pull
-# request the job cannot open. When the settings cannot be read it says so and lets the push decide,
-# because GitHub's refusal is the authority and this is only an early warning.
+# --record is the narrower question the release job asks before it builds anything: it commits the
+# release record on a branch and offers it as a pull request, so it needs to know whether such a
+# commit can pass the pull request at all. It fails when `main` requires signatures the job cannot
+# produce, which would leave an unsigned commit that no review can merge. A pull request
+# requirement is what the job now works with rather than against, so it is reported, not failed.
+# When the settings cannot be read it says so and lets GitHub decide, because the pull request's own
+# checks are the authority and this is only an early warning.
 #
 # A 401 or 403 is reported as could-not-check rather than as passing. The read is tried without
 # authentication first, then with GH_TOKEN, because the protection endpoint refuses an anonymous
@@ -38,7 +40,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --repo) repo=${2:?--repo needs owner/name}; shift 2 ;;
     --branch) branch=${2:?--branch needs a name}; shift 2 ;;
-    --push) mode="push"; shift ;;
+    --record) mode="record"; shift ;;
     --signed) signed=${2:?--signed needs true or false}; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -189,38 +191,32 @@ has_bypass = any(allowances.get(kind) for kind in ("apps", "users", "teams")) or
 requires_review = (bool(has_protection and flat(protection, "required_pull_request_reviews"))
                    or "pull_request" in rules) and not has_bypass
 
-if mode == "push":
+if mode == "record":
     if protection_status not in ("200", "404") and ruleset_status != "200":
-        # Not a gate: the push itself is. A refused push fails the job with GitHub's own message,
-        # and a pre-check that stopped the release on an unreadable setting would be worse.
-        print(f"RELEASE RECORD PUSH: COULD NOT CHECK: the protection settings of {repo}@{branch} "
+        # Not a gate: the pull request's checks are. A record commit that cannot merge fails on its
+        # own pull request with GitHub's message, and a pre-check that stopped the release on an
+        # unreadable setting would be worse.
+        print(f"RELEASE RECORD PR: COULD NOT CHECK: the protection settings of {repo}@{branch} "
               f"could not be read (HTTP {protection_status} for the branch, {ruleset_status} for "
-              "the rulesets); GitHub's answer to the push will decide.")
+              "the rulesets); the pull request's own checks will decide.")
         sys.exit(0)
     problems = []
     if requires_signature and not signed_configured:
         problems.append(
             f"{branch} requires signed commits and this job has no signing key, so its record "
-            "commit would be refused after the build.\n"
+            "commit would fail the pull request it opened and could never merge.\n"
             "  Set STOHN_COMMIT_SIGNING_KEY to an OpenSSH private key whose public half is on the "
-            "account that pushes, or add a bypass for this workflow in the ruleset."
-        )
-    if requires_review:
-        problems.append(
-            f"{branch} requires a pull request before merge, and this job pushes the record "
-            "directly with `git push`.\n"
-            "  Add the release workflow as a bypass actor on the ruleset, or commit the record by "
-            "hand from the run's artifact and drop the push step."
+            "account the record commit is attributed to."
         )
     if problems:
-        print(f"RELEASE RECORD PUSH: FAIL: the release record cannot be committed to {branch}:",
+        print(f"RELEASE RECORD PR: FAIL: the release record cannot pass a pull request into {branch}:",
               file=sys.stderr)
         for problem in problems:
             print(f"  {problem}", file=sys.stderr)
         sys.exit(1)
-    print(f"RELEASE RECORD PUSH: PASS: {branch} accepts the release job's record commit "
+    print(f"RELEASE RECORD PR: PASS: a signed record commit can pass a pull request into {branch} "
           f"(signed commits required: {str(requires_signature).lower()}, signing key present: "
-          f"{str(signed_configured).lower()}, review bypass: {str(has_bypass).lower()})")
+          f"{str(signed_configured).lower()}, review required: {str(requires_review).lower()})")
     sys.exit(0)
 
 # --- F-10: branch protection ----------------------------------------------------------------

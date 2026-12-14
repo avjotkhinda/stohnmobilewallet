@@ -20,9 +20,12 @@ hand, and `tools/verify-repository-controls.sh` is how we find out whether they 
 - `.github/CODEOWNERS` names the paths where a mistake costs most — the runtime pins, the app lock,
   the wallet and backup code, the release pipeline, the check scripts and the dependency pins — so
   "Require review from Code Owners" has something to act on.
-- The `release` job signs the release-record commit it pushes to `main` when
-  `STOHN_COMMIT_SIGNING_KEY` is set, verifies the signature before pushing, and asks
-  `tools/verify-repository-controls.sh --push` before the build whether such a push can land at all.
+- The `release` job signs the release-record commit it commits on the runner when
+  `STOHN_COMMIT_SIGNING_KEY` is set, verifies the signature, pushes it to a `release-record/<version>`
+  branch and opens a pull request for it, so the record arrives by the same reviewed, checked route
+  as any other change. Before the build it asks `tools/verify-repository-controls.sh --record`
+  whether such a commit can pass a pull request at all, and fails early with the missing setting in
+  the message.
 
 What none of that can do is change a setting. The list below is the remainder.
 
@@ -97,8 +100,8 @@ and `gh api repos/{owner}/{repo}/commits/{sha} --jq .commit.verification.verifie
 
 ### 5. Create the release-bot signing key
 
-The `release` job pushes the release record to `main` with `git push`. Once signatures are required,
-that commit has to be signed too, and no human is present to sign it. Make one key for it:
+The `release` job commits the release record on the runner. Once signatures are required, that
+commit has to be signed too, and no human is present to sign it. Make one key for it:
 
 ```sh
 ssh-keygen -t ed25519 -C "stohn release record" -f stohn-release-commit-signing -N ''
@@ -116,20 +119,22 @@ ssh-keygen -t ed25519 -C "stohn release record" -f stohn-release-commit-signing 
   Losing it does not lose the app identity; it only means the record commit cannot be signed until a
   new key is registered.
 
-### 6. Decide how the release record reaches `main`
+### 6. Give the release job a token that opens the record pull request
 
-`git push` from the release job is a direct push. With "Require a pull request before merging" on,
-GitHub refuses it, and the release would fail after the build. Pick one:
+The release job pushes the record commit to a `release-record/<version>` branch and opens a pull
+request from it, so the record takes the same route as every other change: the three required checks,
+then a review, then a merge. Keep the ruleset free of bypasses — a bypass would let the record skip
+that route and make `tools/verify-repository-controls.sh` report the bypass as a finding.
 
-- **Bypass (recommended for this repository).** On the ruleset, add a bypass for the release
-  workflow's identity — the GitHub Actions app, or the specific workflow — and keep people out of
-  the bypass list. A bypassed push still has to carry a signature, so step 5 is still needed.
-- **No bypass.** Then commit the record by hand: download `release-baseline.json` and
-  `release-history.json` from the run's artifact, commit them on a branch, open a pull request, get
-  it reviewed and merge it. `scripts/verify-baseline-committed.sh` fails the next release until this
-  is done, which is the check working as intended.
+That needs one more secret, `STOHN_RELEASE_RECORD_TOKEN`, set to a fine-grained token with
+**Contents: read and write** and **Pull requests: read and write** on this repository. The runner's
+own `GITHUB_TOKEN` cannot be used instead: a branch pushed with it, and a pull request opened with
+it, start no workflow run, so `build`, `release-smoke` and `Verification metadata is minimal and
+complete` would never report and the pull request could never merge.
 
-The release job asks the API before building and fails early with this exact choice in the message.
+Until this merge happens, `scripts/verify-baseline-committed.sh` fails the next release, which is the
+check working as intended. Nothing merges the pull request automatically: with "Require approvals: 1"
+on, a second person has to approve it, which is the point of F-10.
 
 ### 7. Require actions to be pinned (adjacent, and worth doing at the same time)
 
@@ -151,5 +156,5 @@ page is closed.
 
 Two things it cannot see: whether the one approving review comes from a different person (GitHub
 does not let an author approve their own pull request, so the review requirement covers it), and
-whether a bypass actor is the release workflow rather than a person. It warns about any bypass actor
-it finds, and the choice in step 6 is a human decision.
+whether the release job's token is still valid. It reports any bypass actor it finds as a finding,
+so the release record cannot quietly skip the review it is supposed to get.
