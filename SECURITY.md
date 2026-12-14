@@ -262,6 +262,10 @@ branch. Neither can be turned on by a commit, so both are listed here rather tha
   before the push, and the job asks the API before building whether the push can land at all. A
   main that requires pull requests blocks that push, and the job says so rather than failing after
   the build.
+- **Code scanning.** `.github/workflows/codeql.yml` runs CodeQL weekly (Tuesdays), on every push to
+  `main`, on every pull request to `main`, and on demand. It builds the Android app and uploads the
+  results; findings do not fail the run, they are recorded in the repository's **Security** tab,
+  which is where a new one is read.
 
 `docs/REPOSITORY_CONTROLS.md` lists the exact settings a maintainer has to change, the three status
 checks to require, and the key-registration steps. Until those settings are on, the weekly check is
