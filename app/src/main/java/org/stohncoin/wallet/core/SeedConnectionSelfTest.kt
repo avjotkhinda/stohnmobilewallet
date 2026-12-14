@@ -65,16 +65,21 @@ object SeedConnectionSelfTest {
         if (network == RuntimeBackend.Network.MAINNET) {
             MAINNET_FIXED_SEEDS.forEach { list += Target(it, port, "bundled fixed seed") }
         }
-        val custom = parsePeer(customPeer, port)
+        // The saved field takes a list, so every entry is probed. A value that no longer validates
+        // is still probed as typed, because the report has to say why it fails rather than drop it.
+        val saved = TestnetPeer.peersOrEmpty(customPeer)
+        val customEntries = saved.ifEmpty {
+            listOfNotNull(customPeer?.trim()?.takeIf { it.isNotEmpty() })
+        }
         // Core dials the app's fixed peer unless a saved custom peer replaces it, so a node stuck
         // at 0 peers has to test that address too; a saved peer already took its place.
-        if (custom == null) {
+        if (customEntries.isEmpty()) {
             RuntimeBackend.fixedPeer(network)?.let { fixed ->
                 parsePeer(fixed, port)?.let { (host, peerPort) -> list += Target(host, peerPort, FIXED_PEER_LABEL) }
             }
         }
-        custom?.let { (host, peerPort) ->
-            list += Target(host, peerPort, CUSTOM_PEER_LABEL)
+        customEntries.forEach { entry ->
+            parsePeer(entry, port)?.let { (host, peerPort) -> list += Target(host, peerPort, CUSTOM_PEER_LABEL) }
         }
         return list
     }

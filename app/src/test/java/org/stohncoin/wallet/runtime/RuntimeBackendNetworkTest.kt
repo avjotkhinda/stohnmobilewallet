@@ -63,6 +63,18 @@ class RuntimeBackendNetworkTest {
     }
 
     @Test
+    fun everySavedPeerInTheListIsDialled() {
+        val args = RuntimeBackend.networkArguments(
+            RuntimeBackend.Network.MAINNET,
+            peer = "198.51.100.7, node.example.org:37218"
+        )
+        assertEquals(
+            mainnetBootstrap + listOf("-addnode=198.51.100.7", "-addnode=node.example.org:37218"),
+            args
+        )
+    }
+
+    @Test
     fun testnetGetsItsOwnPinnedPeersAfterTheTestnetFlag() {
         val args = RuntimeBackend.networkArguments(
             RuntimeBackend.Network.TESTNET,

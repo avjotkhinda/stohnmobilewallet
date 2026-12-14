@@ -179,7 +179,9 @@ interface RuntimeBackend {
             val dialled = LinkedHashSet<String>()
             fixedPeer(network)?.let(dialled::add)
             if (network == Network.MAINNET) BUNDLED_MAINNET_SEEDS.forEach(dialled::add)
-            TestnetPeer.normalizedOrNull(peer)?.let(dialled::add)
+            // The saved field takes a comma-separated list, so every entry is dialled: one host
+            // would pin the sync behind it exactly like the single fixed peer did.
+            TestnetPeer.peersOrEmpty(peer).forEach(dialled::add)
             // A manifest entry that no longer validates is skipped, never fatal: the rest of the
             // list still starts the node, exactly like a saved peer from older rules.
             pinnedPeers.mapNotNull(TestnetPeer::normalizedOrNull).forEach(dialled::add)
@@ -193,8 +195,11 @@ interface RuntimeBackend {
          */
         fun peerArgumentWarning(network: Network, peer: String?): String? {
             if (peer == null || peer.isBlank()) return null
-            if (TestnetPeer.normalizedOrNull(peer) != null) return null
-            return "Skipping saved ${network.label} peer that is no longer valid: $peer"
+            // The field takes a list, so only the entries that fail are named: the rest are still
+            // dialled, and a warning that quoted the whole field would hide which one to fix.
+            val invalid = TestnetPeer.entries(peer).filter { TestnetPeer.normalizedOrNull(it) == null }
+            if (invalid.isEmpty()) return null
+            return "Skipping saved ${network.label} peer that is no longer valid: ${invalid.joinToString(", ")}"
         }
 
         /**

@@ -63,6 +63,34 @@ class TestnetPeerTest {
     }
 
     @Test
+    fun aCommaSeparatedListIsValidatedEntryByEntry() {
+        assertEquals(
+            listOf("1.2.3.4:37218", "node.example.org"),
+            TestnetPeer.normalizeList(" 1.2.3.4:37218 , node.example.org ")
+        )
+        assertEquals(listOf("1.2.3.4"), TestnetPeer.normalizeList("1.2.3.4,1.2.3.4"))
+        assertEquals(emptyList<String>(), TestnetPeer.normalizeList("  "))
+    }
+
+    @Test
+    fun aBadEntryInAListIsNamedAndTheRestAreStillDialled() {
+        val failure = runCatching { TestnetPeer.normalizeList("1.2.3.4, node_bad.example") }.exceptionOrNull()
+        assertTrue("a bad entry must be refused", failure is IllegalArgumentException)
+        assertTrue(
+            "the message must name the entry to fix: ${failure?.message}",
+            failure?.message.orEmpty().contains("node_bad.example")
+        )
+        assertEquals(listOf("1.2.3.4"), TestnetPeer.peersOrEmpty("1.2.3.4, node_bad.example"))
+    }
+
+    @Test
+    fun aListIsCappedAtTheMaximum() {
+        val many = (1..TestnetPeer.MAX_PEERS + 1).joinToString(",") { "10.0.0.$it" }
+        assertTrue(runCatching { TestnetPeer.normalizeList(many) }.isFailure)
+        assertEquals(TestnetPeer.MAX_PEERS, TestnetPeer.peersOrEmpty(many).size)
+    }
+
+    @Test
     fun malformedHostsAreRejected() {
         for (bad in listOf("-node.example", "node-.example", "node..example", "1.2.3.256", "12345")) {
             var failed = false

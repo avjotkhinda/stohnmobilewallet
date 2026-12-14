@@ -851,9 +851,11 @@ class NodeController private constructor(context: Context) : SendGateway {
     suspend fun setMainnetPeer(raw: String?) = setPeer(KEY_MAINNET_PEER, raw, RuntimeBackend.Network.MAINNET)
 
     private suspend fun setPeer(key: String, raw: String?, network: RuntimeBackend.Network) = withContext(Dispatchers.IO) {
-        val peer = TestnetPeer.normalize(raw)
+        // A comma-separated list is stored in its validated, de-duplicated form, so what the field
+        // shows next time is exactly what Core is told to dial.
+        val peers = TestnetPeer.normalizeList(raw)
         prefs.edit(commit = true) {
-            if (peer == null) remove(key) else putString(key, peer)
+            if (peers.isEmpty()) remove(key) else putString(key, peers.joinToString(","))
         }
         if (activeNetwork == network && (_state.value.isRunning || _state.value.status == Status.STOPPING)) {
             stopCoreInPlace("Applying ${network.label} peer…")

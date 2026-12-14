@@ -18,6 +18,47 @@ object TestnetPeer {
         val bareHost: String get() = host.removeSurrounding("[", "]")
     }
 
+    /** The most peers one saved field may carry. */
+    const val MAX_PEERS = 8
+
+    /**
+     * The entries of a saved value: comma- or whitespace-separated, blanks dropped, order kept.
+     * A single address is one entry, so a value saved before this field took a list still reads.
+     */
+    fun entries(raw: String?): List<String> =
+        raw.orEmpty().split(',', ' ', '\t', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+
+    /**
+     * Every peer in [raw], validated and de-duplicated, in the order typed. Throws
+     * [IllegalArgumentException] naming the entry that is not a peer, so the dialog can say which
+     * one to fix instead of rejecting the whole field.
+     */
+    fun normalizeList(raw: String?): List<String> {
+        val entries = entries(raw)
+        require(entries.size <= MAX_PEERS) { "Enter at most $MAX_PEERS peers" }
+        val seen = LinkedHashSet<String>()
+        entries.forEach { entry ->
+            val normalized = try {
+                normalize(entry)
+            } catch (e: IllegalArgumentException) {
+                // One entry keeps the plain message the dialog has always shown; with several the
+                // entry is named, because "Peer host is invalid" alone does not say which one.
+                throw IllegalArgumentException(
+                    if (entries.size == 1) e.message ?: "Invalid peer" else "${e.message}: $entry"
+                )
+            }
+            normalized?.let(seen::add)
+        }
+        return seen.toList()
+    }
+
+    /**
+     * [normalizeList] for the launch path: an entry that no longer validates is dropped, never
+     * fatal, and the rest are still dialled.
+     */
+    fun peersOrEmpty(raw: String?): List<String> =
+        entries(raw).mapNotNull { normalizedOrNull(it) }.distinct().take(MAX_PEERS)
+
     fun normalize(raw: String?): String? {
         val value = raw?.trim().orEmpty()
         if (value.isEmpty()) return null

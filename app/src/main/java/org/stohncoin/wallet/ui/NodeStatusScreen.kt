@@ -399,14 +399,15 @@ internal class CustomPeerDialogState(current: String?) {
 }
 
 /** Validates what was typed and saves it, or reports why it cannot be saved. */
-internal fun CustomPeerDialogState.save(network: RuntimeBackend.Network, onSave: (String?) -> Unit) {
-    val address = try {
-        TestnetPeer.address(peer, SeedConnectionSelfTest.defaultPort(network))
+internal fun CustomPeerDialogState.save(onSave: (String?) -> Unit) {
+    val peers = try {
+        TestnetPeer.normalizeList(peer)
     } catch (e: IllegalArgumentException) {
         error = e.message ?: "Invalid peer"
         return
     }
-    onSave(address?.normalized)
+    // Stored as the validated list, so the next open shows exactly what Core dials.
+    onSave(peers.takeIf { it.isNotEmpty() }?.joinToString(","))
 }
 
 /**
@@ -418,17 +419,17 @@ internal fun CustomPeerDialogState.save(network: RuntimeBackend.Network, onSave:
 internal fun CustomPeerDialogBody(network: RuntimeBackend.Network, state: CustomPeerDialogState) {
     val defaultPort = SeedConnectionSelfTest.defaultPort(network)
     val scope = rememberCoroutineScope()
-    // Validate while typing so the effective address is always the one Core would dial.
-    val validated = runCatching { TestnetPeer.address(state.peer, defaultPort) }.getOrNull()
+    // Validate while typing so the effective addresses are always the ones Core would dial.
+    val validated = runCatching { TestnetPeer.normalizeList(state.peer) }.getOrNull()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             if (network == RuntimeBackend.Network.TESTNET) {
-                "Stohn Core's testnet has no DNS or fixed seeds, so it stays at 0 peers unless you supply one. Enter a reachable testnet node as host or host:port. Leave blank to clear it."
+                "Stohn Core's testnet has no DNS or fixed seeds, so it stays at 0 peers unless you supply one. Enter reachable testnet nodes as host or host:port, separated by commas. Leave blank to clear them."
             } else {
                 "Stohn mainnet has no DNS seeds: Core dials this build's fixed peer " +
                     "${RuntimeBackend.FIXED_MAINNET_PEER} plus its bundled seeds. If the node stays at " +
-                    "0 peers, enter a reachable mainnet node as host or host:port. Leave blank to fall " +
-                    "back to the fixed peer."
+                    "0 peers, enter reachable mainnet nodes as host or host:port, separated by commas. " +
+                    "Leave blank to fall back to the bundled peers."
             },
             color = DarkMuted,
             fontSize = 11.sp
@@ -441,7 +442,7 @@ internal fun CustomPeerDialogBody(network: RuntimeBackend.Network, state: Custom
                 state.checkResult = null
             },
             singleLine = true,
-            label = { Text("host or host:port") },
+            label = { Text("host or host:port, comma separated") },
             keyboardOptions = KeyboardOptions(
                 autoCorrect = false,
                 capitalization = KeyboardCapitalization.None
@@ -450,9 +451,15 @@ internal fun CustomPeerDialogBody(network: RuntimeBackend.Network, state: Custom
         Text(
             when {
                 state.peer.isBlank() -> "Effective address: none. Saving an empty field clears this peer."
-                validated != null && validated.explicitPort -> "Effective address: ${validated.formatted}"
-                validated != null -> "Effective address: ${validated.formatted} (default ${network.label} port)"
-                else -> "Effective address: enter a valid host or host:port."
+                validated == null -> "Effective address: enter a valid host or host:port."
+                validated.size == 1 -> {
+                    val one = TestnetPeer.address(validated.single(), defaultPort)
+                    if (one != null && one.explicitPort) "Effective address: ${one.formatted}"
+                    else "Effective address: ${one?.formatted} (default ${network.label} port)"
+                }
+                else -> "Effective addresses: " + validated.joinToString(", ") { entry ->
+                    TestnetPeer.address(entry, defaultPort)?.formatted ?: entry
+                }
             },
             color = DarkMuted,
             fontSize = 11.sp
@@ -461,13 +468,13 @@ internal fun CustomPeerDialogBody(network: RuntimeBackend.Network, state: Custom
         TextButton(
             onClick = {
                 if (state.checking) return@TextButton
-                val address = try {
-                    TestnetPeer.address(state.peer, defaultPort)
+                val peers = try {
+                    TestnetPeer.normalizeList(state.peer)
                 } catch (e: IllegalArgumentException) {
                     state.error = e.message ?: "Invalid peer"
                     return@TextButton
                 }
-                if (address == null) {
+                if (peers.isEmpty()) {
                     state.error = "Enter a host to test"
                     return@TextButton
                 }
@@ -476,8 +483,13 @@ internal fun CustomPeerDialogBody(network: RuntimeBackend.Network, state: Custom
                 state.checking = true
                 scope.launch {
                     try {
-                        val result = SeedConnectionSelfTest.probePeer(address.bareHost, address.port)
-                        state.checkResult = SeedConnectionSelfTest.reachability(result)
+                        // Every entry is tested: a list is only useful if the dead one is named.
+                        state.checkResult = peers.mapNotNull { entry ->
+                            TestnetPeer.address(entry, defaultPort)?.let { address ->
+                                val result = SeedConnectionSelfTest.probePeer(address.bareHost, address.port)
+                                "${address.formatted}: ${SeedConnectionSelfTest.reachability(result)}"
+                            }
+                        }.joinToString("\n")
                     } catch (t: Throwable) {
                         state.checkResult = "Reachability check failed: ${t.message ?: "unknown error"}"
                     } finally {
@@ -498,8 +510,8 @@ internal fun CustomPeerDialogBody(network: RuntimeBackend.Network, state: Custom
 
 /** The dialog's Save action, separate from [AlertDialog] for the same reason as the body. */
 @Composable
-internal fun CustomPeerDialogSaveButton(network: RuntimeBackend.Network, state: CustomPeerDialogState, onSave: (String?) -> Unit) {
-    TextButton(onClick = { state.save(network, onSave) }) { Text("Save") }
+internal fun CustomPeerDialogSaveButton(state: CustomPeerDialogState, onSave: (String?) -> Unit) {
+    TextButton(onClick = { state.save(onSave) }) { Text("Save") }
 }
 
 /** Adds a reachable peer when Core's bundled seeds do not connect. */
@@ -510,7 +522,7 @@ internal fun CustomPeerDialog(network: RuntimeBackend.Network, current: String?,
         onDismissRequest = onDismiss,
         title = { Text("${network.label} peer") },
         text = { CustomPeerDialogBody(network, state) },
-        confirmButton = { CustomPeerDialogSaveButton(network, state, onSave) },
+        confirmButton = { CustomPeerDialogSaveButton(state, onSave) },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
