@@ -1,0 +1,63 @@
+name: codeql
+
+# Static code scanning for the Kotlin app, so a finding in our own source shows in the repository's
+# Security tab instead of waiting for a reviewer to notice it. Separated from android-build on
+# purpose: that workflow gates a merge, and a new scanner appearing as a red required check on
+# every open pull request would block work for a tooling reason rather than a code reason.
+#
+# CodeQL needs the app compiled. An Android build needs the API 37 platform, which a clean runner
+# does not have, so the build is run by hand here (build-mode: manual) after the platform is
+# installed; autobuild starts Gradle without it and fails before any source is analysed.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Tuesdays, 03:17 UTC. Offset from the other schedules so the runs do not collide.
+    - cron: '17 3 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # security-events: write is what uploads findings to the code-scanning API; actions: read lets
+    # that upload resolve the run it came from. Every other job in this repository reads only.
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The versionCode is the commit count, and app/build.gradle.kts fails a shallow clone
+          # rather than guess it, so the build needs the whole history.
+          fetch-depth: 0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          # v6 defaults to the commercial gradle-actions-caching service; "basic" is the
+          # open-source GitHub Actions cache implementation, so caching stays license-free.
+          cache-provider: basic
+      - name: Install the API 37 platform
+        run: |
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0"
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: java-kotlin
+          build-mode: manual
+      # Debug, not release: the extractor only needs the compiled classes, and the debug variant
+      # needs no signing configuration.
+      - name: Build the debug APK for extraction
+        run: ./gradlew :app:assembleDebug
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: '/language:java-kotlin'

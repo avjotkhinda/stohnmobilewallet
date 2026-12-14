@@ -5,6 +5,7 @@
 ./.github/dependabot.yml
 ./.github/workflows/alert-test.yml
 ./.github/workflows/android-build.yml
+./.github/workflows/codeql.yml
 ./.github/workflows/mirror-runtime-rootfs.yml
 ./.github/workflows/pin-liveness.yml
 ./.github/workflows/proot-android-bundle.yml
