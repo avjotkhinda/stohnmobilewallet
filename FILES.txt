@@ -50,6 +50,7 @@
 ./app/src/main/java/org/stohncoin/wallet/runtime/WalletToolArgs.kt
 ./app/src/main/java/org/stohncoin/wallet/security/AddressBookKey.kt
 ./app/src/main/java/org/stohncoin/wallet/security/AppAuthManager.kt
+./app/src/main/java/org/stohncoin/wallet/security/BiometricKey.kt
 ./app/src/main/java/org/stohncoin/wallet/security/LockGate.kt
 ./app/src/main/java/org/stohncoin/wallet/security/PinHasher.kt
 ./app/src/main/java/org/stohncoin/wallet/security/PinThrottle.kt
@@ -115,6 +116,7 @@
 ./app/src/test/java/org/stohncoin/wallet/runtime/TestnetPeerTest.kt
 ./app/src/test/java/org/stohncoin/wallet/security/AppAuthManagerStoreUnavailableTest.kt
 ./app/src/test/java/org/stohncoin/wallet/security/AppAuthManagerTest.kt
+./app/src/test/java/org/stohncoin/wallet/security/BiometricKeyTest.kt
 ./app/src/test/java/org/stohncoin/wallet/security/LockGateTest.kt
 ./app/src/test/java/org/stohncoin/wallet/security/PinHasherTest.kt
 ./app/src/test/java/org/stohncoin/wallet/security/PinThrottleTest.kt
