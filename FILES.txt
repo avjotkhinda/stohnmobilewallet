@@ -63,6 +63,7 @@
 ./app/src/main/java/org/stohncoin/wallet/ui/TransactionScreens.kt
 ./app/src/main/java/org/stohncoin/wallet/ui/UiCommon.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/AddressBook.kt
+./app/src/main/java/org/stohncoin/wallet/wallet/AddressPoisoning.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/AmbiguousBroadcastException.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/Amounts.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/BackupCrypto.kt
@@ -137,6 +138,7 @@
 ./app/src/test/java/org/stohncoin/wallet/wallet/AddressBookFuzzTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/AddressBookParseTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/AddressBookRoundTripTest.kt
+./app/src/test/java/org/stohncoin/wallet/wallet/AddressPoisoningTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/AmountsTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupContainerFuzzTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupContainerTest.kt

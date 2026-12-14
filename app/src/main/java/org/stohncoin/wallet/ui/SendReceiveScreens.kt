@@ -52,6 +52,7 @@ import org.stohncoin.wallet.core.PendingSendUnresolvedException
 import org.stohncoin.wallet.core.SendGateway
 import org.stohncoin.wallet.wallet.AddressBook
 import org.stohncoin.wallet.wallet.AddressBookLabel
+import org.stohncoin.wallet.wallet.AddressPoisoning
 import org.stohncoin.wallet.wallet.Amounts
 import org.stohncoin.wallet.wallet.PaymentAlreadyKnownException
 import org.stohncoin.wallet.wallet.WalletRpc
@@ -86,11 +87,19 @@ fun SendPage(
     var label by rememberSaveable { mutableStateOf("") }
     val addressBookDir = remember { File(context.filesDir, "addressbook") }
     val addressBookKey = remember { AddressBookKey.get() }
+    // A saved contact this address imitates. Null when the address is saved itself or is close to
+    // nothing, so the warning below only fires when there is something to say.
+    var lookalike by remember { mutableStateOf<AddressBookLabel?>(null) }
+    var showLookalike by remember { mutableStateOf(false) }
     // The label field always follows the address being paid to, so a saved name shows up as soon
     // as the recipient is entered or scanned.
     LaunchedEffect(address) {
         val trimmed = address.trim()
-        label = withContext(Dispatchers.IO) { AddressBook.load(addressBookDir, addressBookKey).labelFor(trimmed) } ?: ""
+        val book = withContext(Dispatchers.IO) {
+            runCatching { AddressBook.load(addressBookDir, addressBookKey) }.getOrNull()
+        }
+        label = book?.labelFor(trimmed) ?: ""
+        lookalike = book?.let { AddressPoisoning.nearest(trimmed, it.labels) }
     }
     // The passkey must never be persisted into saved state (it would outlive the process and
     // leak into the Activity's saved-state bundle), so it lives in a plain remember holder.
@@ -386,7 +395,11 @@ fun SendPage(
         estimate?.let { fee -> item { FeeSummary(fee, subtractFee) } }
         item {
             Button(
-                onClick = { showConfirm = true },
+                onClick = {
+                    // A lookalike is warned about before the confirmation, so the review step cannot
+                    // be reached without the user seeing which saved contact it copies.
+                    if (lookalike != null) showLookalike = true else showConfirm = true
+                },
                 enabled = !busy && pending.isEmpty() && !corrupt && estimate != null && address.isNotBlank() && (Amounts.parse(amountText) ?: 0L) > 0L && (info?.encrypted != true || passphrase.isNotEmpty()),
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 shape = RoundedCornerShape(16.dp)
@@ -402,6 +415,45 @@ fun SendPage(
             )
         }
         item { Text("Only send STOHN to a STOHN address. Transactions cannot be reversed.", color = DarkMuted, fontSize = 10.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
+    }
+
+    // A new address that imitates a saved contact is the shape of an address-poisoning attack: the
+    // attacker sends a dust payment from the lookalike so it lands in the history, and a later copy
+    // from that list pays the attacker. The book is the only list this app knows is right, so the
+    // warning names the contact and shows both addresses in full.
+    if (showLookalike) {
+        val saved = lookalike
+        if (saved == null) {
+            showLookalike = false
+        } else {
+            AlertDialog(
+                onDismissRequest = { showLookalike = false },
+                title = { Text("Address looks like a saved contact", fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "This is not the address saved as \"${saved.label}\". It starts and ends with the same characters.",
+                            fontSize = 12.sp
+                        )
+                        Text("Saved: ${saved.raw}", fontSize = 11.sp, color = Electric)
+                        Text("Entered: ${address.trim()}", fontSize = 11.sp, color = Danger)
+                        Text(
+                            "Address poisoning copies the start and end of an address you trust, so a payment sent to it goes to someone else. Compare the whole address before you continue.",
+                            color = DarkMuted,
+                            fontSize = 10.sp
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showLookalike = false }) { Text("Go back") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showLookalike = false; showConfirm = true }) {
+                        Text("Review anyway", color = Danger)
+                    }
+                }
+            )
+        }
     }
 
     if (showConfirm) {
