@@ -377,6 +377,32 @@ class AppAuthManagerTest {
         assertEquals("lock_grace_millis", AppAuthManager.KEY_LOCK_GRACE)
     }
 
+    @Test
+    fun `hasLegacyPin is true only for an unsalted digest`() {
+        assertFalse(AppAuthManager.hasLegacyPin(store))
+
+        store.edit().putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.legacySha256Hex("123456".toCharArray())).commit()
+        assertTrue(AppAuthManager.hasLegacyPin(store))
+
+        store.edit().putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.hash("123456".toCharArray())).commit()
+        assertFalse(AppAuthManager.hasLegacyPin(store))
+    }
+
+    @Test
+    fun `the legacy notice flag round trips and defaults to unshown`() {
+        assertFalse(AppAuthManager.isLegacyPinNoticeShown(store))
+
+        AppAuthManager.markLegacyPinNoticeShown(store)
+        assertTrue(AppAuthManager.isLegacyPinNoticeShown(store))
+    }
+
+    @Test
+    fun `clearing the PIN does not clear the legacy notice flag`() {
+        AppAuthManager.markLegacyPinNoticeShown(store)
+        AppAuthManager.clearPin(store)
+        assertTrue(AppAuthManager.isLegacyPinNoticeShown(store))
+    }
+
     private companion object {
         const val NOW = 1_700_000_000_000L
     }
