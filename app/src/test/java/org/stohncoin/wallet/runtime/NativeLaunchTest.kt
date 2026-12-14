@@ -133,10 +133,9 @@ class NativeLaunchTest {
                 "-datadir=/data/user/0/app/files/fullmode/stohn-data",
                 "-rpcport=42123",
                 "-daemon=0",
-                "-prune=550",
-                // Mainnet offers the bundled fixed peer on every launch.
-                "-addnode=64.23.178.66"
-            ),
+                "-prune=550"
+            ) + (listOf(RuntimeBackend.FIXED_MAINNET_PEER) + RuntimeBackend.BUNDLED_MAINNET_SEEDS)
+                .map { "-addnode=$it" },
             args
         )
         assertFalse("PRoot path bindings have no business in a native launch",

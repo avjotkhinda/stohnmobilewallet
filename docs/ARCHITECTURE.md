@@ -90,8 +90,10 @@ The release-side step is therefore:
    `RuntimeManifest.MANIFEST_URL` serves, so committing the signed document is the publish step;
    the next start's `RuntimeManifestTransport` fetches, verifies and stages it.
 
-On the device the pinned peers are dialled beside the compiled-in peer and any saved custom peer,
-de-duplicated in that order (fixed peer, saved peer, then manifest entries). An entry that no longer
+On the device the pinned peers are dialled beside the compiled-in peer, every bundled mainnet seed and
+any saved custom peer, de-duplicated in that order (fixed peer, bundled seeds, saved peer, then
+manifest entries). Core downloads blocks from several peers at once, so the whole list matters: a
+node given one address waits on that host for the whole sync. An entry that no longer
 validates is skipped rather than fatal, so one bad line cannot keep the node from starting, but it
 also cannot help it: removing a peer means publishing a new version without that line.
 
@@ -161,8 +163,8 @@ Before it signals anything the recovery records a dry run as `staleCoreDryRun`: 
 
 Stohn Core's testnet chain parameters clear both its DNS seeds and fixed seeds, so a fresh testnet node has no bootstrap peer and normally shows **0 peers**. That is a property of the Stohn network, not an app fault.
 
-- **Mainnet** has no DNS seed domains, so Core bootstraps from its bundled fixed seeds plus the app's own fixed peer `64.23.178.66`, passed as `-addnode` on every start (Core applies the default mainnet port). That peer is always offered, never instead of the others: Core's seeds stay enabled and a saved custom peer is passed as a second `-addnode`, so a fixed node that is unreachable still leaves other peers to connect to. Core dials them concurrently and retries, so there is no strict attempt order to configure. If the node stays at 0 peers, those seeds may be stale; supply a reachable peer manually.
-- **Optional peer**: open **Node Status**, tap **Set custom peer**, and enter `host` or `host:port` (bracket literal IPv6 addresses, e.g. `[2001:db8::1]:37218`). Save with a blank field to clear a saved peer; the fixed mainnet peer keeps being passed either way. The value is stored per network for the active chain, passed to Core as `-addnode=<peer>`, and a running node restarts to apply the change.
+- **Mainnet** has no DNS seed domains, so Core bootstraps from the seeds bundled into the build (`RuntimeBackend.BUNDLED_MAINNET_SEEDS`, the same list the connection self-test probes) plus the app's own fixed peer `64.23.178.66`. All ten addresses are passed as `-addnode` on every start (Core applies the default mainnet port), never one instead of another. That is what makes the sync multi-peer: Core keeps several connections and downloads blocks from them in parallel, while a single address would pin the whole sync behind one host. Dead entries only cost a retry — Core keeps the peers that answer and backs off from the rest — so a stale seed never blocks the node. If the node stays at 0 peers, every seed may be stale; supply a reachable peer manually.
+- **Optional peer**: open **Node Status**, tap **Set custom peer**, and enter `host` or `host:port` (bracket literal IPv6 addresses, e.g. `[2001:db8::1]:37218`). Save with a blank field to clear a saved peer; the bundled mainnet peers keep being passed either way. The value is stored per network for the active chain, passed to Core as `-addnode=<peer>`, and a running node restarts to apply the change.
 - **Testnet** remains at 0 peers until a reachable testnet peer is entered this way, unless the
   signed manifest pins one (`testnet-peer`) — see **Publishing a peer in the signed manifest** above.
 

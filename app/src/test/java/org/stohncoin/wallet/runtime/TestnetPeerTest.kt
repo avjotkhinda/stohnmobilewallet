@@ -6,6 +6,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TestnetPeerTest {
+    /** The fixed peer and every bundled seed, which is what a mainnet launch carries. */
+    private val mainnetBootstrap =
+        (listOf(RuntimeBackend.FIXED_MAINNET_PEER) + RuntimeBackend.BUNDLED_MAINNET_SEEDS).map { "-addnode=$it" }
+
     @Test
     fun blankPeerClearsTheSetting() {
         assertNull(TestnetPeer.normalize(null))
@@ -75,9 +79,9 @@ class TestnetPeerTest {
     fun networkArgumentsSkipASavedPeerThatNoLongerValidates() {
         // Both were accepted before the host rules tightened (underscore, leading dash).
         assertEquals(listOf("-testnet"), RuntimeBackend.networkArguments(RuntimeBackend.Network.TESTNET, "node_bad.example:47218"))
-        // A dropped custom peer does not take the bundled fixed peer with it.
+        // A dropped custom peer does not take the bundled bootstrap peers with it.
         assertEquals(
-            listOf("-addnode=64.23.178.66"),
+            mainnetBootstrap,
             RuntimeBackend.networkArguments(RuntimeBackend.Network.MAINNET, "-node.example")
         )
         assertEquals(
@@ -99,7 +103,7 @@ class TestnetPeerTest {
         assertEquals("64.23.178.66", RuntimeBackend.fixedPeer(RuntimeBackend.Network.MAINNET))
         assertNull(RuntimeBackend.fixedPeer(RuntimeBackend.Network.TESTNET))
         assertEquals(
-            listOf("-addnode=64.23.178.66"),
+            mainnetBootstrap,
             RuntimeBackend.networkArguments(RuntimeBackend.Network.MAINNET)
         )
         // The fixed address passes the same validation as a typed peer, so Core never skips it.
@@ -114,7 +118,7 @@ class TestnetPeerTest {
     @Test
     fun mainnetAlsoAcceptsACustomPeer() {
         val args = RuntimeBackend.networkArguments(RuntimeBackend.Network.MAINNET, "node.example.org")
-        // The saved peer is added beside the fixed one, not instead of it: both stay dialable.
-        assertEquals(listOf("-addnode=64.23.178.66", "-addnode=node.example.org"), args)
+        // The saved peer is added beside the bundled ones, not instead of them: all stay dialable.
+        assertEquals(mainnetBootstrap + listOf("-addnode=node.example.org"), args)
     }
 }
