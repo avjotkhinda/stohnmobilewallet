@@ -1,10 +1,13 @@
 package org.stohncoin.wallet.ui
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.content.Intent
 import android.util.Log
 import android.widget.Toast
@@ -195,7 +198,7 @@ fun EmptyCard(text: String) {
 
 fun copy(context: Context, text: String) {
     val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
-    clipboard.setPrimaryClip(ClipData.newPlainText("Stohn address", text))
+    clipboard.setPrimaryClip(addressClip(text))
     // Drop the copied value from the clipboard shortly after, so it does not linger for other apps.
     android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
         if (clipboard.hasPrimaryClip() && clipboard.primaryClip?.getItemAt(0)?.text?.toString() == text) {
@@ -203,6 +206,22 @@ fun copy(context: Context, text: String) {
         }
     }, 30_000L)
     Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+}
+
+
+/**
+ * Builds the clipboard entry for a copied address. On Android 13 and later the clip is marked
+ * sensitive, so the system shows no preview of the address and no toast content to other apps.
+ * Older releases ignore the extra flag, so the text is copied exactly as before.
+ */
+private fun addressClip(text: String): ClipData {
+    val clip = ClipData.newPlainText("Stohn address", text)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        clip.description.extras = PersistableBundle().apply {
+            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+    }
+    return clip
 }
 
 
