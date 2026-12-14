@@ -126,11 +126,12 @@ request from it, so the record takes the same route as every other change: the t
 then a review, then a merge. Keep the ruleset free of bypasses — a bypass would let the record skip
 that route and make `tools/verify-repository-controls.sh` report the bypass as a finding.
 
-That needs one more secret, `STOHN_RELEASE_RECORD_TOKEN`, set to a fine-grained token with
-**Contents: read and write** and **Pull requests: read and write** on this repository. The runner's
-own `GITHUB_TOKEN` cannot be used instead: a branch pushed with it, and a pull request opened with
-it, start no workflow run, so `build`, `release-smoke` and `Verification metadata is minimal and
-complete` would never report and the pull request could never merge.
+One secret is recommended for that: `STOHN_RELEASE_RECORD_TOKEN`, set to a fine-grained token with
+**Contents: read and write** and **Pull requests: read and write** on this repository. Without it the
+record pull request is still opened, with the runner's own `GITHUB_TOKEN`, but a branch pushed with
+that token starts no workflow run: `build`, `release-smoke` and `Verification metadata is minimal and
+complete` will not report on their own, and the run carries a warning saying so. Close and reopen the
+pull request once to start them. Nothing fails; the merge is just one step further away.
 
 Until this merge happens, `scripts/verify-baseline-committed.sh` fails the next release, which is the
 check working as intended. Nothing merges the pull request automatically: with "Require approvals: 1"

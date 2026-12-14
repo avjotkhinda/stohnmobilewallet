@@ -237,9 +237,13 @@ jobs:
     # GITHUB_TOKEN, and a pull request opened with it, start no workflow run, so the required
     # checks would never report on the pull request and it could never merge. The last step
     # authenticates as STOHN_RELEASE_RECORD_TOKEN instead, so this job needs no write scope.
+    # pull-requests: write is the fallback alone: when STOHN_RELEASE_RECORD_TOKEN is not set, the
+    # record pull request is opened with the runner's own token, which needs this scope to exist at
+    # all. A token that starts the required checks is still the supported path.
     permissions:
       contents: read
       actions: read
+      pull-requests: write
     outputs:
       signed: ${{ steps.signing.outputs.configured }}
     steps:
@@ -292,9 +296,11 @@ jobs:
           SIGNING_CONFIGURED: ${{ steps.commit_signing.outputs.configured }}
           RECORD_TOKEN_CONFIGURED: ${{ secrets.STOHN_RELEASE_RECORD_TOKEN != '' }}
         run: |
+          # A warning, not a failure: without the token the record still reaches a pull request, it
+          # just does not start its own checks. Stopping the release before the build for a record
+          # that can still be reviewed would lose the build, not save it.
           if [ "${RECORD_TOKEN_CONFIGURED:-false}" != "true" ]; then
-            echo "::error title=Release record token missing::No STOHN_RELEASE_RECORD_TOKEN is set, so the release record could be built but never offered for review. Set it to a token with contents: write and pull requests: write on this repository. A branch pushed with the runner's own GITHUB_TOKEN starts no workflow run, so the required checks would never report on the pull request."
-            exit 1
+            echo "::warning title=Release record token missing::No STOHN_RELEASE_RECORD_TOKEN is set, so the release record pull request is opened with the runner's own GITHUB_TOKEN. GitHub starts no workflow run for that, so build, release-smoke and 'Verification metadata is minimal and complete' will not report on it by themselves; closing and reopening the pull request runs them. Set the secret to a token with contents: write and pull requests: write to have them run automatically."
           fi
           bash tools/verify-repository-controls.sh --record --signed "${SIGNING_CONFIGURED:-false}"
 
@@ -452,6 +458,8 @@ jobs:
           SIGNING_NAME: ${{ vars.STOHN_COMMIT_SIGNING_NAME }}
           SIGNING_EMAIL: ${{ vars.STOHN_COMMIT_SIGNING_EMAIL }}
           RECORD_TOKEN: ${{ secrets.STOHN_RELEASE_RECORD_TOKEN }}
+          # The record token when there is one, the runner's own token otherwise.
+          GH_TOKEN: ${{ secrets.STOHN_RELEASE_RECORD_TOKEN || github.token }}
         run: |
           set -euo pipefail
           # --emit writes the record beside the APK; runtime/ is the committed copy the next release
@@ -464,10 +472,6 @@ jobs:
           fi
           if [ "${SIGNING_CONFIGURED:-false}" != "true" ]; then
             echo "::error title=Release record cannot be signed::No STOHN_COMMIT_SIGNING_KEY is set. main requires signatures GitHub can verify, so a pull request carrying an unsigned record could never merge. Set the secret to sign it."
-            exit 1
-          fi
-          if [ -z "${RECORD_TOKEN:-}" ]; then
-            echo "::error title=Release record cannot be offered::No STOHN_RELEASE_RECORD_TOKEN is set. main only accepts pull requests, and a branch pushed with the runner's own GITHUB_TOKEN starts no workflow run, so the required checks would never report and the pull request could never merge. Set the secret to a token with contents: write and pull requests: write on this repository."
             exit 1
           fi
           version_name=$(sed -n 's/.*"versionName": "\([^"]*\)".*/\1/p' runtime/release-baseline.json | head -1)
@@ -488,11 +492,15 @@ jobs:
           # unverified, which main refuses. Catch it here, where the message names the key.
           git verify-commit HEAD
           echo "the release record commit is signed and its signature verifies"
-          # Offered with the token, not with GITHUB_TOKEN: a branch pushed with the runner's own
-          # token starts no workflow run, and no required check would ever appear on the pull
-          # request. Clearing the checkout's auth header is what lets this token be used.
-          git config --unset-all http.https://github.com/.extraheader || true
-          export GH_TOKEN="$RECORD_TOKEN"
+          # Offered with the record token when it exists: a branch pushed with the runner's own
+          # token starts no workflow run, so the required checks would not appear on the pull
+          # request without a reopen. Clearing the checkout's auth header is what lets the record
+          # token be used; the fallback keeps it, because it carries the same token anyway.
+          if [ -n "${RECORD_TOKEN:-}" ]; then
+            git config --unset-all http.https://github.com/.extraheader || true
+          else
+            echo "::warning title=Record pull request will not run its checks::opened with the runner's GITHUB_TOKEN. Close and reopen the pull request once to start build, release-smoke and 'Verification metadata is minimal and complete', or set STOHN_RELEASE_RECORD_TOKEN so they run by themselves."
+          fi
           gh auth setup-git
           git push --force-with-lease origin "HEAD:refs/heads/${branch}"
           body="$(mktemp)"
