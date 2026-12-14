@@ -52,10 +52,11 @@ object AppAuthManager {
     const val MIN_PIN_LENGTH = 6
     const val MAX_PIN_LENGTH = 6
 
-    // The release after which an unsalted legacy PIN verifier is no longer accepted. Empty means
-    // "no deadline yet": every release keeps reading legacy records until this is set to a real
-    // version. Compared against [RuntimeManifest.APP_VERSION].
-    const val LEGACY_PIN_DEADLINE_VERSION = ""
+    // The release after which an unsalted legacy PIN verifier is no longer accepted. Compared
+    // against [RuntimeManifest.APP_VERSION]. Set to 0.35: the current release (0.33) and the next
+    // signed one (0.34) still read and migrate legacy records; from 0.35 a legacy record is
+    // refused and reported as unset, so the user sets a fresh PIN.
+    const val LEGACY_PIN_DEADLINE_VERSION = "0.35"
 
     /**
      * Whether the running release is at or past the legacy-PIN deadline. A blank deadline disables

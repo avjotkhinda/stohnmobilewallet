@@ -206,7 +206,10 @@ recoverable in-app, and losing it means losing the backup.
 The controls above describe what the source does, not what has been proven. The open items are:
 
 - No independent security review, and no on-device validation of the runtime, backup or app lock.
-- Legacy unsalted PIN verifiers are still readable for compatibility; a controlled migration deadline is planned (see `docs/ROADMAP.md`).
+- Legacy unsalted PIN verifiers are still readable for compatibility until release 0.35: releases up to
+  0.34 accept and migrate them on the next correct entry, and from 0.35 a legacy record is refused
+  and reported as unset, so the user sets a fresh PIN. Tracked by `LEGACY_PIN_DEADLINE_VERSION`
+  in `AppAuthManager`.
 - App lock uses five free attempts then exponential backoff from thirty seconds capped at
   fifteen minutes. `docs/APP_LOCK_DEVICE_MATRIX.md` is the plan for raising those values once the
   on-device matrix has run; they are pinned by `PinThrottle` tests.
