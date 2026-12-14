@@ -139,12 +139,35 @@ interface RuntimeBackend {
             if (network == Network.MAINNET) FIXED_MAINNET_PEER else null
 
         /**
+         * The mainnet seeds bundled into this build, from Stohn Core v26.x `chainparamsseeds.h`.
+         *
+         * Stohn mainnet publishes no DNS seeds, so these addresses are the only bootstrap a fresh
+         * node can use. The connection self-test has always tested them; every one is now dialled
+         * too, because Core downloads blocks from several peers at once and a node given a single
+         * `-addnode` waits on that one host for the whole sync. Dead entries cost one retry each,
+         * not a failure: Core keeps the peers that answer and backs off from the rest.
+         */
+        val BUNDLED_MAINNET_SEEDS: List<String> = listOf(
+            "5.196.91.67",
+            "154.221.22.12",
+            "37.59.20.42",
+            "138.68.155.81",
+            "159.89.53.185",
+            "149.50.96.167",
+            "168.119.129.110",
+            "185.183.35.91",
+            "66.70.182.1",
+        )
+
+        /**
          * Network selection plus every peer Core is told to dial: the compiled-in fixed peer, the
          * saved one, and whatever the signed manifest pins for this network.
          *
          * All of them are offered on every start and none replaces another, because a single dead
          * address must not be the whole bootstrap: Core dials every `-addnode` and keeps retrying,
-         * so one that answers is enough. The manifest entries are the only ones a release can add
+         * so one that answers is enough. On mainnet that means the fixed peer, every bundled seed,
+         * the saved peer and the manifest entries, which is what lets block download run from
+         * several hosts instead of one. The manifest entries are the only ones a release can add
          * without an APK, and they are verified with the same signature as the runtime pins.
          */
         fun networkArguments(
@@ -155,7 +178,10 @@ interface RuntimeBackend {
             network.cliFlag()?.let(::add)
             val dialled = LinkedHashSet<String>()
             fixedPeer(network)?.let(dialled::add)
-            TestnetPeer.normalizedOrNull(peer)?.let(dialled::add)
+            if (network == Network.MAINNET) BUNDLED_MAINNET_SEEDS.forEach(dialled::add)
+            // The saved field takes a comma-separated list, so every entry is dialled: one host
+            // would pin the sync behind it exactly like the single fixed peer did.
+            TestnetPeer.peersOrEmpty(peer).forEach(dialled::add)
             // A manifest entry that no longer validates is skipped, never fatal: the rest of the
             // list still starts the node, exactly like a saved peer from older rules.
             pinnedPeers.mapNotNull(TestnetPeer::normalizedOrNull).forEach(dialled::add)
@@ -169,8 +195,11 @@ interface RuntimeBackend {
          */
         fun peerArgumentWarning(network: Network, peer: String?): String? {
             if (peer == null || peer.isBlank()) return null
-            if (TestnetPeer.normalizedOrNull(peer) != null) return null
-            return "Skipping saved ${network.label} peer that is no longer valid: $peer"
+            // The field takes a list, so only the entries that fail are named: the rest are still
+            // dialled, and a warning that quoted the whole field would hide which one to fix.
+            val invalid = TestnetPeer.entries(peer).filter { TestnetPeer.normalizedOrNull(it) == null }
+            if (invalid.isEmpty()) return null
+            return "Skipping saved ${network.label} peer that is no longer valid: ${invalid.joinToString(", ")}"
         }
 
         /**

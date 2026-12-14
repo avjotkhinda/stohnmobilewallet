@@ -21,10 +21,26 @@ class RuntimeBackendNetworkTest {
         assertEquals("Testnet", RuntimeBackend.Network.TESTNET.label)
     }
 
+    /** Every address a fresh mainnet node is handed, in the order Core receives it. */
+    private val mainnetBootstrap =
+        (listOf(RuntimeBackend.FIXED_MAINNET_PEER) + RuntimeBackend.BUNDLED_MAINNET_SEEDS).map { "-addnode=$it" }
+
     @Test
     fun mainnetArgumentsAddTheFixedPeer() {
         val args = RuntimeBackend.networkArguments(RuntimeBackend.Network.MAINNET)
-        assertEquals(listOf("-addnode=64.23.178.66"), args)
+        assertEquals(mainnetBootstrap, args)
+    }
+
+    @Test
+    fun mainnetDialsEveryBundledSeedSoBlocksCanComeFromSeveralPeers() {
+        val args = RuntimeBackend.networkArguments(RuntimeBackend.Network.MAINNET)
+        // One host would pin the whole sync behind it: Core downloads blocks from many peers at
+        // once, so every bundled seed has to reach the launch, not only the self-test.
+        assertEquals(RuntimeBackend.BUNDLED_MAINNET_SEEDS.size + 1, args.size)
+        assertEquals(args.size, args.distinct().size)
+        RuntimeBackend.BUNDLED_MAINNET_SEEDS.forEach { seed ->
+            assertTrue("$seed is never dialled", "-addnode=$seed" in args)
+        }
     }
 
     @Test
@@ -41,7 +57,19 @@ class RuntimeBackendNetworkTest {
             pinnedPeers = listOf("198.51.100.7", "node.example.org:37218")
         )
         assertEquals(
-            listOf("-addnode=64.23.178.66", "-addnode=198.51.100.7", "-addnode=node.example.org:37218"),
+            mainnetBootstrap + listOf("-addnode=198.51.100.7", "-addnode=node.example.org:37218"),
+            args
+        )
+    }
+
+    @Test
+    fun everySavedPeerInTheListIsDialled() {
+        val args = RuntimeBackend.networkArguments(
+            RuntimeBackend.Network.MAINNET,
+            peer = "198.51.100.7, node.example.org:37218"
+        )
+        assertEquals(
+            mainnetBootstrap + listOf("-addnode=198.51.100.7", "-addnode=node.example.org:37218"),
             args
         )
     }
@@ -62,7 +90,7 @@ class RuntimeBackendNetworkTest {
             peer = "64.23.178.66",
             pinnedPeers = listOf("64.23.178.66", "198.51.100.7", "bad peer", "-node.example")
         )
-        assertEquals(listOf("-addnode=64.23.178.66", "-addnode=198.51.100.7"), args)
+        assertEquals(mainnetBootstrap + listOf("-addnode=198.51.100.7"), args)
     }
 
     @Test

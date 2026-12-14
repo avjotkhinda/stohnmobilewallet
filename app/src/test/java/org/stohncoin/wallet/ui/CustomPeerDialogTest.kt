@@ -38,7 +38,6 @@ class CustomPeerDialogTest {
             Column {
                 CustomPeerDialogBody(network = RuntimeBackend.Network.TESTNET, state = state)
                 CustomPeerDialogSaveButton(
-                    network = RuntimeBackend.Network.TESTNET,
                     state = state,
                     onSave = { peer ->
                         saves++
@@ -91,6 +90,19 @@ class CustomPeerDialogTest {
         // Opening the dialog from the Node Status warning pre-fills the value that needs repair.
         compose.onNodeWithText("node_bad.example:47218").assertExists()
         compose.onNodeWithText("Effective address: enter a valid host or host:port.").assertExists()
+    }
+
+    @Test
+    fun severalPeersAreShownAndSavedAsAList() {
+        render(current = null)
+
+        compose.onNode(hasSetTextAction()).performTextInput("1.2.3.4:37218, node.example.org")
+        compose.onNodeWithText("Effective addresses: 1.2.3.4:37218, node.example.org:47218").assertExists()
+
+        compose.onNodeWithText("Save").performClick()
+
+        assertEquals(1, saves)
+        assertEquals("1.2.3.4:37218,node.example.org", saved)
     }
 
     @Test
