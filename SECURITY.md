@@ -267,11 +267,11 @@ branch. Neither can be turned on by a commit, so both are listed here rather tha
   means something, and `.github/workflows/repository-controls.yml` runs the check weekly so a
   setting that is later switched off shows up instead of staying invisible.
 - **Signed commits (F-11).** Every commit on `main` must carry a signature GitHub verifies, so a
-  rewritten or injected commit cannot pass as one of ours. The release job pushes its own record
-  commit, so that commit is signed with `STOHN_COMMIT_SIGNING_KEY`, checked with `git verify-commit`
-  before the push, and the job asks the API before building whether the push can land at all. A
-  main that requires pull requests blocks that push, and the job says so rather than failing after
-  the build.
+  rewritten or injected commit cannot pass as one of ours. The release job commits its own record
+  on a `release-record/<version>` branch, so that commit is signed with `STOHN_COMMIT_SIGNING_KEY`,
+  checked with `git verify-commit` before it is pushed, and the job asks the API before building
+  whether a signed record can pass a pull request. The record is opened or updated as a pull
+  request, so it passes the same required checks and review as any other change.
 - **Code scanning.** `.github/workflows/codeql.yml` runs CodeQL weekly (Tuesdays), on every push to
   `main`, on every pull request to `main`, and on demand. It builds the Android app and uploads the
   results; findings do not fail the run, they are recorded in the repository's **Security** tab,

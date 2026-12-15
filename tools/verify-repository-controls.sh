@@ -16,13 +16,15 @@ set -euo pipefail
 # to use rulesets now; the report says which one answered.
 #
 # usage: verify-repository-controls.sh [--repo owner/name] [--branch main]
-#                                     [--push --signed true|false]
+#                                     [--record --signed true|false]
 #
-# --push is the narrower question the release job asks before it builds anything: it commits the
-# release record straight to `main` with `git push`, so it needs to know whether such a push can
-# land at all. It fails when `main` requires signatures the job cannot produce, or requires a pull
-# request the job cannot open. When the settings cannot be read it says so and lets the push decide,
-# because GitHub's refusal is the authority and this is only an early warning.
+# --record is the narrower question the release job asks before it builds anything: it commits the
+# release record on a branch and offers it as a pull request, so it needs to know whether such a
+# commit can pass the pull request at all. It fails when `main` requires signatures the job cannot
+# produce, which would leave an unsigned commit that no review can merge. A pull request
+# requirement is what the job now works with rather than against, so it is reported, not failed.
+# When the settings cannot be read it says so and lets GitHub decide, because the pull request's own
+# checks are the authority and this is only an early warning.
 #
 # A 401 or 403 is reported as could-not-check rather than as passing. The read is tried without
 # authentication first, then with GH_TOKEN, because the protection endpoint refuses an anonymous
@@ -38,7 +40,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --repo) repo=${2:?--repo needs owner/name}; shift 2 ;;
     --branch) branch=${2:?--branch needs a name}; shift 2 ;;
-    --push) mode="push"; shift ;;
+    --record) mode="record"; shift ;;
     --signed) signed=${2:?--signed needs true or false}; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -74,6 +76,8 @@ protection_status="$(fetch "/repos/$repo/branches/$branch/protection" "$work/pro
 
 ruleset_status="$(fetch "/repos/$repo/rulesets" "$work/ruleset-list.json")"
 : > "$work/rulesets.json"
+detail_failures="$work/ruleset-detail-failures"
+: > "$detail_failures"
 if [ "$ruleset_status" = "200" ]; then
   # The listing carries the rule names but not their parameters, so each ruleset that covers the
   # branch is read in full. A ruleset that does not apply to `main` is skipped.
@@ -97,9 +101,12 @@ for ruleset in rulesets if isinstance(rulesets, list) else []:
 PY
   while IFS= read -r id; do
     [ -n "$id" ] || continue
-    if [ "$(fetch "/repos/$repo/rulesets/$id" "$work/ruleset-$id.json")" = "200" ]; then
+    detail_status="$(fetch "/repos/$repo/rulesets/$id" "$work/ruleset-$id.json")"
+    if [ "$detail_status" = "200" ]; then
       cat "$work/ruleset-$id.json" >> "$work/rulesets.json"
       echo >> "$work/rulesets.json"
+    else
+      printf '%s (HTTP %s)\n' "$id" "$detail_status" >> "$detail_failures"
     fi
   done < "$work/ids"
 fi
@@ -109,12 +116,13 @@ signed_status="$(fetch "/repos/$repo/branches/$branch/protection/required_signat
 
 python3 - "$mode" "$signed" "$work/protection.json" "$work/signatures.json" \
   "$work/rulesets.json" "$protection_status" "$signed_status" "$ruleset_status" \
-  "$repo" "$branch" <<'PY'
+  "$repo" "$branch" "$detail_failures" <<'PY'
 import json
 import sys
 
 (mode, signed_flag, protection_path, signatures_path, rulesets_path,
- protection_status, signed_status, ruleset_status, repo, branch) = sys.argv[1:11]
+ protection_status, signed_status, ruleset_status, repo, branch,
+ detail_failures_path) = sys.argv[1:12]
 signed_configured = signed_flag == "true"
 
 
@@ -137,6 +145,11 @@ def load(path, list_of_lines=False):
 protection = load(protection_path)
 signatures = load(signatures_path)
 rulesets = load(rulesets_path, list_of_lines=True) or []
+try:
+    with open(detail_failures_path, encoding="utf-8") as source:
+        ruleset_detail_failures = [line.strip() for line in source if line.strip()]
+except OSError:
+    ruleset_detail_failures = []
 
 settings_url = f"https://github.com/{repo}/settings/branches"
 rules_url = f"https://github.com/{repo}/settings/rules"
@@ -189,41 +202,55 @@ has_bypass = any(allowances.get(kind) for kind in ("apps", "users", "teams")) or
 requires_review = (bool(has_protection and flat(protection, "required_pull_request_reviews"))
                    or "pull_request" in rules) and not has_bypass
 
-if mode == "push":
-    if protection_status not in ("200", "404") and ruleset_status != "200":
-        # Not a gate: the push itself is. A refused push fails the job with GitHub's own message,
-        # and a pre-check that stopped the release on an unreadable setting would be worse.
-        print(f"RELEASE RECORD PUSH: COULD NOT CHECK: the protection settings of {repo}@{branch} "
-              f"could not be read (HTTP {protection_status} for the branch, {ruleset_status} for "
-              "the rulesets); GitHub's answer to the push will decide.")
+if mode == "record":
+    unreadable = []
+    if protection_status not in ("200", "404"):
+        unreadable.append(f"the branch protection endpoint answered HTTP {protection_status}")
+    if ruleset_status != "200":
+        unreadable.append(f"the rulesets endpoint answered HTTP {ruleset_status}")
+    if ruleset_detail_failures:
+        unreadable.append("ruleset details could not be read: "
+                          + ", ".join(ruleset_detail_failures))
+    if not unreadable and signed_status not in ("200", "404") and not has_ruleset:
+        unreadable.append(f"the signed-commit endpoint answered HTTP {signed_status}")
+    if unreadable:
+        # Not a gate: the workflow's commit signing gate and the pull request's own checks still
+        # decide. It must never read as PASS, because a ruleset that could not be read may hold
+        # the signed-commit requirement.
+        print(f"RELEASE RECORD PR: COULD NOT CHECK: the protection settings of {repo}@{branch} "
+              "could not be checked: " + "; ".join(unreadable)
+              + ". The commit signing gate and the pull request's checks still apply.")
         sys.exit(0)
     problems = []
     if requires_signature and not signed_configured:
         problems.append(
             f"{branch} requires signed commits and this job has no signing key, so its record "
-            "commit would be refused after the build.\n"
+            "commit would fail the pull request it opened and could never merge.\n"
             "  Set STOHN_COMMIT_SIGNING_KEY to an OpenSSH private key whose public half is on the "
-            "account that pushes, or add a bypass for this workflow in the ruleset."
-        )
-    if requires_review:
-        problems.append(
-            f"{branch} requires a pull request before merge, and this job pushes the record "
-            "directly with `git push`.\n"
-            "  Add the release workflow as a bypass actor on the ruleset, or commit the record by "
-            "hand from the run's artifact and drop the push step."
+            "account the record commit is attributed to."
         )
     if problems:
-        print(f"RELEASE RECORD PUSH: FAIL: the release record cannot be committed to {branch}:",
+        print(f"RELEASE RECORD PR: FAIL: the release record cannot pass a pull request into {branch}:",
               file=sys.stderr)
         for problem in problems:
             print(f"  {problem}", file=sys.stderr)
         sys.exit(1)
-    print(f"RELEASE RECORD PUSH: PASS: {branch} accepts the release job's record commit "
+    print(f"RELEASE RECORD PR: PASS: a signed record commit can pass a pull request into {branch} "
           f"(signed commits required: {str(requires_signature).lower()}, signing key present: "
-          f"{str(signed_configured).lower()}, review bypass: {str(has_bypass).lower()})")
+          f"{str(signed_configured).lower()}, review required: {str(requires_review).lower()})")
     sys.exit(0)
 
 # --- F-10: branch protection ----------------------------------------------------------------
+if ruleset_status != "200" or ruleset_detail_failures:
+    detail = ""
+    if ruleset_detail_failures:
+        detail = "; ruleset detail reads failed: " + ", ".join(ruleset_detail_failures)
+    sys.exit(
+        "REPOSITORY CONTROLS: COULD NOT CHECK: the rulesets of "
+        f"{repo}@{branch} could not be read (HTTP {ruleset_status} for the ruleset list{detail}).\n"
+        "  A token needs read access to repository rulesets (administration: read for a classic token).\n"
+        "  Until the rulesets can be read, this check cannot tell whether a rule requires signed commits."
+    )
 if has_protection:
     reviews = protection.get("required_pull_request_reviews") or {}
     status_checks = protection.get("required_status_checks") or {}

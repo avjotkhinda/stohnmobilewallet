@@ -74,6 +74,12 @@ store[f"{base}/rulesets"] = (200, listed)
 store[f"{base}/rulesets/42"] = (200, full)
 store[f"{base}/branches/main/protection"] = (404, {"message": "Not Found"})
 store[f"{base}/branches/main/protection/required_signatures"] = (404, {"message": "Not Found"})
+if scenario == "rulesets_denied":
+    denied = (403, {"message": "Resource not accessible by integration"})
+    store[f"{base}/rulesets"] = denied
+    store[f"{base}/rulesets/42"] = denied
+elif scenario == "ruleset_detail_denied":
+    store[f"{base}/rulesets/42"] = (403, {"message": "Resource not accessible by integration"})
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
@@ -116,7 +122,7 @@ run_script() { # scenario listmode mode signed_flag extra_args...
       ${mode:+$mode} "$@" \
       ${signed_flag:+--signed "$signed_flag"} \
       > "$work/out" 2>&1 || status=$?
-  # mode handling: pass --push when mode==push
+  # mode handling: pass --record when mode==record
   :
 }
 
@@ -131,13 +137,13 @@ run_audit() { # scenario listmode port
       > "$work/out" 2>&1 || status=$?
 }
 
-run_push() { # scenario listmode port signed_flag
+run_record() { # scenario listmode port signed_flag
   local scenario="$1" listmode="$2" port="$3" signed_flag="$4"
   : > "$work/out"
   status=0
   env -u GH_TOKEN GH_API_URL="http://127.0.0.1:$port" \
     bash "$root/tools/verify-repository-controls.sh" \
-      --repo avjotkhinda/stohnmobilewallet --branch main --push --signed "$signed_flag" \
+      --repo avjotkhinda/stohnmobilewallet --branch main --record --signed "$signed_flag" \
       > "$work/out" 2>&1 || status=$?
 }
 
@@ -188,23 +194,34 @@ check "audit exits 1" test "$status" = 1
 check "audit reports F-11 MISS" grep -qF "every commit on main must carry a signature" "$work/out"
 stop_server
 
-# Case 3: push mode, signed ruleset with a release-workflow bypass -> key gating.
-echo "case: push mode, signed ruleset with bypass"
+# Case 3: record mode, signed ruleset with a release-workflow bypass -> key gating.
+echo "case: record mode, signed ruleset with bypass"
 start_server signed_bypass withcond 8793
-run_push signed_bypass withcond 8793 false
-check "push without a key exits 1" test "$status" = 1
-check "push names the missing key" grep -qF "requires signed commits and this job has no signing key" "$work/out"
-run_push signed_bypass withcond 8793 true
-check "push with a key exits 0" test "$status" = 0
-check "push reports PASS" grep -qF "RELEASE RECORD PUSH: PASS" "$work/out"
+run_record signed_bypass withcond 8793 false
+check "record without a key exits 1" test "$status" = 1
+check "record names the missing key" grep -qF "requires signed commits and this job has no signing key" "$work/out"
+run_record signed_bypass withcond 8793 true
+check "record with a key exits 0" test "$status" = 0
+check "record reports PASS" grep -qF "RELEASE RECORD PR: PASS" "$work/out"
 stop_server
 
-# Case 4: push mode, unsigned ruleset with bypass -> push passes without a key.
-echo "case: push mode, unsigned ruleset with bypass"
+# Case 4: record mode, unsigned ruleset with bypass -> the record passes without a key.
+echo "case: record mode, unsigned ruleset with bypass"
 start_server unsigned_bypass withcond 8794
-run_push unsigned_bypass withcond 8794 false
-check "push exits 0" test "$status" = 0
-check "push reports PASS" grep -qF "RELEASE RECORD PUSH: PASS" "$work/out"
+run_record unsigned_bypass withcond 8794 false
+check "record exits 0" test "$status" = 0
+check "record reports PASS" grep -qF "RELEASE RECORD PR: PASS" "$work/out"
+stop_server
+
+# Case 6: record mode, signed ruleset and NO bypass -> the pull request requirement is what the
+# release job works with, so a signed record passes where a direct push would have been refused.
+echo "case: record mode, signed ruleset without bypass"
+start_server signed withcond 8796
+run_record signed withcond 8796 true
+check "record with a key exits 0 without a bypass" test "$status" = 0
+check "record reports PASS" grep -qF "RELEASE RECORD PR: PASS" "$work/out"
+run_record signed withcond 8796 false
+check "record without a key still exits 1" test "$status" = 1
 stop_server
 
 # Case 5: list endpoint omits `conditions` -> ruleset must still be found (regression for the fix).
@@ -215,8 +232,34 @@ check "audit exits 0" test "$status" = 0
 check "audit reports PASS" grep -qF "REPOSITORY CONTROLS: PASS" "$work/out"
 stop_server
 
+# Case 7: the rulesets endpoint refuses the job token -> audit fails as could-not-check and the
+# release pre-check warns instead of reporting PASS.
+echo "case: rulesets endpoint unreadable"
+start_server rulesets_denied withcond 8797
+run_audit rulesets_denied withcond 8797
+check "audit exits 1" test "$status" = 1
+check "audit reports COULD NOT CHECK" grep -qF "REPOSITORY CONTROLS: COULD NOT CHECK" "$work/out"
+check "audit does not report PASS" eval '! grep -qF "REPOSITORY CONTROLS: PASS" "$work/out"'
+run_record rulesets_denied withcond 8797 true
+check "record warns but exits 0" test "$status" = 0
+check "record reports COULD NOT CHECK" grep -qF "RELEASE RECORD PR: COULD NOT CHECK" "$work/out"
+check "record does not report PASS" eval '! grep -qF "RELEASE RECORD PR: PASS" "$work/out"'
+stop_server
+
+# Case 8: the ruleset list answers but one ruleset cannot be read in full -> same outcome.
+echo "case: ruleset details unreadable"
+start_server ruleset_detail_denied withcond 8798
+run_audit ruleset_detail_denied withcond 8798
+check "audit exits 1" test "$status" = 1
+check "audit reports COULD NOT CHECK" grep -qF "REPOSITORY CONTROLS: COULD NOT CHECK" "$work/out"
+run_record ruleset_detail_denied withcond 8798 true
+check "record warns but exits 0" test "$status" = 0
+check "record reports COULD NOT CHECK" grep -qF "RELEASE RECORD PR: COULD NOT CHECK" "$work/out"
+check "record does not report PASS" eval '! grep -qF "RELEASE RECORD PR: PASS" "$work/out"'
+stop_server
+
 if (( failed )); then
   echo "REPOSITORY CONTROLS STUB: FAIL: $failed of $((passed + failed)) check(s) failed" >&2
   exit 1
 fi
-echo "REPOSITORY CONTROLS STUB: PASS: $passed checks across 5 cases"
+echo "REPOSITORY CONTROLS STUB: PASS: $passed checks across 8 cases"

@@ -161,14 +161,20 @@ grep -F 'allow_force_pushes' "$CONTROLS" >/dev/null || fail "repository controls
 for owned in '/app/src/main/java/org/stohncoin/wallet/security/' '/app/src/main/java/org/stohncoin/wallet/runtime/' '/.github/'; do
   grep -F "$owned" "$CODEOWNERS" >/dev/null || fail "CODEOWNERS does not cover $owned"
 done
-grep -F 'tools/verify-repository-controls.sh --push' "$WORKFLOW" >/dev/null \
-  || fail "the release job does not check that its record commit can land"
+grep -F 'tools/verify-repository-controls.sh --record' "$WORKFLOW" >/dev/null \
+  || fail "the release job does not check that its record commit can pass a pull request"
 grep -F 'STOHN_COMMIT_SIGNING_KEY' "$WORKFLOW" >/dev/null || fail "the release record commit has no signing key"
-grep -F 'git commit "${sign[@]}"' "$WORKFLOW" >/dev/null || fail "the release record commit is never signed"
-grep -F 'git verify-commit HEAD' "$WORKFLOW" >/dev/null || fail "the release record signature is not verified before the push"
+grep -F 'git commit -S' "$WORKFLOW" >/dev/null || fail "the release record commit is never signed"
+grep -F 'git verify-commit HEAD' "$WORKFLOW" >/dev/null || fail "the release record signature is not verified before it is offered"
+# main takes reviewed commits only, so the record is a pull request rather than a push. The token is
+# what makes the required checks run at all: a branch pushed with GITHUB_TOKEN starts no workflow.
+grep -F 'gh pr create' "$WORKFLOW" >/dev/null || fail "the release record is not offered as a pull request"
+grep -F 'STOHN_RELEASE_RECORD_TOKEN' "$WORKFLOW" >/dev/null \
+  || fail "the release record pull request has no token that can trigger the required checks"
 readonly_jobs=$(grep -c '^      contents: read$' "$WORKFLOW" || true)
-(( readonly_jobs == 5 )) || fail "only $readonly_jobs of the five read-only jobs declare permissions: contents: read"
-grep -F 'contents: write' "$WORKFLOW" >/dev/null || fail "release job lost its contents: write"
+(( readonly_jobs == 6 )) || fail "only $readonly_jobs of the six read-only jobs declare permissions: contents: read"
+! grep -E '^      contents: write$' "$WORKFLOW" >/dev/null \
+  || fail "a job asks for contents: write; the record is offered with STOHN_RELEASE_RECORD_TOKEN instead"
 # The new gates (doc names and script modes) are only effective if the workflow still runs them;
 # a step dropped from android-build.yml would let a renamed or non-executable script land uncaught.
 for required_gate in tools/security-audit.sh tools/verify-doc-names.sh tools/verify-script-modes.sh; do
