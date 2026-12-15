@@ -41,8 +41,21 @@ import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.delay
 import org.stohncoin.wallet.security.AppAuthManager
 import org.stohncoin.wallet.security.BiometricKey
-import javax.crypto.Cipher
-import javax.crypto.spec.GCMParameterSpec
+
+/** Shown when a biometric attempt failed in a way that needs the user to set it up again. */
+internal const val BIOMETRIC_RESET_MESSAGE =
+    "Biometric unlock failed and was turned off. Set it up again in Security."
+
+/**
+ * Handles a failed biometric cipher: turns the preference off, deletes the unusable key and
+ * returns the message for the lock screen. The actions are parameters so a JVM test can pin the
+ * order and the message without an Android Keystore.
+ */
+internal fun recoverBiometricAfterFailure(turnOff: () -> Unit, deleteKey: () -> Unit): String {
+    turnOff()
+    deleteKey()
+    return BIOMETRIC_RESET_MESSAGE
+}
 
 /**
  * Gate shown on cold start and after the app returns from a background period longer than the
@@ -60,7 +73,15 @@ fun LockScreen(onUnlocked: () -> Unit) {
     // transient - a device that has not been unlocked since boot, for instance.
     var storeAvailable by remember { mutableStateOf(AppAuthManager.isStoreAvailable(context)) }
     val hasPin = remember(storeAvailable) { AppAuthManager.hasPin(context) }
-    val biometricEnabled = remember(storeAvailable) { AppAuthManager.isBiometricEnabled(context) }
+    var biometricEnabled by remember(storeAvailable) { mutableStateOf(AppAuthManager.isBiometricEnabled(context)) }
+
+    fun resetBiometricAfterFailure() {
+        error = recoverBiometricAfterFailure(
+            turnOff = { AppAuthManager.setBiometricEnabled(context, false) },
+            deleteKey = BiometricKey::delete
+        )
+        biometricEnabled = false
+    }
 
     fun showBiometric() {
         if (!hasPin) return
@@ -76,45 +97,26 @@ fun LockScreen(onUnlocked: () -> Unit) {
             }
             return
         }
-        // Users who enabled biometric before the CryptoObject change have no token yet. Create one
-        // lazily so they are not locked out; if that fails, fall back to the PIN.
-        val token = BiometricKey.readToken(context) ?: run {
-            if (BiometricKey.createToken(context)) BiometricKey.readToken(context) else null
-        } ?: run {
-            AppAuthManager.setBiometricEnabled(context, false)
-            BiometricKey.delete(context)
-            error = "Biometric unlock needs to be set up again"
-            return
-        }
-        val key = BiometricKey.getOrCreateKey() ?: run {
-            error = "Biometric unlock is not set up"
-            return
-        }
-        val cipher = try {
-            Cipher.getInstance("AES/GCM/NoPadding").apply {
-                init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, token.first))
-            }
-        } catch (e: Exception) {
-            error = "Biometric unlock is not set up"
+        // The key is created on first use, so a user who enabled biometric on an older release
+        // needs no extra setup; a key invalidated by an enrollment change is replaced here.
+        val cipher = BiometricKey.createCipher() ?: run {
+            resetBiometricAfterFailure()
             return
         }
         val prompt = BiometricPrompt(activity, executor, object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                 super.onAuthenticationSucceeded(result)
-                // Gate access on a successful decryption: a bypassed callback never reaches here
-                // with a usable result, and doFinal fails if the Keystore key was not authenticated.
-                val cryptoCipher = result.cryptoObject?.cipher
-                val ok = try {
-                    cryptoCipher != null && BiometricKey.decryptWith(cipher, context)
-                } catch (e: Exception) {
-                    false
-                }
-                if (ok) {
+                // Gate access on the cipher the prompt returned: the Keystore completes the
+                // operation only after a strong biometric authenticated this key.
+                if (BiometricKey.complete(result.cryptoObject?.cipher)) {
                     blockedMillis = 0L
                     error = null
                     onUnlocked()
                 } else {
-                    error = "Biometric authentication failed"
+                    // The prompt succeeded but the Keystore could not complete the cipher (for
+                    // example, the key was invalidated again). Retrying would fail the same way,
+                    // so turn biometric off and ask the user to set it up again.
+                    resetBiometricAfterFailure()
                 }
             }
 
@@ -159,18 +161,11 @@ fun LockScreen(onUnlocked: () -> Unit) {
         error = error,
         blockedMillis = blockedMillis,
         onUnlock = {
-            // Capture whether this PIN is still on the legacy format before it is rewritten, so the
-            // one-time migration notice can be shown exactly once.
-            val wasLegacy = AppAuthManager.hasLegacyPin(context)
             when (val verdict = AppAuthManager.submitPin(context, pin)) {
                 is AppAuthManager.PinVerdict.Success -> {
                     pin = ""
                     error = null
                     blockedMillis = 0L
-                    if (wasLegacy && !AppAuthManager.isLegacyPinNoticeShown(context)) {
-                        toast(context, "Your PIN was upgraded to the new format.")
-                        AppAuthManager.markLegacyPinNoticeShown(context)
-                    }
                     onUnlocked()
                 }
                 is AppAuthManager.PinVerdict.Incorrect -> {

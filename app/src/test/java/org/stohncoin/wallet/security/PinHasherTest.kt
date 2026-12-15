@@ -1,6 +1,5 @@
 package org.stohncoin.wallet.security
 
-import java.security.MessageDigest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -28,41 +27,11 @@ class PinHasherTest {
     }
 
     @Test
-    fun legacyUnsaltedDigestStillVerifiesAndIsFlaggedForUpgrade() {
-        val legacy = PinHasher.legacySha256Hex("2468".toCharArray())
-        assertTrue(PinHasher.isLegacy(legacy))
-        assertTrue(PinHasher.verify("2468".toCharArray(), legacy))
-        assertFalse(PinHasher.verify("8642".toCharArray(), legacy))
-        assertFalse(
-            "a PBKDF2 record must not be treated as legacy",
-            PinHasher.isLegacy(PinHasher.hash("2468".toCharArray(), iterations = iterations))
-        )
-    }
-
-    @Test
-    fun theLegacyDigestIsTheOneEarlierReleasesStored() {
-        // Stored by the release that hashed the PIN's UTF-8 bytes before upgrading to PBKDF2. If
-        // this changes, a PIN set by that release stops unlocking and its owner is locked out.
-        val stored = "a1fb4e703a9ef1fa4936801721ff285a97ac85330856674412e054892afe6972"
-        assertEquals(stored, PinHasher.legacySha256Hex("2468".toCharArray()))
-        assertTrue("a legacy record from the field must still verify", PinHasher.verify("2468".toCharArray(), stored))
-    }
-
-    /**
-     * The legacy digest hashed `String(pin).getBytes(UTF_8)`. A PIN is digits today, so the malformed
-     * path is unreachable from the lock screen, but the digest is what an older release recorded: this
-     * compares the helper against the String path instead of against itself.
-     */
-    @Test
-    fun theLegacyDigestOfAMalformedPinMatchesTheStringDigest() {
-        val loneSurrogate = charArrayOf('\uD800')
-        val asTheOldReleaseHashed = MessageDigest.getInstance("SHA-256")
-            .digest(String(loneSurrogate).toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-
-        assertEquals(asTheOldReleaseHashed, PinHasher.legacySha256Hex(loneSurrogate))
-        assertEquals(PinHasher.legacySha256Hex(charArrayOf('?')), PinHasher.legacySha256Hex(loneSurrogate))
-        assertTrue("a record written for that PIN must still verify", PinHasher.verify(loneSurrogate, asTheOldReleaseHashed))
+    fun unsaltedSha256RecordsAreRejected() {
+        // No public release stored the old digest, so the reader is gone: such a record must not
+        // open the lock.
+        val oldDigest = "a1fb4e703a9ef1fa4936801721ff285a97ac85330856674412e054892afe6972"
+        assertFalse(PinHasher.verify("2468".toCharArray(), oldDigest))
     }
 
     @Test
@@ -72,6 +41,8 @@ class PinHasherTest {
             "",
             "   ",
             "garbage",
+            // An unsalted SHA-256 digest of the PIN is no longer an accepted record.
+            "a1fb4e703a9ef1fa4936801721ff285a97ac85330856674412e054892afe6972",
             "pbkdf2-sha256\$" + iterations + "\$not-base64\$not-base64",
             // iteration count below the floor must not be honoured
             "pbkdf2-sha256\$1000\$AAAAAAAAAAAAAAAAAAAAAA\$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",

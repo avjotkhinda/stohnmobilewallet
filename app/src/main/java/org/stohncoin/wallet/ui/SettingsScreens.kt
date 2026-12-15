@@ -355,19 +355,11 @@ fun SecurityPage(info: WalletRpc.WalletInfoSnapshot?, onBackup: () -> Unit, onCh
                 Icons.Default.Fingerprint,
                 onClick = {
                     val enabled = !biometricEnabled
-                    if (enabled) {
-                        if (!BiometricKey.createToken(context)) {
-                            Toast.makeText(context, "Biometric unlock could not be set up on this device", Toast.LENGTH_LONG).show()
-                            return@SettingCard
-                        }
-                    } else {
-                        BiometricKey.delete(context)
-                    }
                     if (AppAuthManager.setBiometricEnabled(context, enabled)) {
+                        if (!enabled) BiometricKey.delete()
                         biometricEnabled = enabled
                         Toast.makeText(context, if (enabled) "Biometric unlock enabled" else "Biometric unlock disabled", Toast.LENGTH_SHORT).show()
                     } else {
-                        if (enabled) BiometricKey.delete(context)
                         Toast.makeText(context, "Set an app-lock PIN before enabling biometric unlock", Toast.LENGTH_LONG).show()
                     }
                 }
@@ -460,7 +452,7 @@ fun SecurityPage(info: WalletRpc.WalletInfoSnapshot?, onBackup: () -> Unit, onCh
                 androidx.compose.material3.TextButton(onClick = {
                     if (hasPin) {
                         AppAuthManager.clearPin(context)
-                        BiometricKey.delete(context)
+                        BiometricKey.delete()
                         hasPin = false
                         appLockEnabled = false
                         biometricEnabled = false

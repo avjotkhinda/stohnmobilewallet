@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -150,5 +151,27 @@ class LockScreenTest {
         compose.onNodeWithText("Use Biometric/Device Unlock").performClick()
 
         assertTrue(biometricRequested)
+    }
+
+    @Test
+    fun `a failed biometric cipher turns biometric off, deletes the key and explains the reset`() {
+        val calls = mutableListOf<String>()
+
+        val message = recoverBiometricAfterFailure(
+            turnOff = { calls += "turnOff" },
+            deleteKey = { calls += "deleteKey" }
+        )
+
+        assertEquals(listOf("turnOff", "deleteKey"), calls)
+        assertEquals(BIOMETRIC_RESET_MESSAGE, message)
+    }
+
+    @Test
+    fun `the reset message is shown beside the PIN field and the biometric button is gone`() {
+        render(biometricEnabled = false, error = BIOMETRIC_RESET_MESSAGE)
+
+        compose.onNodeWithText(BIOMETRIC_RESET_MESSAGE).assertIsDisplayed()
+        compose.onNodeWithText("Use Biometric/Device Unlock").assertDoesNotExist()
+        compose.onNodeWithText("Enter PIN").assertIsDisplayed()
     }
 }

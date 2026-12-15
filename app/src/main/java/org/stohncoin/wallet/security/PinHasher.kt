@@ -9,14 +9,12 @@ import javax.crypto.spec.PBEKeySpec
 /**
  * Salted, slow KDF for the app-lock PIN.
  *
- * Stored form: `pbkdf2-sha256$<iterations>$<saltBase64>$<hashBase64>`. The previous release stored
- * an unsalted SHA-256 digest of the PIN, which is trivially reversible for a 4–6 digit secret.
- * [verify] still accepts that legacy form so an existing PIN keeps working, and [isLegacy] tells the
- * caller to rewrite the record with [hash] as soon as the PIN is proven correct.
+ * Stored form: `pbkdf2-sha256$<iterations>$<saltBase64>$<hashBase64>`. No public release stored
+ * the older unsalted SHA-256 digest, so [verify] accepts only this format.
  *
  * The PIN arrives as a [CharArray], never a [String]: every call site converts once and wipes its
- * array afterwards, so the KDF, the legacy digest and the comparison never make a copy that cannot
- * be cleared. The caller keeps ownership of the array - this class does not wipe it.
+ * array afterwards, so the KDF and the comparison never make a copy that cannot be cleared. The
+ * caller keeps ownership of the array - this class does not wipe it.
  *
  * Pure JVM on purpose: the PIN policy stays unit-testable without an Android device.
  */
@@ -44,38 +42,12 @@ object PinHasher {
     /** Constant-time verification. Returns false for malformed or unrecognised records. */
     fun verify(pin: CharArray, stored: String?): Boolean {
         if (pin.isEmpty() || stored.isNullOrBlank()) return false
-        val parsed = parse(stored)
-        if (parsed != null) {
-            val derived = derive(pin, parsed.salt, parsed.iterations)
-            return try {
-                MessageDigest.isEqual(derived, parsed.hash)
-            } finally {
-                derived.fill(0)
-            }
-        }
-        if (!isLegacy(stored)) return false
-        val expected = legacySha256Hex(pin).toByteArray(Charsets.US_ASCII)
-        val actual = stored.trim().lowercase().toByteArray(Charsets.US_ASCII)
-        return MessageDigest.isEqual(expected, actual)
-    }
-
-    /** True when the record is the old unsalted SHA-256 digest and must be upgraded. */
-    // Removed once LEGACY_PIN_DEADLINE_VERSION is set and that release ships: past the deadline
-    // AppAuthManager refuses a legacy record before verify() is ever called.
-    fun isLegacy(stored: String?): Boolean =
-        !stored.isNullOrBlank() && !stored.startsWith("$PREFIX\$")
-
-    /**
-     * The digest an earlier release stored: SHA-256 over the UTF-8 bytes of the PIN. Those bytes are
-     * made from the characters directly and wiped afterwards, so this path adds no immutable copy
-     * of the PIN. The copy the lock screen's text field holds is still there and cannot be wiped.
-     */
-    internal fun legacySha256Hex(pin: CharArray): String {
-        val bytes = Utf8Chars.toBytes(pin)
+        val parsed = parse(stored) ?: return false
+        val derived = derive(pin, parsed.salt, parsed.iterations)
         return try {
-            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            MessageDigest.isEqual(derived, parsed.hash)
         } finally {
-            bytes.fill(0)
+            derived.fill(0)
         }
     }
 

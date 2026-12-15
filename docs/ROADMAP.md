@@ -39,7 +39,7 @@ Current status, remaining work, and the order to do it in.
 
 Small, self-contained, and the current weak point.
 
-- [x] Replace the unsalted PIN hash with a salted, slow KDF (PBKDF2-HMAC-SHA256, ≥200k iterations, 16-byte random salt) or a Keystore-bound verifier. Store only the verifier. — `PinHasher`, 210k iterations, legacy digest accepted once and upgraded on first correct entry.
+- [x] Replace the unsalted PIN hash with a salted, slow KDF (PBKDF2-HMAC-SHA256, ≥200k iterations, 16-byte random salt) or a Keystore-bound verifier. Store only the verifier. — `PinHasher`, 210k iterations; only the PBKDF2 record is accepted, because no public release stored the old digest.
 - [x] Add attempt throttling: exponential backoff after 5 failures, wipe-after-N option documented. — `PinThrottle` persists the counter and block expiry, so a restart does not reset it; the wipe policy is written down in `SECURITY.md` instead of implemented, because the wallet has no remote channel.
 - [x] Require a PIN before biometric unlock can be enabled; disable biometric whenever the PIN is cleared. — enforced in `AppAuthManager`, refused with a toast in Settings.
 - [x] Re-lock on background. — decided in `onStart` by the pure `LockGate`; grace is configurable from Settings → Security (immediately / 30 seconds default / 2 minutes) so a system dialog does not bounce the user back to the lock.
@@ -123,17 +123,6 @@ Small, self-contained, and the current weak point.
 | **M4** | Test + CI depth | Instrumented tests and static analysis gate in CI |
 | **M5** | Signed, reproducible release | Signed APK from CI with published checksums |
 | **M6** | Docs complete | `docs/` restored and `FILES.txt` accurate |
-
-## Planned: legacy PIN migration deadline (SMA-07)
-
-The app still accepts the old unsalted SHA-256 PIN verifier and upgrades it to PBKDF2-HMAC-SHA256 on the next successful login. Records that never log in again stay on the weaker format, so plan a controlled end to that support.
-
-- **Trigger.** Set: `LEGACY_PIN_DEADLINE_VERSION = "0.35"`. Releases up to 0.34 keep reading and migrating legacy records; from 0.35 a legacy record is refused and reported as unset. Tracked by a single constant, `LEGACY_PIN_DEADLINE_VERSION`, compared against `RuntimeManifest.APP_VERSION`.
-- **Before the deadline.** On unlock, if the stored verifier is legacy, show a one-time in-app notice that asks the user to unlock once to migrate. Log the migration in the existing test coverage; do not change the storage format.
-- **At the deadline release.** Remove the legacy reader. An account that still holds a legacy verifier is treated as having no PIN: the user sets a new one on next launch. No funds are at risk, because the PIN protects local access only.
-- **Tests.** A valid legacy PIN still authenticates and migrates exactly once; an invalid legacy PIN never triggers migration; after the deadline, a legacy record is refused and reported as unset.
-- **Rollback.** If a problem appears, re-enable the reader behind a build flag for one more release rather than reverting the whole change.
-- **Docs.** `SECURITY.md` records the deadline version once it is chosen and the date it takes effect.
 
 ## Explicitly out of scope for now
 

@@ -7,7 +7,6 @@ import android.util.Log
 import androidx.core.content.edit
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
-import org.stohncoin.wallet.runtime.RuntimeManifest
 
 /**
  * App-lock state: PIN verifier, biometric preference and attempt throttling.
@@ -44,43 +43,12 @@ object AppAuthManager {
     internal const val KEY_ELAPSED_ANCHOR = "unlock_elapsed_anchor"
     internal const val KEY_ELAPSED_STALE = "unlock_elapsed_stale"
     internal const val KEY_LOCK_GRACE = "lock_grace_millis"
-    internal const val KEY_LEGACY_PIN_NOTICE_SHOWN = "legacy_pin_notice_shown"
 
     // A longer PIN is the cheapest strength a local lock can gain: the throttle caps guessing, but
     // a 4-digit PIN is only 10,000 values. The floor applies when a PIN is set; [submitPin] does
     // not check the length, so a PIN set by an older release still unlocks the app.
     const val MIN_PIN_LENGTH = 6
     const val MAX_PIN_LENGTH = 6
-
-    // The release after which an unsalted legacy PIN verifier is no longer accepted. Compared
-    // against [RuntimeManifest.APP_VERSION]. Set to 0.35: the current release (0.33) and the next
-    // signed one (0.34) still read and migrate legacy records; from 0.35 a legacy record is
-    // refused and reported as unset, so the user sets a fresh PIN.
-    const val LEGACY_PIN_DEADLINE_VERSION = "0.35"
-
-    /**
-     * Whether the running release is at or past the legacy-PIN deadline. A blank deadline disables
-     * the check entirely, so a normal build never refuses a legacy record.
-     */
-    fun isLegacyPinDeadlineReached(
-        currentVersion: String = RuntimeManifest.APP_VERSION,
-        deadlineVersion: String = LEGACY_PIN_DEADLINE_VERSION
-    ): Boolean {
-        if (deadlineVersion.isBlank()) return false
-        return compareVersions(currentVersion, deadlineVersion) >= 0
-    }
-
-    private fun compareVersions(a: String, b: String): Int {
-        val pa = a.split(".")
-        val pb = b.split(".")
-        val n = maxOf(pa.size, pb.size)
-        for (i in 0 until n) {
-            val x = pa.getOrElse(i) { "0" }.toIntOrNull() ?: 0
-            val y = pb.getOrElse(i) { "0" }.toIntOrNull() ?: 0
-            if (x != y) return x.compareTo(y)
-        }
-        return 0
-    }
 
     /**
      * How to say the PIN length in one phrase: "6" when the floor and ceiling agree, "4-6" when
@@ -215,38 +183,8 @@ object AppAuthManager {
     /** Fail closed: reported as present so nothing reads a broken store as "no lock configured". */
     fun hasPin(context: Context): Boolean = prefs(context)?.let { hasPin(it) } ?: true
 
-    internal fun hasPin(
-        store: SharedPreferences,
-        currentVersion: String = RuntimeManifest.APP_VERSION,
-        deadlineVersion: String = LEGACY_PIN_DEADLINE_VERSION
-    ): Boolean {
-        val stored = store.getString(KEY_UNLOCK_PIN, null)
-        if (stored.isNullOrBlank()) return false
-        // Past the deadline a legacy record counts as no PIN at all: the user sets a new one.
-        if (PinHasher.isLegacy(stored) && isLegacyPinDeadlineReached(currentVersion, deadlineVersion)) return false
-        return true
-    }
-
-    /** True when the stored verifier is the old unsalted SHA-256 digest. */
-    fun hasLegacyPin(context: Context): Boolean = prefs(context)?.let { hasLegacyPin(it) } ?: false
-
-    internal fun hasLegacyPin(store: SharedPreferences): Boolean =
-        PinHasher.isLegacy(store.getString(KEY_UNLOCK_PIN, null))
-
-    /** True once the one-time legacy notice has been shown. */
-    fun isLegacyPinNoticeShown(context: Context): Boolean =
-        prefs(context)?.let { isLegacyPinNoticeShown(it) } ?: false
-
-    internal fun isLegacyPinNoticeShown(store: SharedPreferences): Boolean =
-        store.getBoolean(KEY_LEGACY_PIN_NOTICE_SHOWN, false)
-
-    fun markLegacyPinNoticeShown(context: Context) {
-        prefs(context)?.let { markLegacyPinNoticeShown(it) }
-    }
-
-    internal fun markLegacyPinNoticeShown(store: SharedPreferences) {
-        store.edit { putBoolean(KEY_LEGACY_PIN_NOTICE_SHOWN, true) }
-    }
+    internal fun hasPin(store: SharedPreferences): Boolean =
+        !store.getString(KEY_UNLOCK_PIN, null).isNullOrBlank()
 
     /**
      * Verifies a PIN under the throttle policy and records the outcome.
@@ -265,9 +203,7 @@ object AppAuthManager {
         store: SharedPreferences,
         pin: String,
         now: Long,
-        elapsedNow: Long = now,
-        currentVersion: String = RuntimeManifest.APP_VERSION,
-        deadlineVersion: String = LEGACY_PIN_DEADLINE_VERSION
+        elapsedNow: Long = now
     ): PinVerdict {
         val persisted = PinThrottle.State(
             failures = store.getInt(KEY_FAILURES, 0),
@@ -290,10 +226,6 @@ object AppAuthManager {
             return PinVerdict.Blocked(PinThrottle.remainingMillis(state, now, elapsedNow))
         }
         val stored = store.getString(KEY_UNLOCK_PIN, null) ?: return PinVerdict.Incorrect
-        // Past the deadline a legacy record is refused and reported as unset: no unlock, no migration.
-        if (PinHasher.isLegacy(stored) && isLegacyPinDeadlineReached(currentVersion, deadlineVersion)) {
-            return PinVerdict.Incorrect
-        }
         val secret = pin.toCharArray()
         try {
             if (PinHasher.verify(secret, stored)) {
@@ -304,8 +236,6 @@ object AppAuthManager {
                     putLong(KEY_BLOCKED_UNTIL_ELAPSED, success.blockedUntilElapsed)
                     putLong(KEY_ELAPSED_ANCHOR, success.elapsedAnchor)
                     putBoolean(KEY_ELAPSED_STALE, success.elapsedStale)
-                    // A correct PIN is the moment a legacy unsalted digest can be replaced safely.
-                    if (PinHasher.isLegacy(stored)) putString(KEY_UNLOCK_PIN, PinHasher.hash(secret))
                 }
                 return PinVerdict.Success
             }

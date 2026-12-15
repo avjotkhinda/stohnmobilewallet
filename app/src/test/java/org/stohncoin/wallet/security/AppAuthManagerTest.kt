@@ -253,22 +253,6 @@ class AppAuthManagerTest {
     }
 
     @Test
-    fun `a legacy unsalted digest opens the lock once and is replaced immediately`() {
-        // Users upgrading from the release that stored a bare SHA-256 keep their PIN, and the next
-        // successful unlock rewrites the record in the salted format.
-        store.edit()
-            .putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.legacySha256Hex("123456".toCharArray()))
-            .putBoolean(AppAuthManager.KEY_APP_LOCK_ENABLED, true)
-            .commit()
-
-        assertEquals(AppAuthManager.PinVerdict.Success, AppAuthManager.submitPin(store, "123456", NOW))
-
-        val upgraded = store.getString(AppAuthManager.KEY_UNLOCK_PIN, null)
-        assertFalse("the weak digest survived a successful unlock", PinHasher.isLegacy(upgraded))
-        assertTrue(PinHasher.verify("123456".toCharArray(), upgraded))
-    }
-
-    @Test
     fun `the PIN length text names one number while the range is one number`() {
         // "6-6" reads as a mistake; a range that really spans two numbers still has to say both.
         assertEquals("6", AppAuthManager.pinLengthText())
@@ -286,62 +270,6 @@ class AppAuthManagerTest {
             .commit()
 
         assertEquals(AppAuthManager.PinVerdict.Success, AppAuthManager.submitPin(store, "1234", NOW))
-    }
-
-    @Test
-    fun `a failed attempt against a legacy digest leaves it alone`() {
-        store.edit().putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.legacySha256Hex("123456".toCharArray())).commit()
-
-        assertEquals(AppAuthManager.PinVerdict.Incorrect, AppAuthManager.submitPin(store, "999999", NOW))
-
-        assertTrue(PinHasher.isLegacy(store.getString(AppAuthManager.KEY_UNLOCK_PIN, null)))
-    }
-
-    @Test
-    fun `a valid legacy PIN authenticates and migrates before the deadline`() {
-        store.edit()
-            .putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.legacySha256Hex("123456".toCharArray()))
-            .putBoolean(AppAuthManager.KEY_APP_LOCK_ENABLED, true)
-            .commit()
-
-        assertEquals(
-            AppAuthManager.PinVerdict.Success,
-            AppAuthManager.submitPin(store, "123456", NOW, NOW, "0.9", "1.0")
-        )
-
-        val upgraded = store.getString(AppAuthManager.KEY_UNLOCK_PIN, null)
-        assertFalse("the weak digest survived a successful unlock", PinHasher.isLegacy(upgraded))
-        assertTrue(PinHasher.verify("123456".toCharArray(), upgraded))
-    }
-
-    @Test
-    fun `an invalid legacy PIN never triggers migration`() {
-        store.edit().putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.legacySha256Hex("123456".toCharArray())).commit()
-
-        assertEquals(AppAuthManager.PinVerdict.Incorrect, AppAuthManager.submitPin(store, "999999", NOW, NOW, "0.9", "1.0"))
-
-        assertTrue(PinHasher.isLegacy(store.getString(AppAuthManager.KEY_UNLOCK_PIN, null)))
-    }
-
-    @Test
-    fun `after the deadline a legacy record is refused and reported as unset`() {
-        store.edit()
-            .putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.legacySha256Hex("123456".toCharArray()))
-            .putBoolean(AppAuthManager.KEY_APP_LOCK_ENABLED, true)
-            .commit()
-
-        // Reported as unset: the record no longer counts as a PIN.
-        assertFalse(AppAuthManager.hasPin(store, "99.0", "1.0"))
-
-        // Refused: no unlock and no migration.
-        assertEquals(
-            AppAuthManager.PinVerdict.Incorrect,
-            AppAuthManager.submitPin(store, "123456", NOW, NOW, "99.0", "1.0")
-        )
-        assertTrue(
-            "a refused legacy record must not be migrated",
-            PinHasher.isLegacy(store.getString(AppAuthManager.KEY_UNLOCK_PIN, null))
-        )
     }
 
     @Test
@@ -377,31 +305,6 @@ class AppAuthManagerTest {
         assertEquals("lock_grace_millis", AppAuthManager.KEY_LOCK_GRACE)
     }
 
-    @Test
-    fun `hasLegacyPin is true only for an unsalted digest`() {
-        assertFalse(AppAuthManager.hasLegacyPin(store))
-
-        store.edit().putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.legacySha256Hex("123456".toCharArray())).commit()
-        assertTrue(AppAuthManager.hasLegacyPin(store))
-
-        store.edit().putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.hash("123456".toCharArray())).commit()
-        assertFalse(AppAuthManager.hasLegacyPin(store))
-    }
-
-    @Test
-    fun `the legacy notice flag round trips and defaults to unshown`() {
-        assertFalse(AppAuthManager.isLegacyPinNoticeShown(store))
-
-        AppAuthManager.markLegacyPinNoticeShown(store)
-        assertTrue(AppAuthManager.isLegacyPinNoticeShown(store))
-    }
-
-    @Test
-    fun `clearing the PIN does not clear the legacy notice flag`() {
-        AppAuthManager.markLegacyPinNoticeShown(store)
-        AppAuthManager.clearPin(store)
-        assertTrue(AppAuthManager.isLegacyPinNoticeShown(store))
-    }
 
     private companion object {
         const val NOW = 1_700_000_000_000L

@@ -100,7 +100,7 @@ rediscovered:
   bundle) and empties it on send, cancel and dismissal; the backup screen empties its password
   after every export, restore or verification.
 - **The app-lock PIN.** `PinHasher` takes a `CharArray` and never holds the PIN as text: the
-  PBKDF2 record, the legacy SHA-256 digest and the constant-time comparison all work from that
+  PBKDF2 record and the constant-time comparison all work from that
   array, which `AppAuthManager` converts once per attempt and wipes afterwards. The `String` that
   `submitPin`/`setPin` receive is the lock screen's text-field value, and the one copy that cannot
   be avoided while the user is typing. The send screen drops its `String` as soon as the writable
@@ -206,10 +206,6 @@ recoverable in-app, and losing it means losing the backup.
 The controls above describe what the source does, not what has been proven. The open items are:
 
 - No independent security review, and no on-device validation of the runtime, backup or app lock.
-- Legacy unsalted PIN verifiers are still readable for compatibility until release 0.35: releases up to
-  0.34 accept and migrate them on the next correct entry, and from 0.35 a legacy record is refused
-  and reported as unset, so the user sets a fresh PIN. Tracked by `LEGACY_PIN_DEADLINE_VERSION`
-  in `AppAuthManager`.
 - App lock uses five free attempts then exponential backoff from thirty seconds capped at
   fifteen minutes. `docs/APP_LOCK_DEVICE_MATRIX.md` is the plan for raising those values once the
   on-device matrix has run; they are pinned by `PinThrottle` tests.
