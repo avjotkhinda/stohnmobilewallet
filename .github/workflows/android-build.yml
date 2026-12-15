@@ -223,8 +223,8 @@ jobs:
 
   # Release packaging: builds the pinned PRoot bundle, verifies it against RuntimeManifest,
   # then assembles a signed APK. Gradle itself refuses to emit an unsigned release
-  # (app/build.gradle.kts taskGraph check), so the build steps only run when a keystore
-  # secret is present; otherwise the job reports that the release was skipped.
+  # (app/build.gradle.kts taskGraph check), so the build steps only run when the keystore and
+  # commit signing key secrets are present; otherwise the job warns and reports the skipped release.
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: build
@@ -245,7 +245,7 @@ jobs:
       actions: read
       pull-requests: write
     outputs:
-      signed: ${{ steps.signing.outputs.configured }}
+      signed: ${{ steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -260,9 +260,9 @@ jobs:
           cache-provider: basic
 
       # main requires signed commits, and the release record is committed on the runner, so the
-      # commit is signed with an SSH key held in a repository secret. When no key is set and a
-      # keystore is present, the job stops before the build instead of failing after it; without a
-      # keystore the release is skipped and no record commit is needed.
+      # commit is signed with an SSH key held in a repository secret. When no key is set, the signed
+      # release is skipped with a warning: a record commit that could never be signed must not fail
+      # every push to main.
       - name: Configure commit signing for the release record
         id: commit_signing
         env:
@@ -270,7 +270,7 @@ jobs:
         run: |
           if [ -z "$COMMIT_SIGNING_KEY" ]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Release record commit will be unsigned::No STOHN_COMMIT_SIGNING_KEY is set, so the release record is committed without a signature. A main branch that requires signed commits will refuse to merge the pull request."
+            echo "::notice title=Release record commit will be unsigned::No STOHN_COMMIT_SIGNING_KEY is set, so the signed release is skipped."
             exit 0
           fi
           umask 077
@@ -287,10 +287,11 @@ jobs:
           git config gpg.ssh.allowedSignersFile "$RUNNER_TEMP/allowed-signers"
           echo "configured=true" >> "$GITHUB_OUTPUT"
 
-      # Fails before the build rather than after it: a record commit that main would refuse is not
-      # worth ten minutes of building. It only knows what it can read, so an unreadable setting is
-      # a warning and GitHub's answer to the pull request stays the authority.
+      # Reports early whether main accepts the release record commit, before ten minutes of
+      # building. It only knows what it can read, so an unreadable setting is a warning and the
+      # pull request's checks stay the authority.
       - name: Check main accepts the release record commit
+        if: steps.commit_signing.outputs.configured == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           SIGNING_CONFIGURED: ${{ steps.commit_signing.outputs.configured }}
@@ -343,16 +344,6 @@ jobs:
           echo "STOHN_RELEASE_STORE_FILE=$RUNNER_TEMP/stohn-release.jks" >> "$GITHUB_ENV"
           echo "configured=true" >> "$GITHUB_OUTPUT"
 
-      # The release job cannot finish without a signed record commit: its last step offers that
-      # commit as a pull request. Fail here, before the build spends time and uploads an APK, when
-      # no commit signing key is set. Without a keystore the release is skipped above, so this gate
-      # stays out of the way of builds that do not publish a release.
-      - name: Require commit signing key before building a release
-        if: steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured != 'true'
-        run: |
-          echo "::error title=Commit signing key missing::STOHN_COMMIT_SIGNING_KEY is not set, so the release record commit cannot be signed. Set it before a signed release; the job stopped before the build."
-          exit 1
-
       # The baseline's signerSha256 is what catches a build signed by a different key. It is normally
       # recorded by verify-upgrade-compatibility.sh --emit (which reads Signer #1 out of the signed
       # APK), but that only runs once the APK is built. Checking the keystore's own certificate here
@@ -360,7 +351,7 @@ jobs:
       # that is already decoded above. When that secret is missing this step is skipped and the note
       # in the keystore step above explains why the signer cannot be verified.
       - name: Verify release keystore certificate matches the committed baseline signer
-        if: steps.signing.outputs.configured == 'true'
+        if: steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured == 'true'
         env:
           STOHN_RELEASE_STORE_PASSWORD: ${{ secrets.STOHN_RELEASE_STORE_PASSWORD }}
           STOHN_RELEASE_KEY_ALIAS: ${{ secrets.STOHN_RELEASE_KEY_ALIAS }}
@@ -388,32 +379,32 @@ jobs:
           echo "Release keystore certificate matches the committed baseline signer (${ks_cert})."
 
       - name: Build signed release APK
-        if: steps.signing.outputs.configured == 'true'
+        if: steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured == 'true'
         env:
           STOHN_RELEASE_STORE_PASSWORD: ${{ secrets.STOHN_RELEASE_STORE_PASSWORD }}
           STOHN_RELEASE_KEY_ALIAS: ${{ secrets.STOHN_RELEASE_KEY_ALIAS }}
           STOHN_RELEASE_KEY_PASSWORD: ${{ secrets.STOHN_RELEASE_KEY_PASSWORD }}
         run: ./gradlew assembleRelease
       - name: Verify APK runtime payload against RuntimeManifest
-        if: steps.signing.outputs.configured == 'true'
+        if: steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured == 'true'
         run: bash scripts/verify-apk-artifact.sh app/build/outputs/apk/release/app-release.apk
       # An update that cannot install is not a release, and nothing earlier in the pipeline can see
       # that: package, signing certificate and versionCode are only knowable from the built APK.
       - name: Check the APK installs over the last release
-        if: steps.signing.outputs.configured == 'true'
+        if: steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured == 'true'
         run: |
           bash scripts/verify-upgrade-compatibility.sh app/build/outputs/apk/release/app-release.apk
           bash scripts/verify-upgrade-compatibility.sh app/build/outputs/apk/release/app-release.apk \
             --emit app/build/outputs/apk/release/release-baseline.json
       - name: Generate CycloneDX SBOM and checksum file
-        if: steps.signing.outputs.configured == 'true'
+        if: steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured == 'true'
         run: |
           echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
           bash scripts/generate-sbom.sh app/build/outputs/apk/release/app-release.apk
       # The checksum file is what makes a published APK checkable, so a release that cannot sign it
       # is not published at all: the failure here is deliberate, not a skipped step.
       - name: Decode release signing key
-        if: steps.signing.outputs.configured == 'true'
+        if: steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured == 'true'
         env:
           SIGNING_KEY_B64: ${{ secrets.STOHN_RELEASE_SIGNING_KEY_B64 }}
           SIGNING_KEY_FINGERPRINT: ${{ vars.STOHN_RELEASE_SIGNING_KEY_FINGERPRINT }}
@@ -432,18 +423,18 @@ jobs:
           echo "STOHN_RELEASE_SIGNING_KEY=$RUNNER_TEMP/stohn-release-signing-key.pem" >> "$GITHUB_ENV"
           echo "STOHN_RELEASE_SIGNING_KEY_FINGERPRINT=$SIGNING_KEY_FINGERPRINT" >> "$GITHUB_ENV"
       - name: Sign the release checksum file
-        if: steps.signing.outputs.configured == 'true'
+        if: steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured == 'true'
         run: bash scripts/sign-release-checksums.sh app/build/outputs/apk/release/SHA256SUMS
       # The downloader's own procedure, run before anything is uploaded: if this passes with the
       # published public key and the published checksums, it passes on someone else's machine.
       - name: Verify the signature and checksums before upload
-        if: steps.signing.outputs.configured == 'true'
+        if: steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured == 'true'
         working-directory: app/build/outputs/apk/release
         run: |
           openssl pkeyutl -verify -pubin -inkey stohn-release-signing-key.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
           sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.signing.outputs.configured == 'true'
+        if: steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured == 'true'
         with:
           name: stohn-wallet-release-apk
           path: |
@@ -462,7 +453,7 @@ jobs:
       # committed on a branch and offered as a pull request: the three required checks run on it
       # like on any other change, and a maintainer decides the merge.
       - name: Offer the emitted release record as a pull request
-        if: steps.signing.outputs.configured == 'true'
+        if: steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured == 'true'
         env:
           SIGNING_CONFIGURED: ${{ steps.commit_signing.outputs.configured }}
           SIGNING_NAME: ${{ vars.STOHN_COMMIT_SIGNING_NAME }}
@@ -545,9 +536,17 @@ jobs:
         run: rm -f "$RUNNER_TEMP/stohn-release-signing-key.pem"
 
       - name: Report skipped release
-        if: steps.signing.outputs.configured != 'true'
+        if: steps.signing.outputs.configured != 'true' || steps.commit_signing.outputs.configured != 'true'
+        env:
+          SIGNING_CONFIGURED: ${{ steps.signing.outputs.configured }}
+          COMMIT_SIGNING_CONFIGURED: ${{ steps.commit_signing.outputs.configured }}
         run: |
-          echo "::notice title=Release APK skipped::No keystore secret found. Set STOHN_RELEASE_STORE_FILE_B64 (base64-encoded keystore) together with STOHN_RELEASE_STORE_PASSWORD, STOHN_RELEASE_KEY_ALIAS and STOHN_RELEASE_KEY_PASSWORD to publish a signed APK."
+          if [ "${COMMIT_SIGNING_CONFIGURED:-false}" != "true" ]; then
+            echo "::warning title=Commit signing key missing::STOHN_COMMIT_SIGNING_KEY is not set, so the release record commit cannot be signed and the signed release was skipped. Set it to an OpenSSH private key whose public half is on the account that owns the release commit."
+          fi
+          if [ "${SIGNING_CONFIGURED:-false}" != "true" ]; then
+            echo "::notice title=Release APK skipped::No keystore secret found. Set STOHN_RELEASE_STORE_FILE_B64 (base64-encoded keystore) together with STOHN_RELEASE_STORE_PASSWORD, STOHN_RELEASE_KEY_ALIAS and STOHN_RELEASE_KEY_PASSWORD to publish a signed APK."
+          fi
 
   # Builds the same commit again on a second clean runner and compares it with the published APK.
   # Everything a release ships has to be a function of the commit: if two runners disagree, either
