@@ -224,11 +224,17 @@ The controls above describe what the source does, not what has been proven. The 
   and the bionic `stohncoind` build has not been produced, so PRoot remains the only live path.
 - A rooted or compromised device defeats the app lock at runtime; the PIN is a local access
   control, not a defence against a hostile OS.
-- Biometric unlock gates a Keystore-backed AES key via a CryptoObject: access is granted only when
-  decryption of a stored token succeeds, so a bypassed callback cannot unlock on its own. The PIN
-  verifier in EncryptedSharedPreferences under a Keystore key remains the access control; on a
-  compromised device the lock is defeated regardless. Supersedes the earlier advisory-only note and
-  the dismissal of CodeQL alert #1.
+- Biometric unlock gates a Keystore-backed AES key via a CryptoObject: the prompt carries a cipher
+  over that key, and access is granted only when the cipher the prompt returns completes an
+  operation, which the Keystore allows only after a strong biometric authenticated it. A bypassed
+  callback has no usable cipher. If the cipher still cannot complete after the prompt reports
+  success, the app turns biometric unlock off, deletes the key and asks the user to set it up
+  again. The PIN verifier in EncryptedSharedPreferences under a Keystore key remains the access
+  control; on a compromised device the lock is defeated regardless.
+  Supersedes the earlier advisory-only note and the dismissal of CodeQL alert #1. This path is
+  compile-tested and JVM-tested only, not run on a device; `docs/BIOMETRIC_ON_DEVICE_CHECKLIST.md`
+  lists the open on-device checks (enrollment-change invalidation, upgrade from an older release,
+  the device-credential message, normal unlock).
 - See `docs/ROADMAP.md` for the full open-work list.
 
 ## Plaintext key export

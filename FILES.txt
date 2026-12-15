@@ -165,6 +165,7 @@
 ./docs/ALERTS.md
 ./docs/APP_LOCK_DEVICE_MATRIX.md
 ./docs/ARCHITECTURE.md
+./docs/BIOMETRIC_ON_DEVICE_CHECKLIST.md
 ./docs/BUILD.md
 ./docs/RECOVERY.md
 ./docs/REPOSITORY_CONTROLS.md

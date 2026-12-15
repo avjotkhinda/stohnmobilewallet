@@ -158,7 +158,9 @@ Do not record a result you did not see. One FAIL on any row means the values sta
 - **Row 3, Android 12, biometric and Keystore.** Turn biometric unlock on and check that the prompt
   opens the app and that the PIN still works as the fallback. Then, with a PIN set, add a
   fingerprint or change the device lock screen, and open the app. Pass: it stays locked or asks for
-  the PIN again; it must not open and must not show wallet data.
+  the PIN again; it must not open and must not show wallet data. The full biometric pass, including
+  the enrollment-change check (B5), the upgrade over an older release (B6) and the device-credential
+  message (B7), is in `docs/BIOMETRIC_ON_DEVICE_CHECKLIST.md`.
 - **Row 4, Android 14, process death.** On the lock screen, use the back gesture: the app must not
   open. Then kill the app from recents and relaunch. Pass: the block survives. Run step 9 once
   after that kill as well.
