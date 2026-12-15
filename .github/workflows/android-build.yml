@@ -255,9 +255,9 @@ jobs:
           cache-provider: basic
 
       # The record commit at the end of this job is pushed straight to main, and main requires
-      # signed commits, so the commit is signed with an SSH key held in a repository secret. The
-      # step is skippable: without a key the job still builds, and the check below decides whether
-      # an unsigned record commit can land on this repository today.
+      # signed commits, so the commit is signed with an SSH key held in a repository secret. When
+      # no key is set and a keystore is present, the job stops before the build instead of failing
+      # after it; without a keystore the release is skipped and no record commit is needed.
       - name: Configure commit signing for the release record
         id: commit_signing
         env:
@@ -329,6 +329,16 @@ jobs:
           chmod 600 "$RUNNER_TEMP/stohn-release.jks"
           echo "STOHN_RELEASE_STORE_FILE=$RUNNER_TEMP/stohn-release.jks" >> "$GITHUB_ENV"
           echo "configured=true" >> "$GITHUB_OUTPUT"
+
+      # The release job cannot finish without a signed record commit: its last step pushes that
+      # commit to main. Fail here, before the build spends time and uploads an APK, when no commit
+      # signing key is set. Without a keystore the release is skipped above, so this gate stays
+      # out of the way of builds that do not publish a release.
+      - name: Require commit signing key before building a release
+        if: steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured != 'true'
+        run: |
+          echo "::error title=Commit signing key missing::STOHN_COMMIT_SIGNING_KEY is not set, so the release record commit cannot be signed. Set it before a signed release; the job stopped before the build."
+          exit 1
 
       # The baseline's signerSha256 is what catches a build signed by a different key. It is normally
       # recorded by verify-upgrade-compatibility.sh --emit (which reads Signer #1 out of the signed
