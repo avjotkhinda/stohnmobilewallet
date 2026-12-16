@@ -499,10 +499,18 @@ jobs:
           # token be used; the fallback keeps it, because it carries the same token anyway.
           if [ -n "${RECORD_TOKEN:-}" ]; then
             git config --unset-all http.https://github.com/.extraheader || true
+            # actions/checkout v7 keeps its token in a separate file that .git/config includes
+            # through includeIf.gitdir entries. Drop those entries too, or git keeps sending the
+            # runner's token (github-actions[bot]) instead of the record token.
+            while IFS= read -r key; do
+              git config --unset-all "$key" || true
+            done < <(git config --local --name-only --list | grep -i '^includeif\.' || true)
+            record_auth="$(printf 'x-access-token:%s' "$RECORD_TOKEN" | base64 -w0)"
+            git config --local http.https://github.com/.extraheader "AUTHORIZATION: basic ${record_auth}"
           else
             echo "::warning title=Record pull request will not run its checks::opened with the runner's GITHUB_TOKEN. Close and reopen the pull request once to start build, release-smoke and 'Verification metadata is minimal and complete', or set STOHN_RELEASE_RECORD_TOKEN so they run by themselves."
+            gh auth setup-git
           fi
-          gh auth setup-git
           git push --force-with-lease origin "HEAD:refs/heads/${branch}"
           body="$(mktemp)"
           {
