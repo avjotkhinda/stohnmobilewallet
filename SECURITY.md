@@ -6,7 +6,7 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
 
 - Android app-data backup is disabled in the manifest.
 - PRoot, its loader, native dependencies, and downloaded runtime artifacts have pinned SHA-256 values and are checked by the installer/runtime before use. The four PRoot library digests are computed once per process and reused by the launcher, keyed on path, size and modification time, so a replaced file is hashed again and the pin is still compared every time.
-- Core RPC binds to `127.0.0.1` and uses Core's per-instance `.cookie` authentication. The app reads that cookie from its private data directory, and its client dials the `127.0.0.1` literal rather than `localhost`, so a hosts-file or resolver change cannot redirect a call that carries that cookie.
+- Core RPC binds to `127.0.0.1` and uses Core's per-instance `.cookie` authentication. The app reads that cookie from its private data directory, and its client dials the `127.0.0.1` literal rather than `localhost`, so a hosts-file or resolver change cannot redirect a call that carries that cookie. The network security config permits cleartext HTTP only for loopback hosts: `localhost` and `127.0.0.1`.
 - Address-book labels are encrypted at rest with an Android Keystore key and live only in
   app-private storage (`filesDir/addressbook/labels.json`); they also travel inside the same
   password-encrypted backup container as `wallet.dat`. If the Keystore key is unavailable a save is
