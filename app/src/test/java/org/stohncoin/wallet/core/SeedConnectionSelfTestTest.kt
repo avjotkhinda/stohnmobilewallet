@@ -21,8 +21,11 @@ class SeedConnectionSelfTestTest {
             "203.0.113.7:37218",
         )
 
-        assertEquals(SeedConnectionSelfTest.MAINNET_FIXED_SEEDS.size + 1, targets.size)
-        assertTrue(targets.take(SeedConnectionSelfTest.MAINNET_FIXED_SEEDS.size).all { it.label == "bundled seed" })
+        val seeds = SeedConnectionSelfTest.MAINNET_SEEDS.size
+        val fixed = SeedConnectionSelfTest.MAINNET_FIXED_PEERS.size
+        assertEquals(seeds + fixed + 1, targets.size)
+        assertTrue(targets.take(seeds).all { it.label == "bundled seed" })
+        assertTrue(targets.subList(seeds, seeds + fixed).all { it.label == "fixed peer" })
         assertEquals(SeedConnectionSelfTest.MAINNET_PORT, targets.first().port)
         val custom = targets.last()
         assertEquals("custom peer", custom.label)
@@ -236,21 +239,25 @@ class SeedConnectionSelfTestTest {
     }
 
     @Test
-    fun mainnetTargetsAddTheFixedPeerWhenNoCustomPeerIsSaved() {
+    fun mainnetTargetsProbeEveryFixedPeerWhenNoCustomPeerIsSaved() {
         val targets = SeedConnectionSelfTest.targets(RuntimeBackend.Network.MAINNET, null)
 
-        assertEquals(SeedConnectionSelfTest.MAINNET_FIXED_SEEDS.size + 1, targets.size)
-        val fixed = targets.last()
-        assertEquals("fixed peer", fixed.label)
-        assertEquals("64.23.178.66", fixed.host)
-        assertEquals(SeedConnectionSelfTest.MAINNET_PORT, fixed.port)
+        val seeds = SeedConnectionSelfTest.MAINNET_SEEDS.size
+        val fixed = SeedConnectionSelfTest.MAINNET_FIXED_PEERS.size
+        assertEquals(seeds + fixed, targets.size)
+        val fixedTargets = targets.filter { it.label == "fixed peer" }
+        assertEquals(SeedConnectionSelfTest.MAINNET_FIXED_PEERS, fixedTargets.map { it.host })
+        assertTrue(fixedTargets.all { it.port == SeedConnectionSelfTest.MAINNET_PORT })
     }
 
     @Test
-    fun aSavedCustomPeerKeepsTheFixedPeerOutOfTheProbe() {
+    fun fixedPeersStayInTheProbeBesideASavedCustomPeer() {
         val targets = SeedConnectionSelfTest.targets(RuntimeBackend.Network.MAINNET, "203.0.113.7:37218")
 
-        assertTrue(targets.none { it.label == "fixed peer" })
+        assertEquals(
+            SeedConnectionSelfTest.MAINNET_FIXED_PEERS,
+            targets.filter { it.label == "fixed peer" }.map { it.host }
+        )
         assertEquals("custom peer", targets.last().label)
     }
 
@@ -263,8 +270,14 @@ class SeedConnectionSelfTestTest {
             connector = { _, _, _ -> Result.success(Unit) },
         )
 
-        assertTrue(report.contains("Fixed peer: 64.23.178.66:${SeedConnectionSelfTest.MAINNET_PORT}"))
+        assertTrue(
+            report.contains(
+                "Fixed peers: 64.23.178.66:${SeedConnectionSelfTest.MAINNET_PORT}, " +
+                    "146.190.125.233:${SeedConnectionSelfTest.MAINNET_PORT}"
+            )
+        )
         assertTrue(report.contains("fixed peer: 64.23.178.66:${SeedConnectionSelfTest.MAINNET_PORT}"))
+        assertTrue(report.contains("fixed peer: 146.190.125.233:${SeedConnectionSelfTest.MAINNET_PORT}"))
     }
 
     @Test
@@ -276,14 +289,18 @@ class SeedConnectionSelfTestTest {
             connector = { _, _, _ -> Result.success(Unit) },
         )
 
-        val address = "64.23.178.66:${SeedConnectionSelfTest.MAINNET_PORT}"
         val summary = SeedConnectionSelfTest.summary(result)
-        assertTrue(summary.contains("Fixed peer $address is reachable"))
+        assertTrue(
+            summary.contains(
+                "Fixed peers 64.23.178.66:${SeedConnectionSelfTest.MAINNET_PORT} and " +
+                    "146.190.125.233:${SeedConnectionSelfTest.MAINNET_PORT} are reachable"
+            )
+        )
         assertTrue(summary.contains("restart the node"))
     }
 
     @Test
-    fun summaryExplainsAnUnreachableFixedPeerAndStillCountsSeeds() = runBlocking {
+    fun summaryExplainsAFailedFixedPeerAndNamesTheWorkingOne() = runBlocking {
         val result = SeedConnectionSelfTest.probe(
             network = RuntimeBackend.Network.MAINNET,
             customPeer = null,
@@ -294,11 +311,10 @@ class SeedConnectionSelfTestTest {
             },
         )
 
-        val seeds = SeedConnectionSelfTest.MAINNET_FIXED_SEEDS.size
         val summary = SeedConnectionSelfTest.summary(result)
-        assertTrue(summary.contains("Fixed peer 64.23.178.66:${SeedConnectionSelfTest.MAINNET_PORT} refused the connection"))
-        assertTrue(summary.contains("Bundled seeds: $seeds of $seeds responded"))
-        assertTrue(summary.contains("Set a custom peer"))
+        assertTrue(summary.contains("Fixed peer 146.190.125.233:${SeedConnectionSelfTest.MAINNET_PORT} is reachable"))
+        assertTrue(summary.contains("fixed peer 64.23.178.66:${SeedConnectionSelfTest.MAINNET_PORT} refused the connection"))
+        assertTrue(summary.contains("retries the other automatically"))
     }
 
     @Test
@@ -312,7 +328,7 @@ class SeedConnectionSelfTestTest {
             },
         )
 
-        val seeds = SeedConnectionSelfTest.MAINNET_FIXED_SEEDS.size
+        val seeds = SeedConnectionSelfTest.MAINNET_SEEDS.size
         val summary = SeedConnectionSelfTest.summary(result)
         assertTrue(summary.contains("refused the connection"))
         assertTrue(summary.contains("Bundled seeds: $seeds of $seeds responded"))

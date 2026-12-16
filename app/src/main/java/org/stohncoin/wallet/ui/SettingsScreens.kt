@@ -283,7 +283,7 @@ fun DiagnosticsPage(
                     enabled = !runningSelfTest
                 ) { Text(if (runningSelfTest) "Running seed self-test…" else "Run seed self-test") }
                 Text(
-                    "Resolves the fixed peer and Stohn's seeds for ${network.label} and attempts TCP connections to show whether DNS, routing, or the seeds are failing.",
+                    "Resolves the fixed peers and Stohn's seeds for ${network.label} and attempts TCP connections to show whether DNS, routing, or the seeds are failing.",
                     color = DarkMuted,
                     fontSize = 11.sp
                 )

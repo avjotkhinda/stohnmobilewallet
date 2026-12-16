@@ -240,10 +240,10 @@ fun NodeStatusPage(
                         else -> activeCustomPeer
                     }
                 )
-                // Dialled on every mainnet start, with or without a saved peer, so it is named
-                // here rather than showing up as an unexplained extra connection.
-                RuntimeBackend.fixedPeer(network)?.let { fixed ->
-                    NodeFact("Fixed peer", fixed)
+                // Every fixed peer is dialled on each mainnet start, with or without a saved peer,
+                // so all of them are named here rather than showing up as extra connections.
+                RuntimeBackend.fixedPeers(network).takeIf { it.isNotEmpty() }?.let { fixed ->
+                    NodeFact("Fixed peers", fixed.joinToString(", "))
                 }
                 // The bootstrap this run was given: a signed manifest can add peers without an
                 // APK, and those are dialled beside the fixed one. Naming them here is what makes
@@ -427,10 +427,11 @@ internal fun CustomPeerDialogBody(network: RuntimeBackend.Network, state: Custom
             if (network == RuntimeBackend.Network.TESTNET) {
                 "Stohn Core's testnet has no DNS or fixed seeds, so it stays at 0 peers unless you supply one. Enter reachable testnet nodes as host or host:port, separated by commas. Leave blank to clear them."
             } else {
-                "Stohn mainnet uses the DNS seed ${RuntimeBackend.MAINNET_DNS_SEED}: Core dials this build's fixed peer " +
-                    "${RuntimeBackend.FIXED_MAINNET_PEER} plus its bundled seeds. If the node stays at " +
-                    "0 peers, enter reachable mainnet nodes as host or host:port, separated by commas. " +
-                    "Leave blank to fall back to the bundled peers."
+                "Stohn mainnet uses the DNS seed ${RuntimeBackend.MAINNET_DNS_SEED}: Core dials its fixed peers " +
+                    "${RuntimeBackend.FIXED_MAINNET_PEERS.joinToString(" and ")} plus its bundled seeds. " +
+                    "Core uses every reachable peer at once and switches to the other automatically if one fails. " +
+                    "If the node stays at 0 peers, enter reachable mainnet nodes as host or host:port, separated " +
+                    "by commas. Leave blank to fall back to the bundled peers."
             },
             color = DarkMuted,
             fontSize = 11.sp

@@ -134,7 +134,7 @@ class NativeLaunchTest {
                 "-rpcport=42123",
                 "-daemon=0",
                 "-prune=550"
-            ) + (listOf(RuntimeBackend.FIXED_MAINNET_PEER) + RuntimeBackend.BUNDLED_MAINNET_SEEDS)
+            ) + (RuntimeBackend.FIXED_MAINNET_PEERS + RuntimeBackend.BUNDLED_MAINNET_SEEDS)
                 .map { "-addnode=$it" },
             args
         )

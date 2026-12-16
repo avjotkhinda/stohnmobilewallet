@@ -783,7 +783,7 @@ class NodeController private constructor(context: Context) : SendGateway {
     /** Optional peer Core dials on testnet, because Stohn testnet ships without seeds. */
     fun testnetPeer(): String? = prefs.getString(KEY_TESTNET_PEER, null)
 
-    /** Optional peer for mainnet, whose bundled fixed seeds may be stale. */
+    /** Optional peer for mainnet, whose fixed peers or bundled seeds may be stale. */
     fun mainnetPeer(): String? = prefs.getString(KEY_MAINNET_PEER, null)
 
     /** The custom peer for the currently selected network, if any. */

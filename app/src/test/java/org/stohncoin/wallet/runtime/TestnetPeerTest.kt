@@ -6,9 +6,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TestnetPeerTest {
-    /** The fixed peer and every bundled seed, which is what a mainnet launch carries. */
+    /** Both fixed peers and every bundled seed, which is what a mainnet launch carries. */
     private val mainnetBootstrap =
-        (listOf(RuntimeBackend.FIXED_MAINNET_PEER) + RuntimeBackend.BUNDLED_MAINNET_SEEDS).map { "-addnode=$it" }
+        (RuntimeBackend.FIXED_MAINNET_PEERS + RuntimeBackend.BUNDLED_MAINNET_SEEDS).map { "-addnode=$it" }
 
     @Test
     fun blankPeerClearsTheSetting() {
@@ -128,8 +128,8 @@ class TestnetPeerTest {
 
     @Test
     fun mainnetDialsTheBundledFixedPeerWhenNoCustomPeerIsSaved() {
-        assertEquals("64.23.178.66", RuntimeBackend.fixedPeer(RuntimeBackend.Network.MAINNET))
-        assertNull(RuntimeBackend.fixedPeer(RuntimeBackend.Network.TESTNET))
+        assertEquals(RuntimeBackend.FIXED_MAINNET_PEERS, RuntimeBackend.fixedPeers(RuntimeBackend.Network.MAINNET))
+        assertTrue(RuntimeBackend.fixedPeers(RuntimeBackend.Network.TESTNET).isEmpty())
         assertEquals(
             mainnetBootstrap,
             RuntimeBackend.networkArguments(RuntimeBackend.Network.MAINNET)
@@ -138,7 +138,7 @@ class TestnetPeerTest {
         assertNull(
             RuntimeBackend.peerArgumentWarning(
                 RuntimeBackend.Network.MAINNET,
-                RuntimeBackend.FIXED_MAINNET_PEER
+                RuntimeBackend.FIXED_MAINNET_PEERS.first()
             )
         )
     }

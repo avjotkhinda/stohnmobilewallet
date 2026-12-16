@@ -90,15 +90,17 @@ The release-side step is therefore:
    `RuntimeManifest.MANIFEST_URL` serves, so committing the signed document is the publish step;
    the next start's `RuntimeManifestTransport` fetches, verifies and stages it.
 
-On the device the pinned peers are dialled beside the compiled-in peer, every bundled mainnet seed and
-any saved custom peer, de-duplicated in that order (fixed peer, bundled seeds, saved peer, then
-manifest entries). Core downloads blocks from several peers at once, so the whole list matters: a
-node given one address waits on that host for the whole sync. An entry that no longer
-validates is skipped rather than fatal, so one bad line cannot keep the node from starting, but it
-also cannot help it: removing a peer means publishing a new version without that line.
+On the device the pinned peers are dialled beside the two compiled-in fixed mainnet peers, every
+bundled mainnet seed and any saved custom peer, de-duplicated in that order (fixed peers, bundled
+seeds, saved peer, then manifest entries). Core dials every `-addnode` entry at once and retries each
+peer on its own: when both fixed peers answer, blocks download from both at the same time; when one
+fails, Core keeps the working peer and retries the failed one automatically, with no user action.
+An entry that no longer validates is skipped rather than fatal, so one bad line cannot keep the node
+from starting, but it also cannot help it: removing a peer means publishing a new version without
+that line.
 
 **Node Status** names that bootstrap: a **Manifest peers** fact lists the pinned addresses, comma
-separated, next to **Fixed peer** and **Custom peer** — an entry that no longer validates is marked
+separated, next to **Fixed peers** and **Custom peer** — an entry that no longer validates is marked
 `(ignored)` there. `NodeController` records the list where Core's arguments are decided, so the row
 describes the run in front of the user; a document staged while that run is up belongs to the next
 start and does not rewrite it. With no run it falls back to the document's pins, so the addresses a
@@ -163,7 +165,7 @@ Before it signals anything the recovery records a dry run as `staleCoreDryRun`: 
 
 Stohn Core's testnet chain parameters clear both its DNS seeds and fixed seeds, so a fresh testnet node has no bootstrap peer and normally shows **0 peers**. That is a property of the Stohn network, not an app fault.
 
-- **Mainnet** uses dynamic peer discovery through its DNS seeder `seed.stohnpool.com` (nameserver `vps.stohnpool.com`, mainnet P2P port 37218), plus two verified IP peers as initial fallback: the app's fixed peer `64.23.178.66` and the bundled seed `146.190.125.233` (`RuntimeBackend.BUNDLED_MAINNET_SEEDS`, the same list the connection self-test probes). Stohn Core's chain parameters name no DNS seeds, so `dnsseed` stays off; instead the seeder hostname and both IP peers are passed as `-addnode` on every start (Core applies the default mainnet port, 37218), never one instead of another. Core resolves the hostname again on each connection attempt, so peers the seeder publishes are dialled without an app update. Core keeps connections to every peer that answers and downloads blocks from several at once, so the sync does not wait on one host. Dead entries only cost a retry — Core keeps the peers that answer and backs off from the rest — so a stale seed never blocks the node. If the node stays at 0 peers, every seed may be stale; supply a reachable peer manually.
+- **Mainnet** uses dynamic peer discovery through its DNS seeder `seed.stohnpool.com` (nameserver `vps.stohnpool.com`, mainnet P2P port 37218) and two fixed IP peers: `64.23.178.66` and `146.190.125.233` (`RuntimeBackend.FIXED_MAINNET_PEERS`, also probed by the connection self-test). Stohn Core's chain parameters name no DNS seeds, so `dnsseed` stays off; instead both fixed peers and the seeder hostname (from `RuntimeBackend.BUNDLED_MAINNET_SEEDS`) are passed as `-addnode` on every start (Core applies the default mainnet port, 37218), never one instead of another. Core dials every `-addnode` at once and retries each one on its own: when both fixed peers answer, blocks download from both simultaneously for speed; when one fails, the other keeps the node connected and the failed peer is retried automatically without user action. Core resolves the seeder hostname again on each connection attempt, so peers the seeder publishes are dialled without an app update. Dead entries only cost a retry — a stale seed never blocks the node. If the node stays at 0 peers, every seed may be stale; supply a reachable peer manually.
 - **Optional peers**: open **Node Status**, tap **Set custom peer**, and enter one or more `host` or `host:port` values separated by commas (bracket literal IPv6 addresses, e.g. `[2001:db8::1]:37218`). Up to eight are kept, de-duplicated, and every one is passed to Core as its own `-addnode`, so a saved list adds peers to the bundled seeds instead of replacing them. Save with a blank field to clear them; the bundled mainnet peers keep being passed either way. The list is stored per network for the active chain, and a running node restarts to apply the change.
 - **Testnet** remains at 0 peers until a reachable testnet peer is entered this way, unless the
   signed manifest pins one (`testnet-peer`) — see **Publishing a peer in the signed manifest** above.

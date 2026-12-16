@@ -113,8 +113,8 @@ class NodeStatusPageTest {
     fun theFixedMainnetPeerIsNamedWhenNoCustomPeerIsSaved() {
         render(peers = { 1 }, network = RuntimeBackend.Network.MAINNET)
 
-        compose.onNodeWithText("Fixed peer").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("64.23.178.66").assertExists()
+        compose.onNodeWithText("Fixed peers").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("64.23.178.66, 146.190.125.233").assertExists()
     }
 
     @Test
@@ -131,7 +131,7 @@ class NodeStatusPageTest {
         compose.onNodeWithText("Manifest peers").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("198.51.100.7, node.example.org:37218").assertIsDisplayed()
         // The compiled-in peer is still named separately, so the pins read as additions to it.
-        compose.onNodeWithText("Fixed peer").assertExists()
+        compose.onNodeWithText("Fixed peers").assertExists()
     }
 
     @Test
@@ -159,7 +159,7 @@ class NodeStatusPageTest {
         render(peers = { 1 }, network = RuntimeBackend.Network.MAINNET, savedPeer = "node.example.org:37218")
 
         // Both are passed to Core, so both stay on the screen.
-        compose.onNodeWithText("Fixed peer").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Fixed peers").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("node.example.org:37218").assertExists()
     }
 

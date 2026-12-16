@@ -23,7 +23,7 @@ class RuntimeBackendNetworkTest {
 
     /** Every address a fresh mainnet node is handed, in the order Core receives it. */
     private val mainnetBootstrap =
-        (listOf(RuntimeBackend.FIXED_MAINNET_PEER) + RuntimeBackend.BUNDLED_MAINNET_SEEDS).map { "-addnode=$it" }
+        (RuntimeBackend.FIXED_MAINNET_PEERS + RuntimeBackend.BUNDLED_MAINNET_SEEDS).map { "-addnode=$it" }
 
     @Test
     fun mainnetArgumentsAddTheFixedPeer() {
@@ -36,7 +36,7 @@ class RuntimeBackendNetworkTest {
         val args = RuntimeBackend.networkArguments(RuntimeBackend.Network.MAINNET)
         // One host would pin the whole sync behind it: Core downloads blocks from many peers at
         // once, so every bundled seed has to reach the launch, not only the self-test.
-        assertEquals(RuntimeBackend.BUNDLED_MAINNET_SEEDS.size + 1, args.size)
+        assertEquals(RuntimeBackend.FIXED_MAINNET_PEERS.size + RuntimeBackend.BUNDLED_MAINNET_SEEDS.size, args.size)
         assertEquals(args.size, args.distinct().size)
         RuntimeBackend.BUNDLED_MAINNET_SEEDS.forEach { seed ->
             assertTrue("$seed is never dialled", "-addnode=$seed" in args)

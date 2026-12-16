@@ -129,43 +129,48 @@ interface RuntimeBackend {
         fun dataDirectory(context: Context): File = File(File(context.filesDir, "fullmode"), "stohn-data")
 
         /**
-         * The operator's own mainnet node, dialled as `-addnode` whenever no custom peer is saved.
-         * The address is fixed on purpose: this build is meant to talk to that node.
+         * The two verified mainnet peers, dialled as `-addnode` on every start.
+         *
+         * Both are fixed on purpose and neither replaces the other. Core opens one connection per
+         * `-addnode` at the same time and retries each peer on its own, so when one host fails the
+         * other keeps the node connected, and when both answer Core syncs from both at once. No
+         * user action is needed to switch between them.
          */
-        const val FIXED_MAINNET_PEER = "64.23.178.66"
+        val FIXED_MAINNET_PEERS: List<String> = listOf(
+            "64.23.178.66",
+            "146.190.125.233",
+        )
 
-        /** The bundled fixed peer for [network], or null on a network that bundles none. */
-        fun fixedPeer(network: Network): String? =
-            if (network == Network.MAINNET) FIXED_MAINNET_PEER else null
+        /** The fixed mainnet peers for [network], or none on a network that bundles none. */
+        fun fixedPeers(network: Network): List<String> =
+            if (network == Network.MAINNET) FIXED_MAINNET_PEERS else emptyList()
 
         /** Mainnet's DNS seeder hostname; Core resolves it again on each connection attempt. */
         const val MAINNET_DNS_SEED = "seed.stohnpool.com"
 
         /**
-         * The mainnet bootstrap peers bundled into this build.
+         * Extra mainnet bootstrap seeds bundled into this build beyond the fixed peers.
          *
-         * Stohn Core's chain parameters name no DNS seeds, so every bootstrap peer is passed as
-         * `-addnode`. The verified IP peers, [FIXED_MAINNET_PEER] and `146.190.125.233`, are the
-         * initial fallback; [MAINNET_DNS_SEED] adds dynamic discovery because Core resolves the
-         * hostname again each time it dials. The older `chainparamsseeds.h` addresses no longer
-         * connect. The connection self-test probes this same list. Dead entries cost one retry
-         * each, not a failure: Core keeps the peers that answer and backs off from the rest.
+         * Stohn Core's chain parameters name no DNS seeds, so [MAINNET_DNS_SEED] is passed as
+         * `-addnode` like every other bootstrap peer, and Core resolves the hostname again each time
+         * it dials. The older `chainparamsseeds.h` addresses no longer connect. The connection
+         * self-test probes this same list.
          */
         val BUNDLED_MAINNET_SEEDS: List<String> = listOf(
-            "146.190.125.233",
             MAINNET_DNS_SEED,
         )
 
         /**
-         * Network selection plus every peer Core is told to dial: the compiled-in fixed peer, the
+         * Network selection plus every peer Core is told to dial: the compiled-in fixed peers, the
          * saved one, and whatever the signed manifest pins for this network.
          *
-         * All of them are offered on every start and none replaces another, because a single dead
-         * address must not be the whole bootstrap: Core dials every `-addnode` and keeps retrying,
-         * so one that answers is enough. On mainnet that means the fixed peer, every bundled seed,
-         * the saved peer and the manifest entries, which is what lets block download run from
-         * several hosts instead of one. The manifest entries are the only ones a release can add
-         * without an APK, and they are verified with the same signature as the runtime pins.
+         * All of them are offered on every start and none replaces another. Core dials every
+         * `-addnode` at the same time and retries each one on its own, so both fixed peers work
+         * together when both answer and one carries the node when the other fails, without user
+         * action. On mainnet that means both fixed peers, every bundled seed, the saved peer and
+         * the manifest entries, which is what lets block download run from several hosts instead
+         * of one. The manifest entries are the only ones a release can add without an APK, and they
+         * are verified with the same signature as the runtime pins.
          */
         fun networkArguments(
             network: Network,
@@ -174,10 +179,10 @@ interface RuntimeBackend {
         ): List<String> = buildList {
             network.cliFlag()?.let(::add)
             val dialled = LinkedHashSet<String>()
-            fixedPeer(network)?.let(dialled::add)
+            fixedPeers(network).forEach(dialled::add)
             if (network == Network.MAINNET) BUNDLED_MAINNET_SEEDS.forEach(dialled::add)
             // The saved field takes a comma-separated list, so every entry is dialled: one host
-            // would pin the sync behind it exactly like the single fixed peer did.
+            // would pin the sync behind it exactly like a single fixed peer did.
             TestnetPeer.peersOrEmpty(peer).forEach(dialled::add)
             // A manifest entry that no longer validates is skipped, never fatal: the rest of the
             // list still starts the node, exactly like a saved peer from older rules.
