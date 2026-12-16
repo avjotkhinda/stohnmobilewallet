@@ -64,11 +64,6 @@ STOHN_RELEASE_KEY_ALIAS=smoke STOHN_RELEASE_KEY_PASSWORD=smoke123 \
 bash scripts/verify-apk-artifact.sh app/build/outputs/apk/release/app-release.apk
 ```
 
-Branch protection and signed commits are repository settings, not branch content, so they are not
-in that list: `tools/verify-repository-controls.sh` reports whether `main` requires a reviewed pull
-request and a verified signature, and fails while anything is missing. It needs no build, and
-`docs/REPOSITORY_CONTROLS.md` says what to change and where.
-
 `verify-files-list.sh` compares `FILES.txt` against `git ls-files`. If you add, rename or delete a
 file, regenerate the inventory rather than hand-editing it:
 

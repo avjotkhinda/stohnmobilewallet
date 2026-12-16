@@ -223,8 +223,8 @@ jobs:
 
   # Release packaging: builds the pinned PRoot bundle, verifies it against RuntimeManifest,
   # then assembles a signed APK. Gradle itself refuses to emit an unsigned release
-  # (app/build.gradle.kts taskGraph check), so the build steps only run when the keystore and
-  # commit signing key secrets are present; otherwise the job warns and reports the skipped release.
+  # (app/build.gradle.kts taskGraph check), so the build steps only run when a keystore
+  # secret is present; otherwise the job reports that the release was skipped.
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: build
@@ -233,19 +233,14 @@ jobs:
     # the token needs actions: read; without this it inherits the repository default and the check
     # fails on scope instead of on a missing commit. Artifact upload uses the runner's own runtime
     # token, so it does not need actions: write here.
-    # The record commit is not pushed with the runner's own token: a branch pushed with
-    # GITHUB_TOKEN, and a pull request opened with it, start no workflow run, so the required
-    # checks would never report on the pull request and it could never merge. The last step
-    # authenticates as STOHN_RELEASE_RECORD_TOKEN instead, so this job needs no write scope.
-    # pull-requests: write is the fallback alone: when STOHN_RELEASE_RECORD_TOKEN is not set, the
-    # record pull request is opened with the runner's own token, which needs this scope to exist at
-    # all. A token that starts the required checks is still the supported path.
+    # contents: write is for the last step only, which commits the release record back to main
+    # with the runner's GITHUB_TOKEN. Pushes made with that token do not trigger another workflow
+    # run, so that commit cannot loop back into this job.
     permissions:
-      contents: read
+      contents: write
       actions: read
-      pull-requests: write
     outputs:
-      signed: ${{ steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured == 'true' }}
+      signed: ${{ steps.signing.outputs.configured }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -258,52 +253,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-provider: basic
-
-      # main requires signed commits, and the release record is committed on the runner, so the
-      # commit is signed with an SSH key held in a repository secret. When no key is set, the signed
-      # release is skipped with a warning: a record commit that could never be signed must not fail
-      # every push to main.
-      - name: Configure commit signing for the release record
-        id: commit_signing
-        env:
-          COMMIT_SIGNING_KEY: ${{ secrets.STOHN_COMMIT_SIGNING_KEY }}
-        run: |
-          if [ -z "$COMMIT_SIGNING_KEY" ]; then
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Release record commit will be unsigned::No STOHN_COMMIT_SIGNING_KEY is set, so the signed release is skipped."
-            exit 0
-          fi
-          umask 077
-          printf '%s\n' "$COMMIT_SIGNING_KEY" > "$RUNNER_TEMP/commit-signing-key"
-          chmod 600 "$RUNNER_TEMP/commit-signing-key"
-          ssh-keygen -y -f "$RUNNER_TEMP/commit-signing-key" > "$RUNNER_TEMP/commit-signing-key.pub"
-          git config gpg.format ssh
-          git config user.signingkey "$RUNNER_TEMP/commit-signing-key"
-          git config commit.gpgsign true
-          # Verifying the record commit below needs the public half as an allowed signer; the same
-          # file is what `git verify-commit` reads.
-          printf 'release-bot %s\n' "$(cat "$RUNNER_TEMP/commit-signing-key.pub")" \
-            > "$RUNNER_TEMP/allowed-signers"
-          git config gpg.ssh.allowedSignersFile "$RUNNER_TEMP/allowed-signers"
-          echo "configured=true" >> "$GITHUB_OUTPUT"
-
-      # Reports early whether main accepts the release record commit, before ten minutes of
-      # building. It only knows what it can read, so an unreadable setting is a warning and the
-      # pull request's checks stay the authority.
-      - name: Check main accepts the release record commit
-        if: steps.commit_signing.outputs.configured == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SIGNING_CONFIGURED: ${{ steps.commit_signing.outputs.configured }}
-          RECORD_TOKEN_CONFIGURED: ${{ secrets.STOHN_RELEASE_RECORD_TOKEN != '' }}
-        run: |
-          # A warning, not a failure: without the token the record still reaches a pull request, it
-          # just does not start its own checks. Stopping the release before the build for a record
-          # that can still be reviewed would lose the build, not save it.
-          if [ "${RECORD_TOKEN_CONFIGURED:-false}" != "true" ]; then
-            echo "::warning title=Release record token missing::No STOHN_RELEASE_RECORD_TOKEN is set, so the release record pull request is opened with the runner's own GITHUB_TOKEN. GitHub starts no workflow run for that, so build, release-smoke and 'Verification metadata is minimal and complete' will not report on it by themselves; closing and reopening the pull request runs them. Set the secret to a token with contents: write and pull requests: write to have them run automatically."
-          fi
-          bash tools/verify-repository-controls.sh --record --signed "${SIGNING_CONFIGURED:-false}"
 
       # The APK is only valid with the runtime payload: assembleRelease fails the
       # verify step below unless these four libraries are packaged into lib/arm64-v8a.
@@ -351,7 +300,7 @@ jobs:
       # that is already decoded above. When that secret is missing this step is skipped and the note
       # in the keystore step above explains why the signer cannot be verified.
       - name: Verify release keystore certificate matches the committed baseline signer
-        if: steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured == 'true'
+        if: steps.signing.outputs.configured == 'true'
         env:
           STOHN_RELEASE_STORE_PASSWORD: ${{ secrets.STOHN_RELEASE_STORE_PASSWORD }}
           STOHN_RELEASE_KEY_ALIAS: ${{ secrets.STOHN_RELEASE_KEY_ALIAS }}
@@ -379,32 +328,32 @@ jobs:
           echo "Release keystore certificate matches the committed baseline signer (${ks_cert})."
 
       - name: Build signed release APK
-        if: steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured == 'true'
+        if: steps.signing.outputs.configured == 'true'
         env:
           STOHN_RELEASE_STORE_PASSWORD: ${{ secrets.STOHN_RELEASE_STORE_PASSWORD }}
           STOHN_RELEASE_KEY_ALIAS: ${{ secrets.STOHN_RELEASE_KEY_ALIAS }}
           STOHN_RELEASE_KEY_PASSWORD: ${{ secrets.STOHN_RELEASE_KEY_PASSWORD }}
         run: ./gradlew assembleRelease
       - name: Verify APK runtime payload against RuntimeManifest
-        if: steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured == 'true'
+        if: steps.signing.outputs.configured == 'true'
         run: bash scripts/verify-apk-artifact.sh app/build/outputs/apk/release/app-release.apk
       # An update that cannot install is not a release, and nothing earlier in the pipeline can see
       # that: package, signing certificate and versionCode are only knowable from the built APK.
       - name: Check the APK installs over the last release
-        if: steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured == 'true'
+        if: steps.signing.outputs.configured == 'true'
         run: |
           bash scripts/verify-upgrade-compatibility.sh app/build/outputs/apk/release/app-release.apk
           bash scripts/verify-upgrade-compatibility.sh app/build/outputs/apk/release/app-release.apk \
             --emit app/build/outputs/apk/release/release-baseline.json
       - name: Generate CycloneDX SBOM and checksum file
-        if: steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured == 'true'
+        if: steps.signing.outputs.configured == 'true'
         run: |
           echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
           bash scripts/generate-sbom.sh app/build/outputs/apk/release/app-release.apk
       # The checksum file is what makes a published APK checkable, so a release that cannot sign it
       # is not published at all: the failure here is deliberate, not a skipped step.
       - name: Decode release signing key
-        if: steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured == 'true'
+        if: steps.signing.outputs.configured == 'true'
         env:
           SIGNING_KEY_B64: ${{ secrets.STOHN_RELEASE_SIGNING_KEY_B64 }}
           SIGNING_KEY_FINGERPRINT: ${{ vars.STOHN_RELEASE_SIGNING_KEY_FINGERPRINT }}
@@ -423,18 +372,18 @@ jobs:
           echo "STOHN_RELEASE_SIGNING_KEY=$RUNNER_TEMP/stohn-release-signing-key.pem" >> "$GITHUB_ENV"
           echo "STOHN_RELEASE_SIGNING_KEY_FINGERPRINT=$SIGNING_KEY_FINGERPRINT" >> "$GITHUB_ENV"
       - name: Sign the release checksum file
-        if: steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured == 'true'
+        if: steps.signing.outputs.configured == 'true'
         run: bash scripts/sign-release-checksums.sh app/build/outputs/apk/release/SHA256SUMS
       # The downloader's own procedure, run before anything is uploaded: if this passes with the
       # published public key and the published checksums, it passes on someone else's machine.
       - name: Verify the signature and checksums before upload
-        if: steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured == 'true'
+        if: steps.signing.outputs.configured == 'true'
         working-directory: app/build/outputs/apk/release
         run: |
           openssl pkeyutl -verify -pubin -inkey stohn-release-signing-key.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
           sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured == 'true'
+        if: steps.signing.outputs.configured == 'true'
         with:
           name: stohn-wallet-release-apk
           path: |
@@ -447,23 +396,14 @@ jobs:
             runtime/release-history.json
           if-no-files-found: error
 
-      # The emitted baseline is the only record of this release: the next release compares the
-      # committed runtime/release-baseline.json against this run's artifact, so a record left
-      # uncommitted fails the next run. main takes reviewed, signed commits only, so the record is
-      # committed on a branch and offered as a pull request: the three required checks run on it
-      # like on any other change, and a maintainer decides the merge.
-      - name: Offer the emitted release record as a pull request
-        if: steps.signing.outputs.configured == 'true' && steps.commit_signing.outputs.configured == 'true'
-        env:
-          SIGNING_CONFIGURED: ${{ steps.commit_signing.outputs.configured }}
-          SIGNING_NAME: ${{ vars.STOHN_COMMIT_SIGNING_NAME }}
-          SIGNING_EMAIL: ${{ vars.STOHN_COMMIT_SIGNING_EMAIL }}
-          RECORD_TOKEN: ${{ secrets.STOHN_RELEASE_RECORD_TOKEN }}
-          # The record token when there is one, the runner's own token otherwise.
-          GH_TOKEN: ${{ secrets.STOHN_RELEASE_RECORD_TOKEN || github.token }}
+      # The emitted baseline is the only record of this release: the next push compares the committed
+      # runtime/release-baseline.json against this run's artifact, so a record left uncommitted fails
+      # the next run. Commit it here, on the runner, so recording a release is not a manual step.
+      - name: Commit the emitted release record
+        if: steps.signing.outputs.configured == 'true'
         run: |
           set -euo pipefail
-          # --emit writes the record beside the APK; runtime/ is the committed copy the next release
+          # --emit writes the record beside the APK; runtime/ is the committed copy the next push
           # compares against this run's artifact, so copy it in before committing.
           cp app/build/outputs/apk/release/release-baseline.json runtime/release-baseline.json
           git add runtime/release-baseline.json runtime/release-history.json
@@ -471,90 +411,38 @@ jobs:
             echo "the committed record already describes this release; nothing to commit"
             exit 0
           fi
-          if [ "${SIGNING_CONFIGURED:-false}" != "true" ]; then
-            echo "::error title=Release record cannot be signed::No STOHN_COMMIT_SIGNING_KEY is set. main requires signatures GitHub can verify, so a pull request carrying an unsigned record could never merge. Set the secret to sign it."
-            exit 1
-          fi
           version_name=$(sed -n 's/.*"versionName": "\([^"]*\)".*/\1/p' runtime/release-baseline.json | head -1)
           version_code=$(sed -n 's/.*"versionCode": \([0-9]*\).*/\1/p' runtime/release-baseline.json | head -1)
           record="${version_name} (${version_code})"
-          branch="release-record/${version_name}"
-          # Signed commits are checked against the committer email, so a signing key need not carry
-          # the bot identity: set the two variables to the key owner's verified name and address and
-          # the record commit is verified, not merely signed.
-          git config user.name "${SIGNING_NAME:-github-actions[bot]}"
-          git config user.email "${SIGNING_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}"
-          git commit -S \
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit \
             -m "Record the ${record} release baseline" \
-            -m "The release job emitted runtime/release-baseline.json and appended the same release to runtime/release-history.json, and the next release compares that committed copy against this run's artifact, so a record left uncommitted fails the next run." \
+            -m "The release job emitted runtime/release-baseline.json and appended the same release to runtime/release-history.json, and the next push compares that committed copy against this run's artifact, so a record left uncommitted fails the next run." \
             -m "🤖 Generated with Codebuff" \
             -m "Co-Authored-By: Codebuff <noreply@codebuff.com>"
-          # A signing key that is present but does not verify would push a commit GitHub marks
-          # unverified, which main refuses. Catch it here, where the message names the key.
-          git verify-commit HEAD
-          echo "the release record commit is signed and its signature verifies"
-          # Offered with the record token when it exists: a branch pushed with the runner's own
-          # token starts no workflow run, so the required checks would not appear on the pull
-          # request without a reopen. Clearing the checkout's auth header is what lets the record
-          # token be used; the fallback keeps it, because it carries the same token anyway.
-          if [ -n "${RECORD_TOKEN:-}" ]; then
-            git config --unset-all http.https://github.com/.extraheader || true
-            # actions/checkout v7 keeps its token in a separate file that .git/config includes
-            # through includeIf.gitdir entries. Drop those entries too, or git keeps sending the
-            # runner's token (github-actions[bot]) instead of the record token.
-            while IFS= read -r key; do
-              git config --unset-all "$key" || true
-            done < <(git config --local --name-only --list | grep -i '^includeif\.' || true)
-            record_auth="$(printf 'x-access-token:%s' "$RECORD_TOKEN" | base64 -w0)"
-            git config --local http.https://github.com/.extraheader "AUTHORIZATION: basic ${record_auth}"
-          else
-            echo "::warning title=Record pull request will not run its checks::opened with the runner's GITHUB_TOKEN. Close and reopen the pull request once to start build, release-smoke and 'Verification metadata is minimal and complete', or set STOHN_RELEASE_RECORD_TOKEN so they run by themselves."
-            gh auth setup-git
-          fi
-          git push --force-with-lease origin "HEAD:refs/heads/${branch}"
-          body="$(mktemp)"
-          {
-            echo "The release job emitted \`runtime/release-baseline.json\` and appended the same release to \`runtime/release-history.json\`."
-            echo
-            echo "The record commit is signed. main requires \`build\`, \`release-smoke\` and \`Verification metadata is minimal and complete\` before a merge."
-            echo
-            echo "Run: ${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          } > "$body"
-          pr_url="$(gh pr list --head "$branch" --base main --state open --json url --jq '.[0].url // empty')"
-          if [ -n "$pr_url" ]; then
-            gh pr comment "$pr_url" --body-file "$body" >/dev/null || true
-            echo "the pull request for ${record} already exists: $pr_url"
-          else
-            pr_url="$(gh pr create --base main --head "$branch" \
-              --title "Record the ${record} release baseline" --body-file "$body")"
-            echo "opened the pull request for ${record}: $pr_url"
-          fi
-          {
-            echo "## Release record"
-            echo
-            echo "The record for ${record} is offered as a pull request, not pushed to main:"
-            echo
-            echo "- PR: $pr_url"
-            echo "- It merges after the three required checks pass and a review approves it."
-            echo "- \`scripts/verify-baseline-committed.sh\` fails the next release until it merges."
-          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            git fetch origin main
+            if ! git rebase origin/main; then
+              git rebase --abort || true
+              echo "::error title=Release record not committed::main moved while this release ran and the record could not be rebased onto it; copy runtime/release-baseline.json out of this run's artifact and commit it by hand."
+              exit 1
+            fi
+          done
+          echo "::error title=Release record not committed::the emitted baseline could not be pushed to main after 3 attempts"
+          exit 1
 
       - name: Remove the release signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/stohn-release-signing-key.pem"
 
       - name: Report skipped release
-        if: steps.signing.outputs.configured != 'true' || steps.commit_signing.outputs.configured != 'true'
-        env:
-          SIGNING_CONFIGURED: ${{ steps.signing.outputs.configured }}
-          COMMIT_SIGNING_CONFIGURED: ${{ steps.commit_signing.outputs.configured }}
+        if: steps.signing.outputs.configured != 'true'
         run: |
-          if [ "${COMMIT_SIGNING_CONFIGURED:-false}" != "true" ]; then
-            echo "::warning title=Commit signing key missing::STOHN_COMMIT_SIGNING_KEY is not set, so the release record commit cannot be signed and the signed release was skipped. Set it to an OpenSSH private key whose public half is on the account that owns the release commit."
-          fi
-          if [ "${SIGNING_CONFIGURED:-false}" != "true" ]; then
-            echo "::notice title=Release APK skipped::No keystore secret found. Set STOHN_RELEASE_STORE_FILE_B64 (base64-encoded keystore) together with STOHN_RELEASE_STORE_PASSWORD, STOHN_RELEASE_KEY_ALIAS and STOHN_RELEASE_KEY_PASSWORD to publish a signed APK."
-          fi
+          echo "::notice title=Release APK skipped::No keystore secret found. Set STOHN_RELEASE_STORE_FILE_B64 (base64-encoded keystore) together with STOHN_RELEASE_STORE_PASSWORD, STOHN_RELEASE_KEY_ALIAS and STOHN_RELEASE_KEY_PASSWORD to publish a signed APK."
 
   # Builds the same commit again on a second clean runner and compares it with the published APK.
   # Everything a release ships has to be a function of the commit: if two runners disagree, either

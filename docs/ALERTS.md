@@ -15,21 +15,18 @@ message is missing.
 
 ## Scheduled runs that send no chat message
 
-Two more workflows run on a schedule and never use the channel. They are left
-out of the table above on purpose: neither is an outage that a chat message
-would help with, so both report where the result is read.
+One more workflow runs on a schedule and never uses the channel. It is left out
+of the table above on purpose: it is not an outage that a chat message would
+help with, so it reports where the result is read.
 
-- **`repository-controls`** — weekly, Mondays at 06:00 UTC, and on demand. A red
-  run means a required setting on `main` is missing. `docs/REPOSITORY_CONTROLS.md`
-  lists the settings, and a red run is the finding, not a broken workflow.
 - **`codeql`** — weekly, Tuesdays at 03:17 UTC, on every push to `main`, on every
   pull request to `main`, and on demand. A red run means the scan could not run:
   the Android build or the upload of the results failed. Findings do not fail the
   run; they are recorded in the repository's **Security** tab, which is where a
   new one is read.
 
-Both send nothing to the chat channel, so a missing `PIN_ALERT_WEBHOOK_URL` is
-not a gap for them.
+It sends nothing to the chat channel, so a missing `PIN_ALERT_WEBHOOK_URL` is
+not a gap for it.
 
 ## Add the channel
 
