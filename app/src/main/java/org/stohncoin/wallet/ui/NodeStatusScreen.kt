@@ -235,7 +235,8 @@ fun NodeStatusPage(
                 NodeFact(
                     "Custom peer",
                     when {
-                        activeCustomPeer.isNullOrBlank() -> "None set"
+                        activeCustomPeer.isNullOrBlank() ->
+                            if (network == RuntimeBackend.Network.MAINNET) "None set (fixed peers are used)" else "None set"
                         ignoredPeer != null -> "$activeCustomPeer (ignored)"
                         else -> activeCustomPeer
                     }

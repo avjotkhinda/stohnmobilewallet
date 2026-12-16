@@ -558,7 +558,7 @@ fun StohnWalletScreen(node: NodeController) {
                                     scope.launch {
                                         busy = true
                                         runCatching { node.setMainnetPeer(peer) }
-                                            .onSuccess { Toast.makeText(context, if (peer == null) "Mainnet peer cleared" else "Mainnet peer saved", Toast.LENGTH_LONG).show() }
+                                            .onSuccess { Toast.makeText(context, if (peer == null) "Mainnet peer cleared; using fixed peers" else "Mainnet peer saved", Toast.LENGTH_LONG).show() }
                                             .onFailure { Toast.makeText(context, "Peer unchanged: ${it.message}", Toast.LENGTH_LONG).show() }
                                         busy = false
                                     }

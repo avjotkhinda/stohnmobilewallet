@@ -175,6 +175,30 @@ class NodeControllerNetworkTest {
     }
 
     @Test
+    fun clearingTheMainnetPeerFallsBackToTheFixedPeers() {
+        val node = node()
+        kotlinx.coroutines.runBlocking {
+            node.setMainnetPeer("main.example.org")
+        }
+        assertEquals("main.example.org", node.peer())
+
+        kotlinx.coroutines.runBlocking {
+            node.setMainnetPeer("")
+        }
+
+        assertNull("a blank field must clear the custom peer", node.peer())
+        val args = RuntimeBackend.networkArguments(RuntimeBackend.Network.MAINNET, node.peer())
+        assertTrue(
+            "both fixed peers must be dialled again after the custom peer is cleared: $args",
+            RuntimeBackend.FIXED_MAINNET_PEERS.all { "-addnode=$it" in args }
+        )
+        assertTrue(
+            "the cleared custom peer must not stay in the launch arguments: $args",
+            args.none { it.contains("main.example.org") }
+        )
+    }
+
+    @Test
     fun theAutomaticProbeTestsOnlyTheFirstSavedPeer() {
         val node = node()
         // The background probe must not cost one connect timeout per entry; the button tests all.
