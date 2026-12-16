@@ -46,9 +46,10 @@ class CoreConfigTest {
     }
 
     /**
-     * Stohn mainnet names no DNS seeds and testnet ships none at all, so `dnsseed=1` resolved
-     * nothing and only made the config look like it had a bootstrap it does not have. Every peer
-     * the node dials comes from `-addnode`.
+     * Stohn mainnet's chain parameters name no DNS seeds and testnet ships none at all, so
+     * `dnsseed=1` resolved nothing and only made the config look like it had a bootstrap it does
+     * not have. Every bootstrap peer — the verified IPs and the DNS seeder hostname — is passed
+     * as `-addnode`, and Core resolves the hostname on each connection attempt.
      */
     @Test
     fun noDnsSeedOptionIsSetBecauseStohnPublishesNoDnsSeeds() {

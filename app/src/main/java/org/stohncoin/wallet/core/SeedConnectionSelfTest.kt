@@ -27,10 +27,10 @@ object SeedConnectionSelfTest {
     private const val FIXED_PEER_LABEL = "fixed peer"
 
     /**
-     * Mainnet bundled fixed seed IPs from Stohn Core v26.x `chainparamsseeds.h`. Mainnet has no
-     * DNS seed domains, so these IPs are the only built-in bootstrap peers Core can try. The list
-     * lives in the runtime because Core is launched with every one of them as `-addnode`; this
-     * self-test and the launch path must never test one set of addresses and dial another.
+     * Mainnet bootstrap peers bundled into the app: the verified seed IPs plus the DNS seeder
+     * hostname. Core's chain parameters name no DNS seeds, so each one is dialled as `-addnode`,
+     * and Core resolves the hostname again on each connection attempt. This self-test and the
+     * launch path must never test one set of addresses and dial another.
      */
     val MAINNET_FIXED_SEEDS: List<String> = RuntimeBackend.BUNDLED_MAINNET_SEEDS
 
@@ -63,7 +63,7 @@ object SeedConnectionSelfTest {
         val port = defaultPort(network)
         val list = mutableListOf<Target>()
         if (network == RuntimeBackend.Network.MAINNET) {
-            MAINNET_FIXED_SEEDS.forEach { list += Target(it, port, "bundled fixed seed") }
+            MAINNET_FIXED_SEEDS.forEach { list += Target(it, port, "bundled seed") }
         }
         // The saved field takes a list, so every entry is probed. A value that no longer validates
         // is still probed as typed, because the report has to say why it fails rather than drop it.
@@ -181,7 +181,7 @@ object SeedConnectionSelfTest {
         appendLine("Default port: ${defaultPort(result.network)}")
         when (result.network) {
             RuntimeBackend.Network.MAINNET ->
-                appendLine("Mainnet has no DNS seed domains; testing the app's fixed peer and bundled fixed seeds (Stohn Core v26.x).")
+                appendLine("Mainnet uses the DNS seed ${RuntimeBackend.MAINNET_DNS_SEED}; testing the app's fixed peer and bundled seeds.")
             RuntimeBackend.Network.TESTNET ->
                 appendLine("Testnet has no DNS or fixed seeds configured in Stohn Core; it stays at 0 peers unless a custom peer is reachable.")
         }

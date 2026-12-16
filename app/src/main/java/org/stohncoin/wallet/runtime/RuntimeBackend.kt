@@ -138,25 +138,22 @@ interface RuntimeBackend {
         fun fixedPeer(network: Network): String? =
             if (network == Network.MAINNET) FIXED_MAINNET_PEER else null
 
+        /** Mainnet's DNS seeder hostname; Core resolves it again on each connection attempt. */
+        const val MAINNET_DNS_SEED = "seed.stohnpool.com"
+
         /**
-         * The mainnet seeds bundled into this build, from Stohn Core v26.x `chainparamsseeds.h`.
+         * The mainnet bootstrap peers bundled into this build.
          *
-         * Stohn mainnet publishes no DNS seeds, so these addresses are the only bootstrap a fresh
-         * node can use. The connection self-test has always tested them; every one is now dialled
-         * too, because Core downloads blocks from several peers at once and a node given a single
-         * `-addnode` waits on that one host for the whole sync. Dead entries cost one retry each,
-         * not a failure: Core keeps the peers that answer and backs off from the rest.
+         * Stohn Core's chain parameters name no DNS seeds, so every bootstrap peer is passed as
+         * `-addnode`. The verified IP peers, [FIXED_MAINNET_PEER] and `146.190.125.233`, are the
+         * initial fallback; [MAINNET_DNS_SEED] adds dynamic discovery because Core resolves the
+         * hostname again each time it dials. The older `chainparamsseeds.h` addresses no longer
+         * connect. The connection self-test probes this same list. Dead entries cost one retry
+         * each, not a failure: Core keeps the peers that answer and backs off from the rest.
          */
         val BUNDLED_MAINNET_SEEDS: List<String> = listOf(
-            "5.196.91.67",
-            "154.221.22.12",
-            "37.59.20.42",
-            "138.68.155.81",
-            "159.89.53.185",
-            "149.50.96.167",
-            "168.119.129.110",
-            "185.183.35.91",
-            "66.70.182.1",
+            "146.190.125.233",
+            MAINNET_DNS_SEED,
         )
 
         /**
@@ -215,8 +212,9 @@ interface RuntimeBackend {
             server=1
             daemon=0
             listen=1
-            # No dnsseed: Stohn mainnet names no DNS seeds and testnet ships none at all, so the
-            # option has nothing to resolve. Every peer this app dials comes from -addnode.
+            # No dnsseed: Stohn mainnet's chain parameters name no DNS seeds and testnet ships
+            # none at all, so the option has nothing to resolve. Dynamic discovery uses the DNS
+            # seeder hostname passed as -addnode, which Core resolves on each connection attempt.
             discover=1
             txindex=1
             rpcallowip=127.0.0.1

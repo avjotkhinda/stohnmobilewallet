@@ -22,7 +22,7 @@ class SeedConnectionSelfTestTest {
         )
 
         assertEquals(SeedConnectionSelfTest.MAINNET_FIXED_SEEDS.size + 1, targets.size)
-        assertTrue(targets.take(SeedConnectionSelfTest.MAINNET_FIXED_SEEDS.size).all { it.label == "bundled fixed seed" })
+        assertTrue(targets.take(SeedConnectionSelfTest.MAINNET_FIXED_SEEDS.size).all { it.label == "bundled seed" })
         assertEquals(SeedConnectionSelfTest.MAINNET_PORT, targets.first().port)
         val custom = targets.last()
         assertEquals("custom peer", custom.label)

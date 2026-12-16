@@ -427,7 +427,7 @@ internal fun CustomPeerDialogBody(network: RuntimeBackend.Network, state: Custom
             if (network == RuntimeBackend.Network.TESTNET) {
                 "Stohn Core's testnet has no DNS or fixed seeds, so it stays at 0 peers unless you supply one. Enter reachable testnet nodes as host or host:port, separated by commas. Leave blank to clear them."
             } else {
-                "Stohn mainnet has no DNS seeds: Core dials this build's fixed peer " +
+                "Stohn mainnet uses the DNS seed ${RuntimeBackend.MAINNET_DNS_SEED}: Core dials this build's fixed peer " +
                     "${RuntimeBackend.FIXED_MAINNET_PEER} plus its bundled seeds. If the node stays at " +
                     "0 peers, enter reachable mainnet nodes as host or host:port, separated by commas. " +
                     "Leave blank to fall back to the bundled peers."
