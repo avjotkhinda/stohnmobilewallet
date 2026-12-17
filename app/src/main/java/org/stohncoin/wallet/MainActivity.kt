@@ -18,7 +18,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import org.stohncoin.wallet.core.AppUpdate
 import org.stohncoin.wallet.core.NodeController
+import org.stohncoin.wallet.runtime.RuntimeManifest
 import org.stohncoin.wallet.runtime.RuntimeManifestTransport
 import org.stohncoin.wallet.runtime.RuntimeTemp
 import org.stohncoin.wallet.runtime.SignedRuntimeManifest
@@ -26,6 +28,7 @@ import org.stohncoin.wallet.security.AppAuthManager
 import org.stohncoin.wallet.security.LockGate
 import org.stohncoin.wallet.ui.LockScreen
 import org.stohncoin.wallet.ui.StohnWalletScreen
+import org.stohncoin.wallet.ui.toast
 
 class MainActivity : FragmentActivity() {
     private val notificationPermission = registerForActivityResult(
@@ -39,6 +42,25 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         installCrashHandler(applicationContext)
+        // Run ordered update steps before the node or any screen reads stored state. App updates
+        // keep the data directory, so wallet and coins are untouched; this only brings app-managed
+        // preferences and transient cache forward and records the new build for the next start.
+        val update = runCatching { AppUpdate.apply(applicationContext) }
+            .onFailure { t ->
+                NodeController.appendDiagnostic(applicationContext, "AppUpdate", "update steps failed; will retry on next start", t)
+            }
+            .getOrNull()
+        if (update != null && (update.updatedApp || update.applied.isNotEmpty())) {
+            NodeController.appendDiagnostic(
+                applicationContext,
+                "AppUpdate",
+                "version ${update.previousVersionCode} -> ${update.currentVersionCode}, " +
+                    "schema ${update.previousSchema} -> ${update.schema}, applied ${update.applied}"
+            )
+            if (update.updatedApp) {
+                toast(applicationContext, AppUpdate.updatedMessage(update.previousVersionName, RuntimeManifest.APP_VERSION))
+            }
+        }
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }

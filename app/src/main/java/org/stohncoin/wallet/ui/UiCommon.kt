@@ -19,6 +19,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -102,8 +104,86 @@ val DarkScheme = darkColorScheme(
 @Composable
 fun AnimatedBackdrop(dark: Boolean) {
     val transition = rememberInfiniteTransition(label = "nebula")
-    val pulse by transition.animateFloat(0.82f, 1.14f, infiniteRepeatable(tween(2200), RepeatMode.Reverse), label = "pulse")
-    Box(Modifier.fillMaxSize().alpha(if (dark) .22f else .10f).scale(pulse).background(Brush.radialGradient(listOf(Blue, Color.Transparent), radius = 720f)))
+    // Smooth ease-in-out on the breath so the glow never snaps at the turn of its cycle.
+    val breathe by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(4200, easing = CubicBezierEasing(0.45f, 0f, 0.55f, 1f)),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "breathe"
+    )
+    // A slow lateral drift that keeps the layers from moving as one shape.
+    val drift by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(11000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "drift"
+    )
+    // Independent rhythm for the cyan corner glow, delayed so it breathes out of phase.
+    val shimmer by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2800, easing = CubicBezierEasing(0.37f, 0f, 0.63f, 1f), delayMillis = 700),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "shimmer"
+    )
+    val strength = if (dark) 1f else 0.45f
+    Canvas(Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        val span = maxOf(w, h)
+        // Deep core wash that slowly expands and contracts behind every screen.
+        drawRect(
+            Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFF0B2A4A).copy(alpha = (0.32f + 0.18f * breathe) * strength),
+                    Color.Transparent
+                ),
+                center = Offset(w * (0.50f + 0.06f * (drift - 0.5f)), h * (0.30f + 0.05f * breathe)),
+                radius = span * (0.52f + 0.16f * breathe)
+            )
+        )
+        // Blue nebula in the top-left corner.
+        drawRect(
+            Brush.radialGradient(
+                colors = listOf(
+                    Blue.copy(alpha = (0.24f + 0.12f * breathe) * strength),
+                    Color.Transparent
+                ),
+                center = Offset(w * (0.18f + 0.12f * drift), h * (0.16f + 0.06f * breathe)),
+                radius = span * (0.40f + 0.20f * breathe)
+            )
+        )
+        // Electric-cyan glow in the bottom-right, on its own slower rhythm.
+        drawRect(
+            Brush.radialGradient(
+                colors = listOf(
+                    Electric.copy(alpha = (0.16f + 0.12f * shimmer) * strength),
+                    Color.Transparent
+                ),
+                center = Offset(w * (0.86f - 0.14f * drift), h * (0.80f - 0.08f * shimmer)),
+                radius = span * (0.34f + 0.22f * shimmer)
+            )
+        )
+        // Soft violet accent midway down the right edge for depth.
+        drawRect(
+            Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFF6D5BFF).copy(alpha = (0.08f + 0.08f * (1f - breathe)) * strength),
+                    Color.Transparent
+                ),
+                center = Offset(w * (0.74f + 0.10f * drift), h * 0.48f),
+                radius = span * (0.28f + 0.12f * shimmer)
+            )
+        )
+    }
 }
 
 

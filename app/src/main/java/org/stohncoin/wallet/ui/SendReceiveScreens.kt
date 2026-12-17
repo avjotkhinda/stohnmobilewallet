@@ -833,6 +833,37 @@ enum class FeePreset(val label: String, val confTarget: Int?) {
 }
 
 
+/**
+ * One Receive action: icon above its label so the text stays on one line even when three buttons
+ * share a narrow phone width. A side-by-side icon used to squeeze labels into stacked letters.
+ */
+@Composable
+private fun ReceiveAction(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 64.dp),
+        shape = RoundedCornerShape(13.dp),
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Icon(icon, null, Modifier.size(18.dp))
+            Text(
+                label,
+                fontSize = 11.sp,
+                maxLines = 1,
+                softWrap = false,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+
 @Composable
 fun ReceivePage(address: String, onCopy: () -> Unit) {
     val context = LocalContext.current
@@ -845,10 +876,15 @@ fun ReceivePage(address: String, onCopy: () -> Unit) {
                 bitmap?.let { Image(it.asImageBitmap(), "Stohn receive QR code", Modifier.size(238.dp)) }
                 Text(address, fontSize = 12.sp, color = DarkText, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onCopy, modifier = Modifier.weight(1f), shape = RoundedCornerShape(13.dp)) {
-                        Icon(Icons.Default.ContentCopy, null, Modifier.size(16.dp)); Spacer(Modifier.width(8.dp)); Text("Copy")
-                    }
-                    OutlinedButton(
+                    ReceiveAction(
+                        label = "Copy",
+                        icon = Icons.Default.ContentCopy,
+                        onClick = onCopy,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ReceiveAction(
+                        label = "Share",
+                        icon = Icons.Default.Share,
                         onClick = {
                             val intent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
@@ -856,17 +892,16 @@ fun ReceivePage(address: String, onCopy: () -> Unit) {
                             }
                             context.startActivity(Intent.createChooser(intent, "Share Stohn address"))
                         },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(13.dp)
-                    ) {
-                        Icon(Icons.Default.Share, null, Modifier.size(16.dp)); Spacer(Modifier.width(8.dp)); Text("Share")
-                    }
-                    OutlinedButton(
+                        modifier = Modifier.weight(1f)
+                    )
+                    ReceiveAction(
+                        label = "QR Image",
+                        icon = Icons.Default.QrCode2,
                         onClick = {
                             val png = bitmap?.let { b -> shareableQrImage(context, b) }
                             if (png == null) {
                                 toast(context, "Unable to build the QR image", short = true)
-                                return@OutlinedButton
+                                return@ReceiveAction
                             }
                             val uri = androidx.core.content.FileProvider.getUriForFile(
                                 context, context.packageName + ".fileprovider", png
@@ -878,11 +913,8 @@ fun ReceivePage(address: String, onCopy: () -> Unit) {
                             }
                             context.startActivity(Intent.createChooser(intent, "Share Stohn QR code"))
                         },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(13.dp)
-                    ) {
-                        Icon(Icons.Default.QrCode2, null, Modifier.size(16.dp)); Spacer(Modifier.width(8.dp)); Text("QR Image")
-                    }
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }

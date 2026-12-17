@@ -108,6 +108,15 @@ grep -F 'SignedRuntimeManifest.verifyDocument' "$TRANSPORT" >/dev/null || fail "
 grep -F 'SignedRuntimeManifest.stage' "$TRANSPORT" >/dev/null || fail "manifest transport bypasses the verified staging path"
 ! grep -F 'UPDATE_FILE' "$TRANSPORT" >/dev/null || fail "manifest transport writes the staged manifest itself"
 grep -F 'RuntimeManifestTransport.refresh' "$MAIN" >/dev/null || fail "app never attempts a runtime manifest update"
+# App updates must adapt app-managed state without ever reaching the data directory that holds
+# wallets, chain and backups. The update path takes preferences and cache only, and it runs on
+# every start before the node reads stored state.
+APP_UPDATE="$ROOT/app/src/main/java/org/stohncoin/wallet/core/AppUpdate.kt"
+[[ -f "$APP_UPDATE" ]] || fail "app update migration source missing"
+grep -F 'AppUpdate.apply' "$MAIN" >/dev/null || fail "app update migration steps never run"
+grep -F 'KEY_LAST_VERSION_CODE' "$APP_UPDATE" >/dev/null || fail "app update does not record the installed build"
+grep -F 'cacheDir' "$APP_UPDATE" >/dev/null || fail "app update steps do not target the disposable cache"
+! grep -F 'filesDir' "$APP_UPDATE" >/dev/null || fail "app update steps can reach the wallet files directory"
 
 # Findings SMA-04, SMA-05, SMA-06 and SMA-08 from the 2026-12-09 repeat audit. Each guard reads the
 # line that makes the control real, so a rewrite that drops it fails here rather than in the next
