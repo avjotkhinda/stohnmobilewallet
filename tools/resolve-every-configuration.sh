@@ -20,7 +20,7 @@
 # builds fine - which is how the step went red twice in three runs (a missing jar, then the Kotlin
 # Compose plugin marker). Gradle's built-in in-process retry does not cover that: after three attempts
 # it disables the repository for the rest of the build, so a blip becomes "artifact not found". The
-# retry is therefore the script's own - the whole resolution runs up to three times, and a retry
+# retry is therefore the script's own - the whole resolution runs up to five times, and a retry
 # happens only when the log shows the failure was the network. Nothing here tunes Gradle through an
 # internal property: those knobs are undocumented, read by name in ErrorHandlingModuleComponentRepository,
 # and could be renamed or dropped by a Gradle upgrade, so the layer that matters is one this repository
@@ -34,7 +34,7 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
 
-attempts=3
+attempts=5
 log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/resolve-every-configuration.log"
 
 # Matched against the log to decide whether a failure was the network. Only cause lines appear here,
@@ -48,7 +48,7 @@ log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/resolve-every-configuration.log"
 # 429, a repository Gradle disabled and a mirror blip all print the same "could not resolve plugin
 # artifact" as an unpublished marker, with no status code anywhere in the log. That is how three
 # metadata runs went red on a marker the live repositories do serve (a missing jar, then the Kotlin
-# Compose marker, then detekt's). A marker that really is unpublished fails all three attempts, and this
+# Compose marker, then detekt's). A marker that really is unpublished fails all five attempts, and this
 # exits with the last attempt's status, so the retry can only turn a blip green: it never skips the pin
 # check above and can never make a missing marker resolve.
 network_failure='Read timed out|connect timed out|Connection (reset|refused)|Remote host terminated|SSLException|unexpected end of stream|Received status code 5[0-9][0-9]|Received status code 429|Temporary failure in name resolution|Network is unreachable|is disabled due to earlier error|could not resolve plugin artifact'
@@ -76,7 +76,9 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
     exit "$status"
   fi
 
-  backoff=$((attempt * 20))
+  # Five attempts with a 30s step: a Maven Central 429 (HTTP Too Many Requests) has outlasted
+  # the first three attempts with 20s/40s waits, so the retry has to ride out a longer window.
+  backoff=$((attempt * 30))
   echo "::warning title=Transient repository failure::Attempt $attempt of $attempts failed on a network fetch; retrying in ${backoff}s."
   sleep "$backoff"
 done

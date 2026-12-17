@@ -15,7 +15,7 @@
 #   * --no-daemon, so no warm daemon can answer from an earlier resolution either.
 # A third detail is not about correctness but about not failing on the weather: this resolution is a
 # full network re-fetch from an empty CI cache, exactly like resolve-every-configuration.sh, so it
-# gets the same protection - up to three resolution attempts, each a fresh build, that only repeat a
+# gets the same protection - up to five resolution attempts, each a fresh build, that only repeat a
 # network failure. A missing or wrong pin is answered on the first attempt; the comparison below is
 # untouched by any of it.
 # The committed file is restored on every exit path, including a failed or interrupted run.
@@ -79,12 +79,12 @@ transient='Read timed out|connect timed out|Connection (reset|refused)|Remote ho
 resolution_log="$work/resolution.log"
 
 status=1
-for attempt in 1 2 3; do
+for attempt in 1 2 3 4 5; do
   # Deleting is the point: a writer run against an existing file merges into it, so anything stale
   # would survive and be reported as live. That applies to a partial file a failed attempt left
   # behind, so every attempt starts from nothing.
   rm -f "$metadata"
-  echo "resolving (attempt $attempt of 3)"
+  echo "resolving (attempt $attempt of 5)"
   set +e
   ./gradlew --no-daemon --refresh-dependencies --console=plain \
     --write-verification-metadata sha256 "${tasks[@]}" 2>&1 \
@@ -94,9 +94,11 @@ for attempt in 1 2 3; do
   [[ $status -eq 0 ]] && break
   # Only a network failure earns another attempt. A missing artifact, an unpinned one, or a task
   # that fails to run is the answer this gate exists to give, and repeating it changes nothing.
-  if [[ $attempt -lt 3 ]] && grep -qE "$transient" "$resolution_log"; then
-    backoff=$((attempt * 20))
-    echo "attempt $attempt of 3 failed on a network fetch; retrying in ${backoff}s" >&2
+  if [[ $attempt -lt 5 ]] && grep -qE "$transient" "$resolution_log"; then
+    # Same 30s step as resolve-every-configuration.sh: a Maven Central 429 has outlasted the
+    # earlier 20s/40s waits, so five attempts are needed to ride out a longer window.
+    backoff=$((attempt * 30))
+    echo "attempt $attempt of 5 failed on a network fetch; retrying in ${backoff}s" >&2
     sleep "$backoff"
     continue
   fi
