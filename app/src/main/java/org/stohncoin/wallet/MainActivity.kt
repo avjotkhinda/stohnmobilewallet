@@ -146,6 +146,8 @@ class MainActivity : FragmentActivity() {
                 val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
                 Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
                     NodeController.appendDiagnostic(context, "Uncaught", "thread=$thread", throwable)
+                    // Best effort: ask Core to flush and close the wallet before the process dies.
+                    runCatching { NodeController.requestGracefulStopOnCrash(context) }
                     previousHandler?.uncaughtException(thread, throwable)
                 }
                 crashHandlerInstalled = true

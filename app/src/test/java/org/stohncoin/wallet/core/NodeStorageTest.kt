@@ -91,4 +91,50 @@ class NodeStorageTest {
 
         assertTrue(failure is IllegalArgumentException)
     }
+
+    @Test
+    fun `resetting the chain leaves no staged copies behind`() {
+        file("blocks/blk00000.dat", 4096)
+        file("chainstate/000002.ldb", 2048)
+
+        NodeStorage.resetChainData(temp.root)
+
+        val leftovers = temp.root.listFiles().orEmpty().filter { it.name.contains(".reset-") }
+        assertTrue("a completed reset must remove its staged copies", leftovers.isEmpty())
+    }
+
+    @Test
+    fun `a crash leftover from a reset is cleaned without touching the wallet`() {
+        val wallet = file("wallets/stohn-wallet/wallet.dat", 512)
+        val conf = file("stohn.conf", 64)
+        val leftover = file("blocks.reset-123/blk00000.dat", 4096)
+        val chainstateLeftover = file("chainstate.reset-123/000002.ldb", 2048)
+
+        NodeStorage.cleanupStagedDeletes(temp.root)
+
+        assertFalse(leftover.exists())
+        assertFalse(chainstateLeftover.exists())
+        assertTrue("the wallet must never be removed by chain cleanup", wallet.isFile)
+        assertTrue("the config must never be removed by chain cleanup", conf.isFile)
+    }
+
+    @Test
+    fun `startup cleanup finishes a reset that crashed between folder renames`() {
+        val wallet = file("wallets/stohn-wallet/wallet.dat", 512)
+        val conf = file("stohn.conf", 64)
+        val cookie = file(".cookie", 32)
+        val stagedBlocks = file("blocks.reset-123/blk00000.dat", 4096)
+        val chainstate = file("chainstate/000002.ldb", 2048)
+        val indexes = file("indexes/txindex/000003.ldb", 256)
+
+        NodeStorage.cleanupStagedDeletes(temp.root)
+
+        assertFalse("the staged copy must be removed", stagedBlocks.exists())
+        assertFalse("a chain folder not yet renamed must also be removed", chainstate.exists())
+        assertFalse("every chain folder must be removed to finish the reset", indexes.exists())
+        assertFalse(File(temp.root, "blocks.reset-123").exists())
+        assertTrue("the wallet must never be removed by chain cleanup", wallet.isFile)
+        assertTrue("the config must never be removed by chain cleanup", conf.isFile)
+        assertTrue("the RPC cookie must never be removed by chain cleanup", cookie.isFile)
+    }
 }

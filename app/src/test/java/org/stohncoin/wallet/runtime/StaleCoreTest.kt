@@ -247,6 +247,28 @@ class StaleCoreTest {
     }
 
     @Test
+    fun aGracefulCrashStopSignalsCoreOnlyAndNeverTheLauncher() {
+        val launcher = entry(
+            pid = 401,
+            "/data/app/~~hash/org.stohncoin.wallet-hash/lib/arm64/libproot.so",
+            "-r", "/data/user/0/org.stohncoin.wallet/files/fullmode/runtime/rootfs",
+            "-b", "$appNativeDataDir:/home/stohn/.stohn",
+            "/opt/stohn/bin/stohncoind",
+            "-datadir=/home/stohn/.stohn"
+        )
+        val core = entry(pid = 402, "/opt/stohn/bin/stohncoind", "-datadir=/home/stohn/.stohn")
+        val other = entry(pid = 403, "/opt/stohn/bin/stohncoind", "-datadir=/home/other/.stohn")
+
+        val pids = StaleCore.corePidsToStop(
+            embeddedDirectories,
+            ownPid,
+            listOf(launcher, core, other)
+        )
+
+        assertTrue("only the Core process is signalled", pids == listOf(402))
+    }
+
+    @Test
     fun aLongCommandLineIsCutRatherThanFloodingTheLog() {
         val long = entry(pid = 304, "/opt/stohn/bin/stohncoind", "-datadir=/home/stohn/.stohn", "-extra=" + "a".repeat(900))
 

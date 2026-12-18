@@ -128,6 +128,10 @@ interface RuntimeBackend {
         /** The node data directory, shared with the controller so both sides measure the same tree. */
         fun dataDirectory(context: Context): File = File(File(context.filesDir, "fullmode"), "stohn-data")
 
+        /** Every spelling Core's `-datadir` can carry: the real path and the PRoot chroot path. */
+        fun coreDataDirectories(context: Context): Set<String> =
+            setOf(dataDirectory(context).absolutePath, "/home/stohn/.stohn")
+
         /**
          * The two verified mainnet peers, dialled as `-addnode` on every start.
          *

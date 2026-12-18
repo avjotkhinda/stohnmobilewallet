@@ -226,6 +226,32 @@ object StaleCore {
     }
 
     /**
+     * The Core pids a graceful stop should signal, without the PRoot launcher and without any
+     * process that belongs to another data directory. Pure over a /proc listing so it is testable.
+     */
+    fun corePidsToStop(
+        dataDirectories: Set<String>,
+        ownPid: Int,
+        processes: List<ProcessEntry>
+    ): List<Int> {
+        val accepted = dataDirectories.map(::normalized).toSet()
+        return processes.filter { isCoreProcess(it, ownPid, accepted) }.map { it.pid }
+    }
+
+    /**
+     * Asks this app's Core to shut down cleanly with SIGTERM, without waiting.
+     *
+     * Used when the app process is crashing: Core gets a chance to flush its chainstate and close
+     * the wallet, and the PRoot launcher is left to exit on its own once Core does. If Core does
+     * not exit, the next start's lock recovery still stops it.
+     */
+    fun requestGracefulStop(dataDirectories: Set<String>): List<Int> {
+        val pids = corePidsToStop(dataDirectories, android.os.Process.myPid(), readProcesses())
+        signal(pids, android.system.OsConstants.SIGTERM)
+        return pids
+    }
+
+    /**
      * Stops the Cores [isOurCore] accepts, asking first and killing only what will not leave.
      *
      * The outcome names every pid it signalled and what became of them, because a live Core keeps

@@ -174,6 +174,9 @@ class NodeController private constructor(context: Context) : SendGateway {
                         Log.w("NodeController", warning)
                         logDiagnostic("startCoreFromService", warning)
                     }
+                    // A crash during a prune-mode reset can leave part of the chain removed. Finish
+                    // that reset before Core starts, so Core never opens a half-cleared chain.
+                    NodeStorage.cleanupStagedDeletes(dataDir)
                     started = createBackend(appContext, pruneMode().pruneMiB, activeNetwork, storedPeer, pinnedPeers)
                     val launchStart = System.currentTimeMillis()
                     started.start()
@@ -1016,13 +1019,13 @@ class NodeController private constructor(context: Context) : SendGateway {
             // delete never races a dying writer.
             delay(1200)
         }
-        prefs.edit { putString(KEY_PRUNE_MODE, mode.name) }
-        // A chain that could not be cleared must not leave a mode Core will refuse on next start.
+        // Clear the chain before saving the new mode: a crash between the two leaves an empty
+        // chain under the old mode, which Core starts safely, never an old chain under a new mode.
         val freed = runCatching { NodeStorage.resetChainData(dataDir) }.getOrElse { failure ->
-            prefs.edit { putString(KEY_PRUNE_MODE, previous.name) }
             if (wasRunning) start()
             throw failure
         }
+        prefs.edit { putString(KEY_PRUNE_MODE, mode.name) }
         if (wasRunning) start()
         freed
     }
@@ -1090,6 +1093,10 @@ class NodeController private constructor(context: Context) : SendGateway {
         private const val RPC_FAILURE_OUTPUT_CHARS = 1500
         private const val DIAGNOSTICS_MAX_BYTES = 512L * 1024L
         private val DIAGNOSTICS_LOCK = Any()
+
+        /** Best-effort SIGTERM to Core when the app process is crashing, so it flushes and closes the wallet. */
+        internal fun requestGracefulStopOnCrash(context: Context): List<Int> =
+            StaleCore.requestGracefulStop(RuntimeBackend.coreDataDirectories(context.applicationContext))
 
         /** Appends to the persistent diagnostics log, rotating it once it exceeds 512 KiB. */
         fun appendDiagnostic(context: Context, tag: String, message: String, throwable: Throwable? = null) {

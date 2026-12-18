@@ -60,10 +60,58 @@ object NodeStorage {
      * Clears the chain database so Core will start under a new prune mode. Only [CHAIN_DIRECTORIES]
      * is touched, and each target is re-checked to be a direct child of [dataDir] first, so a
      * doctored path cannot turn this into a wider delete.
+     *
+     * Each directory is renamed out of Core's view before it is deleted. A crash during the delete
+     * then leaves a `.reset-` copy that Core ignores, never a half-deleted chain directory.
      */
     fun resetChainData(dataDir: File): Usage {
         require(dataDir.isDirectory) { "The node data directory does not exist" }
+        cleanupStagedDeletes(dataDir)
         val before = measure(dataDir)
+        val stamp = System.currentTimeMillis()
+        val staged = mutableListOf<File>()
+        for (name in CHAIN_DIRECTORIES) {
+            val target = File(dataDir, name)
+            require(target.parentFile?.canonicalPath == dataDir.canonicalPath) {
+                "Refusing to delete outside the node data directory"
+            }
+            if (!target.exists()) continue
+            val trash = File(dataDir, "$name.reset-$stamp")
+            require(trash.parentFile?.canonicalPath == dataDir.canonicalPath) {
+                "Refusing to delete outside the node data directory"
+            }
+            if (!target.renameTo(trash)) {
+                error("Unable to remove ${target.name} from the node data directory")
+            }
+            staged += trash
+        }
+        for (trash in staged) {
+            if (trash.exists() && !trash.deleteRecursively()) {
+                error("Unable to remove ${trash.name} from the node data directory")
+            }
+        }
+        val after = measure(dataDir)
+        return Usage(
+            bytes = (before.bytes - after.bytes).coerceAtLeast(0L),
+            files = (before.files - after.files).coerceAtLeast(0)
+        )
+    }
+
+    /**
+     * Finishes a chain reset that was interrupted by a crash.
+     *
+     * A staged `.reset-` copy means the reset had started. Some chain folders may already be
+     * staged while others still have their original names. Remove every original chain folder
+     * first, then the staged copies, so Core never sees a half-cleared chain. Wallet, config and
+     * the RPC cookie are never in either list.
+     */
+    fun cleanupStagedDeletes(dataDir: File) {
+        if (!dataDir.isDirectory) return
+        val staged = dataDir.listFiles().orEmpty().filter { entry ->
+            CHAIN_DIRECTORIES.any { entry.name.startsWith("$it.reset-") } &&
+                entry.parentFile?.canonicalPath == dataDir.canonicalPath
+        }
+        if (staged.isEmpty()) return
         for (name in CHAIN_DIRECTORIES) {
             val target = File(dataDir, name)
             require(target.parentFile?.canonicalPath == dataDir.canonicalPath) {
@@ -73,10 +121,10 @@ object NodeStorage {
                 error("Unable to remove ${target.name} from the node data directory")
             }
         }
-        val after = measure(dataDir)
-        return Usage(
-            bytes = (before.bytes - after.bytes).coerceAtLeast(0L),
-            files = (before.files - after.files).coerceAtLeast(0)
-        )
+        for (entry in staged) {
+            if (entry.exists() && !entry.deleteRecursively()) {
+                error("Unable to remove ${entry.name} from the node data directory")
+            }
+        }
     }
 }
