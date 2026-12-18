@@ -6,6 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -211,12 +212,13 @@ class NodeControllerNetworkTest {
     }
 
     @Test
-    fun restoreWalletFallsBackWhenSavedWalletMissing() {
+    fun restoreWalletNeverReplacesASavedWalletThatFailsToOpen() {
         val node = node()
         val prefs = prefs(node)
         val activeField = activeWalletField()
         prefs.edit().putString("active_wallet_name_MAINNET", "missing-wallet").commit()
         activeField.set(node, "missing-wallet")
+        var created = false
 
         val dataDir = File(context.cacheDir, "missing-wallet-test").apply { mkdirs() }
         val backend = object : RuntimeBackend {
@@ -232,7 +234,7 @@ class NodeControllerNetworkTest {
             ): JSONObject = when (method) {
                 "loadwallet" -> error("wallet not found")
                 "listwalletdir" -> JSONObject().put("wallets", JSONArray())
-                "createwallet" -> JSONObject()
+                "createwallet" -> { created = true; JSONObject() }
                 else -> JSONObject()
             }
             override suspend fun rpcArray(
@@ -252,9 +254,67 @@ class NodeControllerNetworkTest {
             ): RuntimeBackend.ToolResult = RuntimeBackend.ToolResult(0, "", "")
         }
 
-        kotlinx.coroutines.runBlocking {
-            node.restoreWallet(backend)
+        val failure = runCatching {
+            kotlinx.coroutines.runBlocking { node.restoreWallet(backend) }
+        }.exceptionOrNull()
+
+        assertTrue("a failed load must stop instead of replacing the wallet", failure is IllegalStateException)
+        assertFalse("a new wallet must never be created while a saved wallet exists", created)
+        assertEquals("missing-wallet", activeField.get(node))
+        assertEquals("missing-wallet", prefs.getString("active_wallet_name_MAINNET", null))
+    }
+
+    @Test
+    fun restoreWalletReusesAnExistingWalletBeforeCreatingOne() {
+        val node = node()
+        val activeField = activeWalletField()
+        activeField.set(node, null)
+        prefs(node).edit().remove("active_wallet_name_MAINNET").commit()
+        var loaded: String? = null
+        var created = false
+
+        val backend = object : RuntimeBackend {
+            override val dataDir: File = File(context.cacheDir, "existing-wallet-test").apply { mkdirs() }
+            override val rpcPort: Int = 0
+            override fun corePath(file: File): String = file.absolutePath
+            override suspend fun start() = Unit
+            override suspend fun stop() = Unit
+            override suspend fun rpcCall(
+                method: String,
+                params: JSONArray,
+                walletName: String?
+            ): JSONObject = when (method) {
+                "loadwallet" -> { loaded = params.optString(0); JSONObject() }
+                "createwallet" -> { created = true; JSONObject() }
+                "listwalletdir" -> JSONObject().put(
+                    "wallets",
+                    JSONArray()
+                        .put(JSONObject().put("name", "other-wallet"))
+                        .put(JSONObject().put("name", "stohn-wallet"))
+                )
+                else -> JSONObject()
+            }
+            override suspend fun rpcArray(
+                method: String,
+                params: JSONArray,
+                walletName: String?
+            ): JSONArray = when (method) {
+                "listwallets" -> JSONArray()
+                else -> JSONArray()
+            }
+            override fun runWalletTool(
+                workspace: File,
+                walletName: String,
+                command: String,
+                dumpFile: File?,
+                walletFormat: String?
+            ): RuntimeBackend.ToolResult = RuntimeBackend.ToolResult(0, "", "")
         }
+
+        kotlinx.coroutines.runBlocking { node.restoreWallet(backend) }
+
+        assertEquals("stohn-wallet", loaded)
+        assertFalse("an existing wallet must be reused, not replaced", created)
         assertEquals("stohn-wallet", activeField.get(node))
     }
 

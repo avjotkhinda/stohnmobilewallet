@@ -315,6 +315,30 @@ fun qr(text: String, size: Int): android.graphics.Bitmap? = runCatching {
 }.getOrNull()
 
 
+/** Shared scanner setup: QR codes only, portrait, quiet, with a clear prompt. */
+fun scanOptions(prompt: String): ScanOptions = ScanOptions().apply {
+    setDesiredBarcodeFormats(BarcodeFormat.QR_CODE.name)
+    setPrompt(prompt)
+    setBeepEnabled(false)
+    setOrientationLocked(true)
+    setBarcodeImageEnabled(false)
+}
+
+/** Reads a scanned Stohn address or payment request, or returns null for an unrelated QR code. */
+fun parseScannedPayment(raw: String): Amounts.PaymentRequest? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    val schemeEnd = trimmed.indexOf(':')
+    if (schemeEnd > 0) {
+        val scheme = trimmed.substring(0, schemeEnd).lowercase()
+        if (scheme != Amounts.URI_SCHEME && scheme != "stohncoin") return null
+    }
+    return Amounts.parseUri(trimmed)?.takeIf { request ->
+        request.address.isNotBlank() && request.address.none { it.isWhitespace() }
+    }
+}
+
+
 /** Writes the QR into the cache directory exposed by FileProvider so it can be shared as an image. */
 fun shareableQrImage(context: Context, bitmap: android.graphics.Bitmap): File? = runCatching {
     val dir = File(context.cacheDir, "qr-share").apply { mkdirs() }

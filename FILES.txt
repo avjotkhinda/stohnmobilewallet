@@ -27,6 +27,7 @@
 ./app/src/main/java/org/stohncoin/wallet/core/NodeController.kt
 ./app/src/main/java/org/stohncoin/wallet/core/NodeService.kt
 ./app/src/main/java/org/stohncoin/wallet/core/NodeStorage.kt
+./app/src/main/java/org/stohncoin/wallet/core/PaymentNotifier.kt
 ./app/src/main/java/org/stohncoin/wallet/core/PendingSend.kt
 ./app/src/main/java/org/stohncoin/wallet/core/SeedConnectionSelfTest.kt
 ./app/src/main/java/org/stohncoin/wallet/core/SendGateway.kt
@@ -80,6 +81,7 @@
 ./app/src/main/jniLibs/arm64-v8a/libproot.so
 ./app/src/main/jniLibs/arm64-v8a/libtalloc.so
 ./app/src/main/res/drawable-nodpi/stohn_logo.png
+./app/src/main/res/drawable/ic_stat_stohn.xml
 ./app/src/main/res/values/styles.xml
 ./app/src/main/res/xml/backup_rules.xml
 ./app/src/main/res/xml/data_extraction_rules.xml
@@ -91,6 +93,7 @@
 ./app/src/test/java/org/stohncoin/wallet/core/NodeStartLockRecoveryTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/NodeStorageTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/NodeSyncMessageTest.kt
+./app/src/test/java/org/stohncoin/wallet/core/PaymentNotifierTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/PendingSendGateTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/PendingSendTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/RpcReadinessFailureTest.kt
@@ -131,6 +134,7 @@
 ./app/src/test/java/org/stohncoin/wallet/ui/QrTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/RestoreToastMessageTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/SendPageTest.kt
+./app/src/test/java/org/stohncoin/wallet/ui/SentSuccessPageTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/SettingsNodeStatusWarningTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/WalletHomePendingSendTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/WalletHomeSkippedPeerTest.kt

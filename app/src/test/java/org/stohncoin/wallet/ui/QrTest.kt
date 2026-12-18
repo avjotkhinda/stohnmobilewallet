@@ -8,6 +8,7 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -62,5 +63,20 @@ class QrTest {
             BinaryBitmap(HybridBinarizer(RGBLuminanceSource(size, size, pixels)))
         )
         assertEquals("the drawn modules must decode back to the payload", payload, decoded.text)
+    }
+
+    @Test
+    fun scannedPaymentAcceptsStohnRequestsAndRejectsOtherQrCodes() {
+        val request = parseScannedPayment("stohn:StTestAddressForQr?amount=0.125")
+        assertEquals("StTestAddressForQr", request?.address)
+        assertEquals(12_500_000L, request?.satoshis)
+
+        val legacy = parseScannedPayment("stohncoin:StTestAddressForQr?amount=0.5")
+        assertEquals("StTestAddressForQr", legacy?.address)
+        assertEquals(50_000_000L, legacy?.satoshis)
+
+        assertNull(parseScannedPayment("https://example.com/pay"))
+        assertNull(parseScannedPayment("just some text"))
+        assertNull(parseScannedPayment("   "))
     }
 }

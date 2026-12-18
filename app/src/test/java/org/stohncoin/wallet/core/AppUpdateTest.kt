@@ -37,6 +37,10 @@ class AppUpdateTest {
         val update = prefs(AppUpdate.UPDATE_PREFS)
         val wallet = prefs(AppUpdate.WALLET_PREFS)
         val data = File(context.filesDir, "app-update-wallet-sentinel.dat").apply { writeText("coins") }
+        val walletFile = File(context.filesDir, "fullmode/stohn-data/wallets/stohn-wallet").apply {
+            parentFile?.mkdirs()
+            writeText("keys")
+        }
         try {
             update.edit(commit = true) {
                 putInt(AppUpdate.KEY_LAST_VERSION_CODE, 500)
@@ -46,6 +50,7 @@ class AppUpdateTest {
             wallet.edit(commit = true) {
                 putString("mainnet_peer", " 64.23.178.66 , 1.2.3.999 , 64.23.178.66 ")
                 putString("pending_send", "[sentinel]")
+                putString("active_wallet_name_MAINNET", "stohn-wallet")
             }
             val cache = cacheDir()
             File(cache, "wallet-import-1.dat").writeText("x")
@@ -61,7 +66,9 @@ class AppUpdateTest {
             assertEquals(2, result.schema)
             assertEquals("64.23.178.66", wallet.getString("mainnet_peer", null))
             assertEquals("[sentinel]", wallet.getString("pending_send", null))
+            assertEquals("stohn-wallet", wallet.getString("active_wallet_name_MAINNET", null))
             assertEquals("coins", data.readText())
+            assertEquals("the update must not touch wallet files", "keys", walletFile.readText())
             assertFalse(File(cache, "wallet-import-1.dat").exists())
             assertFalse(File(cache, "stohn-backup-2.stohnbackup").exists())
             assertFalse(File(cache, "qr-share/old.png").exists())
@@ -70,6 +77,7 @@ class AppUpdateTest {
             assertEquals(2, update.getInt(AppUpdate.KEY_SCHEMA_VERSION, 0))
         } finally {
             data.delete()
+            walletFile.delete()
             File(context.cacheDir, "app-update-test").deleteRecursively()
         }
     }

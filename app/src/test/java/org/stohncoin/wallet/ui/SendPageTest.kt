@@ -192,7 +192,8 @@ class SendPageTest {
         gateway: SendGateway = this.gateway,
         encrypted: Boolean = false,
         selectedInputs: List<WalletRpc.Utxo> = emptyList(),
-        onTransactions: () -> Unit = {}
+        onTransactions: () -> Unit = {},
+        onSent: ((SentReceipt) -> Unit)? = null
     ) {
         compose.setContent {
             SendPage(
@@ -209,6 +210,7 @@ class SendPageTest {
                 onAddressBook = {},
                 onBusy = {},
                 onComplete = { completed = true },
+                onSent = onSent,
                 onTransactions = onTransactions,
                 selectedInputs = selectedInputs
             )
@@ -267,6 +269,24 @@ class SendPageTest {
         scrollTo("Estimated transaction fee")
         compose.onNodeWithText("Estimated transaction fee").assertIsDisplayed()
         compose.onNodeWithText("Fee: 0.00001000 STOHN").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a successful send gives the success screen the txid, amount, and recipient`() {
+        var receipt: SentReceipt? = null
+        render(onSent = { receipt = it })
+        type("To", recipient)
+        type("Amount", "1.25")
+        requestEstimate()
+
+        scrollTo("Review & Send")
+        compose.onNodeWithText("Review & Send").assertIsEnabled().performClick()
+        compose.onNodeWithText("Send").performClick()
+        compose.waitUntil(5_000) { receipt != null }
+
+        assertEquals("txid", receipt?.txid)
+        assertEquals(125_000_000L, receipt?.amountSatoshis)
+        assertEquals(recipient, receipt?.recipient)
     }
 
     @Test

@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import org.stohncoin.wallet.core.AppUpdate
 import org.stohncoin.wallet.core.NodeController
+import org.stohncoin.wallet.core.PaymentNotifier
 import org.stohncoin.wallet.runtime.RuntimeManifest
 import org.stohncoin.wallet.runtime.RuntimeManifestTransport
 import org.stohncoin.wallet.runtime.RuntimeTemp
@@ -61,6 +62,7 @@ class MainActivity : FragmentActivity() {
                 toast(applicationContext, AppUpdate.updatedMessage(update.previousVersionName, RuntimeManifest.APP_VERSION))
             }
         }
+        PaymentNotifier.ensureChannel(applicationContext)
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }

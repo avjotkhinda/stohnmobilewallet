@@ -40,6 +40,7 @@ import org.stohncoin.wallet.wallet.BackupVerification
 import org.stohncoin.wallet.wallet.ImportResult
 import org.stohncoin.wallet.wallet.WalletInfo
 import org.stohncoin.wallet.wallet.isAmbiguousBroadcast
+import org.stohncoin.wallet.wallet.isPaymentAlreadyKnown
 import org.stohncoin.wallet.wallet.WalletRpc
 import java.io.File
 
@@ -188,6 +189,9 @@ class NodeController private constructor(context: Context) : SendGateway {
                     logStartupTiming(timingStart, "RPC ready")
                     restoreWallet(started)
                     logStartupTiming(timingStart, "wallet restored")
+                    // Record what the wallet already holds before the poll loop starts, so a
+                    // payment that arrives during sync is still reported as new once it is ready.
+                    runCatching { checkNewPayments(started) }
                     poll(started, timingStart)
                 } catch (c: CancellationException) {
                     // A network switch cancels this job on purpose; stop what it started and let
@@ -286,39 +290,49 @@ class NodeController private constructor(context: Context) : SendGateway {
         try {
         val node = b
         val loadedWallets = node.rpcArray("listwallets")
-        var savedName = activeWalletName
+        val loadedNames = (0 until loadedWallets.length()).map { loadedWallets.optString(it) }
+        val savedName = activeWalletName
         if (savedName != null) {
-            val alreadyLoaded = (0 until loadedWallets.length()).any { loadedWallets.optString(it) == savedName }
-            if (!alreadyLoaded) {
-                // The saved wallet may belong to another network or may have been removed. Treat a
-                // missing wallet as "no saved wallet" instead of crashing the node start.
+            if (savedName !in loadedNames) {
+                // Never forget the saved wallet or replace it with another one because loading
+                // failed: a transient Core lock or a busy wallet must not look like a fresh
+                // install. Leave the saved name and every wallet file exactly where they are.
                 try {
                     node.rpcCall("loadwallet", org.json.JSONArray().put(savedName))
                 } catch (t: Throwable) {
-                    runCatching { Log.w("NodeController", "Saved wallet missing: $savedName", t) }
-                    activeWalletName = null
-                    prefs.edit { remove(walletNameKey(activeNetwork)) }
-                    savedName = null
+                    Log.e("NodeController", "Saved wallet could not be opened: $savedName", t)
+                    logDiagnostic("restoreWallet", "saved wallet could not be opened: $savedName", t)
+                    throw IllegalStateException(
+                        "Saved wallet '$savedName' could not be opened. Your wallet files were not changed; restart the node to try again.",
+                        t
+                    )
                 }
             }
-            if (savedName != null) return
+            return
         }
 
-        if (loadedWallets.length() > 0) {
-            setActiveWalletName(loadedWallets.optString(0))
+        chooseWalletName(loadedNames)?.let { name ->
+            setActiveWalletName(name)
             return
         }
 
         // Reuse a wallet left on disk before creating a new one; never silently replace it.
         val walletDirectory = node.rpcCall("listwalletdir").optJSONArray("wallets")
-        if (walletDirectory != null && walletDirectory.length() > 0) {
-            val name = walletDirectory.optJSONObject(0)?.optString("name").orEmpty()
-            require(name.isNotBlank()) { "Core returned an invalid wallet directory entry" }
+        val directoryNames = buildList {
+            if (walletDirectory != null) {
+                for (i in 0 until walletDirectory.length()) {
+                    val name = walletDirectory.optJSONObject(i)?.optString("name").orEmpty()
+                    if (name.isNotBlank()) add(name)
+                }
+            }
+        }
+        chooseWalletName(directoryNames)?.let { name ->
             node.rpcCall("loadwallet", org.json.JSONArray().put(name))
             setActiveWalletName(name)
             return
         }
 
+        // Only a truly empty wallet directory gets a new wallet.
         node.rpcCall("createwallet", org.json.JSONArray().put(DEFAULT_WALLET_NAME))
         setActiveWalletName(DEFAULT_WALLET_NAME)
         } catch (t: Throwable) {
@@ -328,6 +342,10 @@ class NodeController private constructor(context: Context) : SendGateway {
         }
     }
 
+    /** Prefer the app's own wallet name when several wallet files exist; never pick an empty one. */
+    internal fun chooseWalletName(names: List<String>): String? =
+        names.firstOrNull { it == DEFAULT_WALLET_NAME } ?: names.firstOrNull { it.isNotBlank() }
+
     private fun setActiveWalletName(name: String) {
         activeWalletName = name
         prefs.edit { putString(walletNameKey(activeNetwork), name) }
@@ -335,6 +353,7 @@ class NodeController private constructor(context: Context) : SendGateway {
 
     private suspend fun poll(b: RuntimeBackend, runStartedAtMillis: Long) {
         var failures = 0
+        var lastPaymentCheckMillis = 0L
         // TEMPORARY startup timing: the first successful status call, and how late it landed.
         var firstTickLogged = false
         while (scope.coroutineContext.isActive && backend === b) {
@@ -373,8 +392,20 @@ class NodeController private constructor(context: Context) : SendGateway {
                 // A probe answer belongs to the zero-peer stretch it was measured in.
                 peerProbe = if (info.peers == 0) zeroPeerProbe else null
             )
+            if (ready && System.currentTimeMillis() - lastPaymentCheckMillis >= PAYMENT_CHECK_INTERVAL_MILLIS) {
+                lastPaymentCheckMillis = System.currentTimeMillis()
+                runCatching { checkNewPayments(b) }
+                    .onFailure { Log.w("NodeController", "payment notification check failed", it) }
+            }
             delay(3000)
         }
+    }
+
+    /** Scans the active wallet for newly received or sent payments while the node runs. */
+    private suspend fun checkNewPayments(b: RuntimeBackend) {
+        val wallet = activeWalletName ?: return
+        val txs = WalletRpc(b, wallet).transactions(50)
+        PaymentNotifier.observe(appContext, txs, "${activeNetwork.name}:$wallet")
     }
 
     /**
@@ -494,8 +525,24 @@ class NodeController private constructor(context: Context) : SendGateway {
                 }
                 // Definite success: the wallet will list it, so the record has done its job.
                 intent?.let { runCatching { pendingSendStore.remove(it) } }
+                runCatching {
+                    PaymentNotifier.notifySent(appContext, txid, estimate.recipientSatoshis, estimate.address)
+                }
                 txid
             } catch (t: Throwable) {
+                // Core already holding the transaction still means the payment succeeded.
+                if (t.isPaymentAlreadyKnown()) {
+                    intent?.takeIf { it.txid.isNotBlank() }?.let { settled ->
+                        runCatching {
+                            PaymentNotifier.notifySent(
+                                appContext,
+                                settled.txid,
+                                estimate.recipientSatoshis,
+                                estimate.address
+                            )
+                        }
+                    }
+                }
                 // The chain is checked, not the top exception: a wrapped unknown outcome is still
                 // one. A refusal or a success is settled. An unknown outcome and a cancellation are
                 // not: Core may have accepted the payment, so the record stays and blocks the next
@@ -1034,6 +1081,8 @@ class NodeController private constructor(context: Context) : SendGateway {
         private const val RPC_READY_POLL_MILLIS = 500L
         // How long a run may report zero peers before it explains itself, unprompted, once.
         private const val NO_PEER_PROBE_DELAY_MILLIS = 10_000L
+        // How often a running node looks for new wallet payments to notify about.
+        private const val PAYMENT_CHECK_INTERVAL_MILLIS = 8_000L
         private const val RPC_FAILURE_OUTPUT_BYTES = 4096
         private const val RPC_FAILURE_OUTPUT_CHARS = 1500
         private const val DIAGNOSTICS_MAX_BYTES = 512L * 1024L

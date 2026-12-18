@@ -101,6 +101,8 @@ fun StohnWalletScreen(node: NodeController) {
     var freeSpace by remember { mutableStateOf<Long?>(null) }
     var pruneMode by remember { mutableStateOf(node.pruneMode()) }
     var selectedTx by remember { mutableStateOf<WalletRpc.WalletTransaction?>(null) }
+    // The payment shown on the in-app Sent! screen; cleared when the screen closes.
+    var sentReceipt by remember { mutableStateOf<SentReceipt?>(null) }
     // Address book is opened from Settings or Send; back returns to whichever one opened it.
     var addressBookFrom by rememberSaveable { mutableStateOf("home") }
     // Backup is reachable from Settings and from the home reminder; back returns to whichever.
@@ -111,9 +113,24 @@ fun StohnWalletScreen(node: NodeController) {
     var pendingSendInputs by remember { mutableStateOf<List<WalletRpc.Utxo>>(emptyList()) }
     var pendingSendAmount by remember { mutableStateOf("") }
     var pendingSendSubtractFee by remember { mutableStateOf(false) }
+    val homeScanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val raw = result.contents?.trim().orEmpty()
+        if (raw.isEmpty()) return@rememberLauncherForActivityResult
+        val request = parseScannedPayment(raw)
+        if (request == null) {
+            toast(context, "That QR code is not a Stohn payment request")
+            return@rememberLauncherForActivityResult
+        }
+        pendingSendAddress = request.address
+        pendingSendAmount = request.satoshis?.let(Amounts::format).orEmpty()
+        pendingSendSubtractFee = false
+        pendingSendInputs = emptyList()
+        route = "send"
+    }
     val scope = rememberCoroutineScope()
     val rootRoutes = setOf("home", "wallets", "activity", "settings")
     val goBack: () -> Unit = {
+        if (route == "sent") sentReceipt = null
         if (route == "send") {
             pendingSendInputs = emptyList()
             pendingSendAddress = ""
@@ -440,6 +457,7 @@ fun StohnWalletScreen(node: NodeController) {
                                     busy = false
                                 }
                             },
+                            onScan = { homeScanLauncher.launch(scanOptions("Scan a Stohn address")) },
                             onActivity = { route = "activity" },
                             onNode = { route = "node" },
                             onBackup = { backupFrom = "home"; route = "backup" },
@@ -497,7 +515,34 @@ fun StohnWalletScreen(node: NodeController) {
                                 pendingSendAmount = ""
                                 pendingSendSubtractFee = false
                                 scope.launch { runCatching { refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi } } }
+                            },
+                            onSent = { receipt ->
+                                sentReceipt = receipt
+                                pendingSendAddress = ""
+                                pendingSendInputs = emptyList()
+                                pendingSendAmount = ""
+                                pendingSendSubtractFee = false
+                                route = "sent"
+                                scope.launch { runCatching { refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi } } }
                             }
+                        )
+                        "sent" -> SentSuccessPage(
+                            receipt = sentReceipt,
+                            onViewDetails = {
+                                scope.launch {
+                                    runCatching { refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi } }
+                                    val txid = sentReceipt?.txid.orEmpty()
+                                    val match = transactions.firstOrNull { it.txid == txid }
+                                    sentReceipt = null
+                                    if (match != null) {
+                                        selectedTx = match
+                                        route = "txdetail"
+                                    } else {
+                                        route = "activity"
+                                    }
+                                }
+                            },
+                            onDone = { sentReceipt = null; route = "home" }
                         )
                         "receive" -> ReceivePage(receiveAddress, onCopy = { copy(context, receiveAddress) })
                         "coins" -> CoinsPage(node = node, onSendSelected = { inputs, amount ->
@@ -633,6 +678,7 @@ private fun AppHeader(route: String, onBack: () -> Unit, onActivity: () -> Unit)
         "security" -> "Security"
         "backup" -> "Backup Wallet"
         "txdetail" -> "Transaction"
+        "sent" -> "Sent"
         else -> "Stohn"
     }
     CenterAlignedTopAppBar(
@@ -667,6 +713,7 @@ internal fun WalletHome(
     onTransaction: (WalletRpc.WalletTransaction) -> Unit,
     onSend: () -> Unit,
     onReceive: () -> Unit,
+    onScan: () -> Unit = onReceive,
     onActivity: () -> Unit,
     onNode: () -> Unit,
     onBackup: () -> Unit,
@@ -706,7 +753,7 @@ internal fun WalletHome(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         QuickAction("Send", Icons.Default.NorthEast, onSend)
                         QuickAction("Receive", Icons.Default.SouthWest, onReceive)
-                        QuickAction("Scan", Icons.Default.QrCodeScanner, onReceive)
+                        QuickAction("Scan", Icons.Default.QrCodeScanner, onScan)
                         // The screen this opens is titled "Transactions"; the warning names it too.
                         QuickAction("Transactions", Icons.Default.Schedule, onActivity)
                     }

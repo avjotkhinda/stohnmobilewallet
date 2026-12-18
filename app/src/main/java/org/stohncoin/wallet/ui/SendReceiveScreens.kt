@@ -74,6 +74,9 @@ fun SendPage(
     onAddressBook: () -> Unit,
     onBusy: (Boolean) -> Unit,
     onComplete: () -> Unit,
+    // The in-app receipt shown after a successful send. When null, the screen keeps the older
+    // toast-and-return flow used by tests and simple callers.
+    onSent: ((SentReceipt) -> Unit)? = null,
     // The screen that lists payments. The warning tells the user to check it, so it needs a way
     // there from this screen.
     onTransactions: () -> Unit = {},
@@ -126,24 +129,16 @@ fun SendPage(
     }
     val confTarget = FeePreset.of(feePreset).confTarget
     val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
-        val contents = result.contents ?: return@rememberLauncherForActivityResult
-        val raw = contents.trim()
+        val raw = result.contents?.trim().orEmpty()
         if (raw.isEmpty()) return@rememberLauncherForActivityResult
-        val parsed = if (raw.contains(":")) {
-            val withoutScheme = raw.substringAfterLast(":")
-            withoutScheme.substringBefore("?").substringBefore("&")
-        } else {
-            raw
+        val request = parseScannedPayment(raw)
+        if (request == null) {
+            toast(context, "That QR code is not a Stohn payment request")
+            return@rememberLauncherForActivityResult
         }
-        if (parsed.isNotBlank()) {
-            address = parsed
-            estimate = null
-        }
-        val amountMatch = Regex("""amount=([0-9]*\.?[0-9]+)""").find(raw)
-        amountMatch?.groupValues?.getOrNull(1)?.let {
-            amountText = it
-            estimate = null
-        }
+        address = request.address
+        request.satoshis?.let { amountText = Amounts.format(it) }
+        estimate = null
     }
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(15.dp), contentPadding = PaddingValues(bottom = 22.dp)) {
@@ -300,11 +295,7 @@ fun SendPage(
                 shape = RoundedCornerShape(15.dp),
                 trailingIcon = {
                     IconButton(onClick = {
-                        val options = ScanOptions()
-                        options.setPrompt("Scan a Stohn address")
-                        options.setBeepEnabled(true)
-                        options.setOrientationLocked(false)
-                        scanLauncher.launch(options)
+                        scanLauncher.launch(scanOptions("Scan a Stohn address"))
                     }) {
                         Icon(Icons.Default.QrCodeScanner, "Scan QR", tint = Electric)
                     }
@@ -487,11 +478,15 @@ fun SendPage(
                         // here means the immutable copy is collectable before the RPC even starts.
                         passphrase = ""
                         try {
-                            node.send(confirmed, passChars)
+                            val txid = node.send(confirmed, passChars)
                             runCatching { withContext(Dispatchers.IO) { persistLabel(addressBookDir, address.trim(), label, addressBookKey) } }
-                            toast(context, "Transaction sent")
                             passphrase = ""
-                            onComplete()
+                            if (onSent != null) {
+                                onSent(SentReceipt(txid, confirmed.recipientSatoshis, address.trim()))
+                            } else {
+                                toast(context, "Transaction sent")
+                                onComplete()
+                            }
                         } catch (t: Throwable) {
                             // The whole cause chain decides this, not the top exception: an unknown
                             // outcome or an already-known refusal can arrive wrapped, and calling
@@ -504,9 +499,13 @@ fun SendPage(
                                     // not a failure, and a retry is not needed: show it as sent and refresh.
                                     // Core holds it, but it may not be one of this wallet's own transactions, so
                                     // the home screen and Transactions may not list it after the refresh below.
-                                    toast(context, "Core already holds this payment; it may not appear in Transactions.")
                                     passphrase = ""
-                                    onComplete()
+                                    if (onSent != null) {
+                                        onSent(SentReceipt("", confirmed.recipientSatoshis, address.trim()))
+                                    } else {
+                                        toast(context, "Core already holds this payment; it may not appear in Transactions.")
+                                        onComplete()
+                                    }
                                 }
                                 t is PendingSendStateCorruptException -> {
                                     // Nothing was broadcast. The record of an earlier payment cannot be
@@ -860,6 +859,100 @@ private fun ReceiveAction(
                 textAlign = TextAlign.Center
             )
         }
+    }
+}
+
+
+/** What the success screen needs to show after Core accepts a payment. */
+data class SentReceipt(
+    val txid: String,
+    val amountSatoshis: Long,
+    val recipient: String
+)
+
+
+@Composable
+fun SentSuccessPage(
+    receipt: SentReceipt?,
+    onViewDetails: () -> Unit,
+    onDone: () -> Unit
+) {
+    if (receipt == null) {
+        LaunchedEffect(Unit) { onDone() }
+        return
+    }
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Surface(
+            onClick = onViewDetails,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(44.dp),
+            color = Color(0xFF101B24),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF203548))
+        ) {
+            Row(
+                Modifier.padding(horizontal = 22.dp, vertical = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Surface(shape = RoundedCornerShape(50), color = Success, modifier = Modifier.size(58.dp)) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.Check,
+                            contentDescription = "Payment sent",
+                            tint = Color.White,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text("Sent!", fontWeight = FontWeight.Bold, fontSize = 24.sp, color = DarkText)
+                    Text(
+                        "${Amounts.format(receipt.amountSatoshis)} STOHN",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 18.sp,
+                        color = DarkMuted
+                    )
+                }
+                Icon(Icons.Default.ChevronRight, null, tint = DarkMuted)
+            }
+        }
+        Spacer(Modifier.height(26.dp))
+        Text(
+            "You have sent ${Amounts.format(receipt.amountSatoshis)} STOHN to",
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            color = DarkText,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            receipt.recipient,
+            fontSize = 14.sp,
+            color = Electric,
+            textAlign = TextAlign.Center,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(28.dp))
+        Button(
+            onClick = onViewDetails,
+            shape = RoundedCornerShape(50),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color.White,
+                contentColor = Color(0xFF0B1724)
+            ),
+            contentPadding = PaddingValues(horizontal = 26.dp, vertical = 14.dp)
+        ) {
+            Text("View Details", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Spacer(Modifier.width(6.dp))
+            Icon(Icons.Default.ChevronRight, null, modifier = Modifier.size(18.dp), tint = Color(0xFF0B1724))
+        }
+        Spacer(Modifier.height(10.dp))
+        TextButton(onClick = onDone) { Text("Back to home", color = DarkMuted) }
     }
 }
 
