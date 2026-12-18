@@ -371,14 +371,14 @@ class SendPageTest {
         scrollTo("Review & Send")
         compose.onNodeWithText("Review & Send").assertIsNotEnabled()
 
-        type("Wallet passkey", "correct horse")
+        type("Wallet passkey", "correcthorse")
 
         scrollTo("Review & Send")
         compose.onNodeWithText("Review & Send").assertIsEnabled().performClick()
         compose.onNodeWithText("Send").performClick()
         compose.waitUntil(5_000) { completed }
 
-        assertEquals("correct horse", submitted?.passphrase)
+        assertEquals("correcthorse", submitted?.passphrase)
         assertEquals(125_000_000L, submitted?.estimate?.recipientSatoshis)
     }
     @Test
@@ -776,11 +776,11 @@ class SendPageTest {
             )
         }
 
-        type("Wallet passkey", "correct horse")
+        type("Wallet passkey", "correcthorse")
         scrollTo("Wallet passkey")
         val before = field("Wallet passkey").fetchSemanticsNode().config[SemanticsProperties.EditableText].text
-        // The field is masked, so only its length (13 chars) is observable.
-        assertEquals("correct horse".length, before.length)
+        // The field is masked, so only its length (12 chars) is observable.
+        assertEquals("correcthorse".length, before.length)
 
         tester.emulateSavedInstanceStateRestore()
 

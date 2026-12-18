@@ -104,9 +104,9 @@ val DarkScheme = darkColorScheme(
 internal fun filterPinInput(raw: String, maxLength: Int = AppAuthManager.MAX_PIN_LENGTH): String =
     raw.filter { it.isDigit() }.take(maxLength)
 
-/** Keeps letters, digits and spaces for passkeys and backup passwords. */
+/** Keeps only letters and digits for passkeys and backup passwords. */
 internal fun filterPasswordInput(raw: String): String =
-    raw.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == ' ' }
+    raw.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
 
 
 @Composable

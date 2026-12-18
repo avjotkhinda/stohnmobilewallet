@@ -654,6 +654,8 @@ class NodeController private constructor(context: Context) : SendGateway {
     suspend fun changeWalletPassphrase(oldPassphrase: CharArray, newPassphrase: CharArray) = walletMutex.withLock {
         try {
             walletRpc().changePassphrase(oldPassphrase, newPassphrase)
+            // Lock the wallet so the old unlocked session cannot spend after the passkey change.
+            runCatching { walletRpc().lock() }
         } finally {
             oldPassphrase.fill('\u0000')
             newPassphrase.fill('\u0000')

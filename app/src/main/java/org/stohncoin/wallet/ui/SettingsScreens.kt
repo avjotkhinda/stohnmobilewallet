@@ -616,7 +616,7 @@ fun BackupPage(
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrect = false, capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None),
                         shape = RoundedCornerShape(14.dp)
                     )
-                    Text("Use letters, digits and spaces only. This password is separate from your wallet passkey. Keep it safe; it cannot be recovered.", color = DarkMuted, fontSize = 10.sp)
+                    Text("Use letters and digits only. This password is separate from your wallet passkey. Keep it safe; it cannot be recovered.", color = DarkMuted, fontSize = 10.sp)
                 }
             }
         }
@@ -748,6 +748,7 @@ fun SecurityDialog(node: NodeController, info: WalletRpc.WalletInfoSnapshot?, on
         Button(onClick = {
             if (newPass.length < 8) { Toast.makeText(context, "Use at least 8 characters", Toast.LENGTH_SHORT).show(); return@Button }
             if (newPass != confirmPass) { Toast.makeText(context, "Passkeys do not match", Toast.LENGTH_SHORT).show(); return@Button }
+            if (encrypted && newPass == oldPass) { Toast.makeText(context, "New passkey must be different from the current passkey", Toast.LENGTH_SHORT).show(); return@Button }
             scope.launch {
                 working = true
                 val oldChars = if (encrypted) oldPass.toCharArray() else null
@@ -796,7 +797,7 @@ fun SecurityDialog(node: NodeController, info: WalletRpc.WalletInfoSnapshot?, on
                     capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None
                 )
             )
-            Text("Use letters, digits and spaces only. The passkey is sent only to the local Stohn Core RPC and is cleared from the UI state after the operation.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+            Text("Use letters and digits only. The passkey is sent only to the local Stohn Core RPC and is cleared from the UI state after the operation.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
         }
     })
 }

@@ -598,6 +598,14 @@ class WalletRpcTest {
     }
 
     @Test
+    fun `changePassphrase refuses to reuse the old passphrase`() {
+        expectFailure("New passphrase must be different from the old passphrase") {
+            runBlocking { WalletRpc(runtime).changePassphrase("samepass".toCharArray(), "samepass".toCharArray()) }
+        }
+        assertTrue(runtime.calls.isEmpty())
+    }
+
+    @Test
     fun `unlock passes the duration and wipes the passphrase`() = runBlocking {
         val passphrase = "hunter2".toCharArray()
 

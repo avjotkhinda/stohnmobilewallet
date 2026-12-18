@@ -258,6 +258,7 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
 
     suspend fun changePassphrase(oldPassphrase: CharArray, newPassphrase: CharArray) {
         require(oldPassphrase.isNotEmpty() && newPassphrase.isNotEmpty()) { "Passphrase is required" }
+        require(!oldPassphrase.contentEquals(newPassphrase)) { "New passphrase must be different from the old passphrase" }
         try {
             runtime.rpcVoid("walletpassphrasechange", JSONArray().put(String(oldPassphrase)).put(String(newPassphrase)), walletName)
         } finally {
