@@ -25,13 +25,14 @@ class PaymentNotifierTest {
         category: String,
         amount: Long,
         address: String = "GAFAUHxxxxxxxxxxxxWRBD",
-        time: Long = 100L
+        time: Long = 100L,
+        confirmations: Int = 0
     ) = WalletRpc.WalletTransaction(
         txid = txid,
         category = category,
         amountSatoshis = amount,
         feeSatoshis = 0L,
-        confirmations = 0,
+        confirmations = confirmations,
         address = address,
         time = time
     )
@@ -62,6 +63,68 @@ class PaymentNotifierTest {
     }
 
     @Test
+    fun firstConfirmationAddsOneNoticeAndDoesNotRepeatTheSentNotice() {
+        val unconfirmed = tx("s1", "send", -125_000_000L, address = "SRecipientAddressForTests0000000000000000")
+        val firstScan = PaymentNotifier.plan(listOf(unconfirmed), emptySet(), baselineReady = true)
+        assertEquals(1, firstScan.notices.size)
+        assertEquals("✅ Sent: 1.25 STOHN", firstScan.notices[0].title)
+
+        val confirmedOnce = unconfirmed.copy(confirmations = 1)
+        val secondScan = PaymentNotifier.plan(
+            listOf(confirmedOnce),
+            firstScan.seen,
+            baselineReady = true,
+            confirmed = firstScan.confirmed,
+            confirmedBaselineReady = firstScan.confirmedBaselineReady
+        )
+        assertEquals("only the confirmation notice is added", 1, secondScan.notices.size)
+        assertEquals("✅ Confirmed: 1.25 STOHN sent", secondScan.notices[0].title)
+        assertEquals("To SRecip…0000 · 1 confirmation", secondScan.notices[0].body)
+        assertTrue(secondScan.confirmed.contains("s1"))
+
+        val confirmedTwice = unconfirmed.copy(confirmations = 2)
+        val thirdScan = PaymentNotifier.plan(
+            listOf(confirmedTwice),
+            secondScan.seen,
+            baselineReady = true,
+            confirmed = secondScan.confirmed,
+            confirmedBaselineReady = secondScan.confirmedBaselineReady
+        )
+        assertTrue("later confirmations must stay quiet", thirdScan.notices.isEmpty())
+    }
+
+    @Test
+    fun firstConfirmationOfAReceivedPaymentUsesTheReceivedWording() {
+        val received = tx("r1", "receive", 250L, confirmations = 1)
+        val plan = PaymentNotifier.plan(
+            listOf(received),
+            seen = setOf("r1"),
+            baselineReady = true,
+            confirmed = emptySet(),
+            confirmedBaselineReady = true
+        )
+
+        assertEquals("✅ Confirmed: 0.0000025 STOHN received", plan.notices.single().title)
+        assertEquals("From GAFAUH…WRBD · 1 confirmation", plan.notices.single().body)
+    }
+
+    @Test
+    fun existingConfirmedHistoryIsSeededWithoutNotifying() {
+        val old = tx("old", "receive", 250L, confirmations = 5)
+        val plan = PaymentNotifier.plan(
+            listOf(old),
+            seen = setOf("old"),
+            baselineReady = true,
+            confirmed = emptySet(),
+            confirmedBaselineReady = false
+        )
+
+        assertTrue("old confirmed payments must not notify after the update", plan.notices.isEmpty())
+        assertTrue(plan.confirmed.contains("old"))
+        assertTrue(plan.confirmedBaselineReady)
+    }
+
+    @Test
     fun alreadySeenPaymentsAreNotRepeated() {
         val received = tx("r1", "receive", 250L)
 
@@ -69,6 +132,25 @@ class PaymentNotifierTest {
 
         assertTrue(plan.notices.isEmpty())
         assertTrue(plan.seen.contains("r1"))
+    }
+
+    @Test
+    fun paymentNotificationsCanBeTurnedOffAndOn() {
+        assertTrue("payment notifications default to on", PaymentNotifier.isEnabled(context))
+
+        PaymentNotifier.setEnabled(context, false)
+        assertFalse(PaymentNotifier.isEnabled(context))
+
+        PaymentNotifier.setEnabled(context, true)
+        assertTrue(PaymentNotifier.isEnabled(context))
+    }
+
+    @Test
+    fun notificationTapIntentCarriesTheTransactionId() {
+        val intent = PaymentNotifier.openIntent(context, "tx-123")
+
+        assertEquals("tx-123", intent.getStringExtra(PaymentNotifier.EXTRA_OPEN_TXID))
+        assertEquals("org.stohncoin.wallet.MainActivity", intent.component?.className)
     }
 
     @Test

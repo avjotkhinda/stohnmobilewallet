@@ -2,6 +2,7 @@ package org.stohncoin.wallet
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -39,6 +40,8 @@ class MainActivity : FragmentActivity() {
     /** Owned by the activity so both cold start and resume gate on the authenticator. */
     private var locked by mutableStateOf(false)
     private var backgroundedAtMillis = 0L
+    /** Transaction a tapped payment notification asked to open, consumed by the wallet screen. */
+    private var pendingTxid by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -84,6 +87,7 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }.start()
+        pendingTxid = intent?.getStringExtra(PaymentNotifier.EXTRA_OPEN_TXID)?.takeIf { it.isNotBlank() }
         // Default to secure; StohnWalletScreen clears this on non-sensitive screens so users can
         // screenshot node status and addresses, while key/backup screens stay protected.
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -94,7 +98,11 @@ class MainActivity : FragmentActivity() {
                     if (locked) {
                     LockScreen(onUnlocked = { locked = false })
                 } else {
-                    StohnWalletScreen(node)
+                    StohnWalletScreen(
+                        node = node,
+                        openTxid = pendingTxid,
+                        onOpenTxidConsumed = { pendingTxid = null }
+                    )
                 }
                 }
             }
@@ -112,6 +120,14 @@ class MainActivity : FragmentActivity() {
             now = System.currentTimeMillis(),
             graceMillis = AppAuthManager.lockGraceMillis(this)
         )
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(PaymentNotifier.EXTRA_OPEN_TXID)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { pendingTxid = it }
     }
 
     override fun onStop() {

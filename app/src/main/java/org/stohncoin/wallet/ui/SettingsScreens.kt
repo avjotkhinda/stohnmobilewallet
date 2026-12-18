@@ -1,6 +1,12 @@
 package org.stohncoin.wallet.ui
 
+import android.Manifest
+import android.content.Intent
+import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import org.stohncoin.wallet.core.NodeController
+import org.stohncoin.wallet.core.PaymentNotifier
 import org.stohncoin.wallet.core.SendGateway
 import org.stohncoin.wallet.core.SeedConnectionSelfTest
 import org.stohncoin.wallet.runtime.RuntimeBackend
@@ -196,9 +203,75 @@ fun SettingsPage(
     skippedPeer: String? = null
 ) {
     val context = LocalContext.current
+    var paymentNotificationsEnabled by remember { mutableStateOf(PaymentNotifier.isEnabled(context)) }
+    var notificationPermissionOn by remember { mutableStateOf(PaymentNotifier.notificationsAvailable(context)) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        notificationPermissionOn = PaymentNotifier.notificationsAvailable(context)
+        if (!notificationPermissionOn) {
+            toast(context, "Android notifications are still off for this app", short = true)
+        }
+    }
+    // Refresh the Android permission state when the user returns from system settings.
+    LifecycleResumeEffect(Unit) {
+        notificationPermissionOn = PaymentNotifier.notificationsAvailable(context)
+        onPauseOrDispose { }
+    }
     LazyColumn(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
         item { Text("Settings", fontSize = 25.sp, fontWeight = FontWeight.Bold); Text("Wallet and node preferences", color = DarkMuted, fontSize = 12.sp) }
         item { Text("PREFERENCES", color = Electric, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp, modifier = Modifier.padding(top = 8.dp)) }
+        item {
+            SettingToggleCard(
+                title = "Payment notifications",
+                subtitle = when {
+                    !paymentNotificationsEnabled -> "Off"
+                    !notificationPermissionOn -> "On · Android notifications are off"
+                    else -> "On · Sent and received payments"
+                },
+                icon = Icons.Default.Notifications,
+                checked = paymentNotificationsEnabled,
+                onCheckedChange = { enabled ->
+                    PaymentNotifier.setEnabled(context, enabled)
+                    paymentNotificationsEnabled = enabled
+                    if (enabled) {
+                        notificationPermissionOn = PaymentNotifier.notificationsAvailable(context)
+                        if (!notificationPermissionOn && Build.VERSION.SDK_INT >= 33) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                }
+            )
+        }
+        if (!notificationPermissionOn) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(17.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF2A2410)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Electric)
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Warning, null, tint = Electric, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Android notifications are off", color = Electric, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        }
+                        Text(
+                            "Android does not allow Stohn Wallet to show notifications, so payment alerts cannot appear.",
+                            color = DarkMuted,
+                            fontSize = 11.sp
+                        )
+                        OutlinedButton(onClick = {
+                            val intent = Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            }
+                            runCatching { context.startActivity(intent) }
+                        }) { Text("Open notification settings", color = Electric) }
+                    }
+                }
+            }
+        }
         item { SettingCard("Security", "PIN, passkey and wallet protection", Icons.Default.Lock, onSecurity) }
         // The same gate Node Status and Diagnostics put on the controller's record: only a Core
         // being started without the peer right now may name it. A stopped node is skipping nothing,
@@ -225,6 +298,34 @@ fun SettingsPage(
                 Icons.Default.BugReport,
                 onClick = { shareCrashLog(context, "Stohn Wallet crash log") }
             )
+        }
+    }
+}
+
+
+@Composable
+private fun SettingToggleCard(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Card(
+        onClick = { onCheckedChange(!checked) },
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(17.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF0A1722)),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1D2F3E))
+    ) {
+        Row(Modifier.padding(horizontal = 15.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(22.dp), tint = Electric)
+            Spacer(Modifier.width(13.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Text(subtitle, color = DarkMuted, fontSize = 10.sp)
+            }
+            Switch(checked = checked, onCheckedChange = null, colors = SwitchDefaults.colors(checkedTrackColor = Blue, checkedThumbColor = Color.White))
         }
     }
 }

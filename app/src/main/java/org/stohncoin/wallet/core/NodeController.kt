@@ -633,7 +633,8 @@ class NodeController private constructor(context: Context) : SendGateway {
     /** The stored intents, without asking the node: used by tests to see what a send recorded. */
     internal fun pendingSendIntents(): List<PendingSend> = pendingSendStore.all()
 
-    suspend fun transactions(): List<WalletRpc.WalletTransaction> = walletMutex.withLock { walletRpc().transactions() }
+    suspend fun transactions(count: Int = 25): List<WalletRpc.WalletTransaction> =
+        walletMutex.withLock { walletRpc().transactions(count) }
 
     /** Peers Core is connected to, for the Node Status peer list. Node-level, so no wallet lock. */
     suspend fun peers(): List<WalletRpc.PeerInfo> = walletRpc().peerInfo()

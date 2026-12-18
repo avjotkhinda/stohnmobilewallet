@@ -59,7 +59,11 @@ import java.io.File
 private data class PendingRestore(val file: File, val verification: BackupVerification)
 
 @Composable
-fun StohnWalletScreen(node: NodeController) {
+fun StohnWalletScreen(
+    node: NodeController,
+    openTxid: String? = null,
+    onOpenTxidConsumed: () -> Unit = {}
+) {
     val context = LocalContext.current
     val state by node.state.collectAsState()
     val backupReminder by node.backupReminder.collectAsState()
@@ -383,6 +387,25 @@ fun StohnWalletScreen(node: NodeController) {
     LaunchedEffect(state.status) {
         if (state.status == NodeController.Status.READY || state.status == NodeController.Status.SYNCING) {
             runCatching { refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi } }
+        }
+    }
+    // A tapped payment notification names one transaction. Wait until the node and wallet can
+    // answer, then open that transaction's detail screen instead of leaving the user on home.
+    LaunchedEffect(openTxid, state.status, state.blocks) {
+        val txid = openTxid ?: return@LaunchedEffect
+        if (state.status != NodeController.Status.READY && state.status != NodeController.Status.SYNCING) {
+            return@LaunchedEffect
+        }
+        val recent = runCatching { node.transactions(100) }.getOrNull()
+        val match = recent?.firstOrNull { it.txid == txid }
+        if (match != null) {
+            selectedTx = match
+            route = "txdetail"
+            onOpenTxidConsumed()
+        } else if (state.status == NodeController.Status.READY) {
+            toast(context, "Transaction not found in this wallet")
+            route = "activity"
+            onOpenTxidConsumed()
         }
     }
     // Keyed on the route and on reaching READY, so the data directory is not walked every poll tick.

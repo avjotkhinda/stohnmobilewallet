@@ -1,15 +1,20 @@
 package org.stohncoin.wallet.ui
 
+import android.Manifest
+import android.app.Application
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.stohncoin.wallet.core.NodeController
 
 /**
@@ -22,6 +27,13 @@ class SettingsNodeStatusWarningTest {
 
     @get:Rule
     val compose = createComposeRule()
+
+    @Before
+    fun setUp() {
+        // Keep the Android notification warning out of this test's layout; it has its own test.
+        shadowOf(ApplicationProvider.getApplicationContext<Application>())
+            .grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    }
 
     private fun state(running: Boolean) = NodeController.State(
         status = if (running) NodeController.Status.SYNCING else NodeController.Status.STOPPED,

@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import org.stohncoin.wallet.MainActivity
@@ -27,18 +28,56 @@ import kotlin.math.abs
  */
 object PaymentNotifier {
     const val CHANNEL_ID = "stohn_payments"
+    const val EXTRA_OPEN_TXID = "org.stohncoin.wallet.OPEN_TXID"
     internal const val PREFS = "stohn_payment_notifications"
+    internal const val KEY_ENABLED = "enabled"
     internal const val KEY_SEEN = "seen_txids"
+    internal const val KEY_CONFIRMED = "confirmed_txids"
     internal const val KEY_BASELINE_PREFIX = "baseline_"
+    internal const val KEY_CONFIRMED_BASELINE_PREFIX = "confirmed_baseline_"
     private const val MAX_SEEN = 1000
 
-    data class Notice(val txid: String, val title: String, val body: String)
+    data class Notice(
+        val txid: String,
+        val title: String,
+        val body: String,
+        val idSuffix: String = ""
+    )
 
     internal data class Plan(
         val notices: List<Notice>,
         val seen: Set<String>,
-        val baselineReady: Boolean
+        val baselineReady: Boolean,
+        val confirmed: Set<String> = emptySet(),
+        val confirmedBaselineReady: Boolean = true
     )
+
+    /** True unless the user turned payment notifications off in Settings. */
+    fun isEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, true)
+
+    /** Saves the Settings switch and prepares the channel when notifications are turned on. */
+    fun setEnabled(context: Context, enabled: Boolean) {
+        val appContext = context.applicationContext
+        appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit(commit = true) { putBoolean(KEY_ENABLED, enabled) }
+        if (enabled) ensureChannel(appContext)
+    }
+
+    /** True when Android allows this app to show payment notifications and the channel is not blocked. */
+    fun notificationsAvailable(context: Context): Boolean {
+        val appContext = context.applicationContext
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        if (!NotificationManagerCompat.from(appContext).areNotificationsEnabled()) return false
+        val channel = appContext.getSystemService(NotificationManager::class.java)
+            ?.getNotificationChannel(CHANNEL_ID)
+        return channel == null || channel.importance != NotificationManager.IMPORTANCE_NONE
+    }
 
     /** Creates the high-importance channel used by payment notifications. */
     fun ensureChannel(context: Context) {
@@ -72,12 +111,17 @@ object PaymentNotifier {
         val appContext = context.applicationContext
         val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val seen = prefs.getStringSet(KEY_SEEN, emptySet())?.toSet() ?: emptySet()
+        val confirmed = prefs.getStringSet(KEY_CONFIRMED, emptySet())?.toSet() ?: emptySet()
         val baselineKey = KEY_BASELINE_PREFIX + scopeKey
+        val confirmedBaselineKey = KEY_CONFIRMED_BASELINE_PREFIX + scopeKey
         val baselineReady = prefs.getBoolean(baselineKey, false)
-        val plan = plan(transactions, seen, baselineReady)
+        val confirmedBaselineReady = prefs.getBoolean(confirmedBaselineKey, false)
+        val plan = plan(transactions, seen, baselineReady, confirmed, confirmedBaselineReady)
         prefs.edit(commit = true) {
             putStringSet(KEY_SEEN, plan.seen)
+            putStringSet(KEY_CONFIRMED, plan.confirmed)
             if (plan.baselineReady) putBoolean(baselineKey, true)
+            if (plan.confirmedBaselineReady) putBoolean(confirmedBaselineKey, true)
         }
         plan.notices.forEach { post(appContext, it) }
     }
@@ -85,22 +129,42 @@ object PaymentNotifier {
     internal fun plan(
         transactions: List<WalletRpc.WalletTransaction>,
         seen: Set<String>,
-        baselineReady: Boolean
+        baselineReady: Boolean,
+        confirmed: Set<String> = emptySet(),
+        confirmedBaselineReady: Boolean = true
     ): Plan {
         val nextSeen = LinkedHashSet(seen)
+        val nextConfirmed = LinkedHashSet(confirmed)
         if (!baselineReady) {
-            transactions.forEach { tx -> if (tx.txid.isNotBlank()) nextSeen += tx.txid }
-            return Plan(emptyList(), trim(nextSeen), true)
+            transactions.forEach { tx ->
+                if (tx.txid.isBlank()) return@forEach
+                nextSeen += tx.txid
+                if (tx.confirmations >= 1) nextConfirmed += tx.txid
+            }
+            return Plan(emptyList(), trim(nextSeen), true, trim(nextConfirmed), true)
         }
         val notices = mutableListOf<Notice>()
         transactions
-            .filter { it.txid.isNotBlank() && it.txid !in seen }
+            .filter { it.txid.isNotBlank() }
             .sortedBy { it.time }
             .forEach { tx ->
-                noticeFor(tx)?.let(notices::add)
-                nextSeen += tx.txid
+                val isNew = tx.txid !in seen
+                if (isNew) {
+                    // A new payment already confirmed gets its initial notice; it must not also
+                    // produce a separate confirmation notice in the same scan.
+                    noticeFor(tx)?.let(notices::add)
+                    nextSeen += tx.txid
+                    if (tx.confirmations >= 1) nextConfirmed += tx.txid
+                } else if (tx.confirmations >= 1 && tx.txid !in nextConfirmed) {
+                    // Existing installs have confirmed history from before this feature. Seed it
+                    // silently on the first scan instead of notifying about old payments.
+                    if (confirmedBaselineReady) {
+                        confirmedNoticeFor(tx)?.let(notices::add)
+                    }
+                    nextConfirmed += tx.txid
+                }
             }
-        return Plan(notices, trim(nextSeen), true)
+        return Plan(notices, trim(nextSeen), true, trim(nextConfirmed), true)
     }
 
     internal fun noticeFor(tx: WalletRpc.WalletTransaction): Notice? {
@@ -115,6 +179,27 @@ object PaymentNotifier {
                 txid = tx.txid,
                 title = "✅ Sent: ${Amounts.format(abs(tx.amountSatoshis))} STOHN",
                 body = "To ${shortAddress(tx.address)}"
+            )
+            else -> null
+        }
+    }
+
+    internal fun confirmedNoticeFor(tx: WalletRpc.WalletTransaction): Notice? {
+        if (tx.txid.isBlank() || tx.confirmations < 1) return null
+        val count = tx.confirmations
+        val label = if (count == 1) "1 confirmation" else "$count confirmations"
+        return when (tx.category.lowercase()) {
+            "receive" -> Notice(
+                txid = tx.txid,
+                title = "✅ Confirmed: ${Amounts.format(abs(tx.amountSatoshis))} STOHN received",
+                body = "From ${shortAddress(tx.address)} · $label",
+                idSuffix = ":confirmed"
+            )
+            "send" -> Notice(
+                txid = tx.txid,
+                title = "✅ Confirmed: ${Amounts.format(abs(tx.amountSatoshis))} STOHN sent",
+                body = "To ${shortAddress(tx.address)} · $label",
+                idSuffix = ":confirmed"
             )
             else -> null
         }
@@ -139,20 +224,14 @@ object PaymentNotifier {
         if (seen.size <= MAX_SEEN) seen else LinkedHashSet(seen.toList().takeLast(MAX_SEEN))
 
     private fun post(context: Context, notice: Notice) {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
+        if (!isEnabled(context)) return
+        if (!notificationsAvailable(context)) return
         ensureChannel(context)
-        val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
+        val notificationId = notificationId(notice.txid + notice.idSuffix)
         val pending = PendingIntent.getActivity(
             context,
-            0,
-            intent,
+            notificationId,
+            openIntent(context, notice.txid),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
@@ -167,9 +246,16 @@ object PaymentNotifier {
             .build()
         runCatching {
             context.getSystemService(NotificationManager::class.java)
-                ?.notify(notificationId(notice.txid), notification)
+                ?.notify(notificationId, notification)
         }
     }
+
+    /** The activity intent a notification tap uses to open that transaction's details. */
+    internal fun openIntent(context: Context, txid: String): Intent =
+        Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (txid.isNotBlank()) putExtra(EXTRA_OPEN_TXID, txid)
+        }
 
     private fun notificationId(txid: String): Int {
         val hash = txid.hashCode() and 0x7fffffff
