@@ -41,8 +41,26 @@ class CoreConfigTest {
     fun sharedSettingsStayAboveTheSections() {
         val shared = config.substringBefore("[main]").lines().map { it.trim() }
 
-        listOf("server=1", "daemon=0", "listen=1", "discover=1", "txindex=1", "rpcallowip=127.0.0.1")
+        listOf("server=1", "daemon=0", "listen=1", "discover=1", "rpcallowip=127.0.0.1")
             .forEach { setting -> assertTrue("$setting must stay shared", setting in shared) }
+    }
+
+    @Test
+    fun txindexIsOffBecauseTheWalletNeverReadsRawTransactions() {
+        assertTrue(
+            "txindex slows the first sync and blocks pruned starts",
+            config.lines().none { it.trim().startsWith("txindex") }
+        )
+    }
+
+    @Test
+    fun mainnetSkipsOldScriptChecksAtTheBuiltInCheckpoint() {
+        val mainSection = config.substringAfter("[main]").substringBefore("[test]")
+        assertTrue(
+            "assumevalid must match Stohn Core v3.2's height 185000 mainnet checkpoint",
+            "assumevalid=94b261ebd60ca8b6120a33fc3cc6921e45a8cf70b15df3342f1929fe5b09ac12" in mainSection
+        )
+        assertTrue("testnet must not get mainnet's assumevalid", "assumevalid" !in config.substringAfter("[test]"))
     }
 
     /**

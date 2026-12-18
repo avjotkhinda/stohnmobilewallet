@@ -221,13 +221,18 @@ interface RuntimeBackend {
             # none at all, so the option has nothing to resolve. Dynamic discovery uses the DNS
             # seeder hostname passed as -addnode, which Core resolves on each connection attempt.
             discover=1
-            txindex=1
             rpcallowip=127.0.0.1
+            # No txindex: the wallet never calls getrawtransaction, indexing every transaction
+            # slows the first sync, and Core refuses to start a pruned node with txindex enabled.
             # RPC port is chosen randomly per start and passed with -rpcport on the CLI.
             # rpcbind is network-only, so it belongs under each network, never at the top.
 
             [main]
             rpcbind=127.0.0.1
+            # Stohn Core v3.2 pins height 185000 as a mainnet checkpoint. Skipping old script
+            # checks up to that built-in checkpoint speeds the first sync without new trust:
+            # Core already enforces this exact block hash on mainnet.
+            assumevalid=94b261ebd60ca8b6120a33fc3cc6921e45a8cf70b15df3342f1929fe5b09ac12
 
             [test]
             rpcbind=127.0.0.1

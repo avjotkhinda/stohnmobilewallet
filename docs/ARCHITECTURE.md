@@ -122,10 +122,13 @@ start would dial are visible before anything has been probed.
 ```ini
 [main]
 rpcbind=127.0.0.1
+assumevalid=94b261ebd60ca8b6120a33fc3cc6921e45a8cf70b15df3342f1929fe5b09ac12
 
 [test]
 rpcbind=127.0.0.1
 ```
+
+The config no longer enables `txindex`: the wallet never calls `getrawtransaction`, the unused index slows the first sync, and Core refuses to start a pruned node while `txindex` is on. On mainnet, `assumevalid` names the height 185000 checkpoint already built into Stohn Core v3.2, so the first sync can skip script checks for blocks up to that checkpoint. Testnet does not get that mainnet hash.
 
 `rpcbind` is a network-only option. At the top level Core applies it to mainnet alone and refuses a `-testnet` start with "Config setting for -rpcbind only applied on test network when in [test] section.", which is what made every testnet start fail. The port is deliberately not in the file: each start reserves a fresh random loopback port and passes it as `-rpcport`, so no other app on the device can pre-bind a known port.
 
