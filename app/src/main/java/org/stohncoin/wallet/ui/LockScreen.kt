@@ -153,8 +153,9 @@ fun LockScreen(onUnlocked: () -> Unit) {
         biometricEnabled = biometricEnabled,
         pin = pin,
         onPinChange = {
-            if (it.length <= AppAuthManager.MAX_PIN_LENGTH) {
-                pin = it
+            val filtered = filterPinInput(it)
+            if (filtered != pin) {
+                pin = filtered
                 error = null
             }
         },
@@ -228,7 +229,7 @@ internal fun LockScreenContent(
         if (storeAvailable && hasPin) {
             OutlinedTextField(
                 value = pin,
-                onValueChange = onPinChange,
+                onValueChange = { onPinChange(filterPinInput(it)) },
                 label = { Text("Enter PIN") },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, autoCorrect = false, capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None),

@@ -532,7 +532,7 @@ fun SecurityPage(info: WalletRpc.WalletInfoSnapshot?, onBackup: () -> Unit, onCh
             onDismissRequest = { showPinDialog = false },
             confirmButton = {
                 Button(onClick = {
-                    if (pin.length in AppAuthManager.MIN_PIN_LENGTH..AppAuthManager.MAX_PIN_LENGTH && pin == confirmPin) {
+                    if (pin.length in AppAuthManager.MIN_PIN_LENGTH..AppAuthManager.MAX_PIN_LENGTH && pin == confirmPin && pin.all { it.isDigit() }) {
                         AppAuthManager.setPin(context, pin)
                         hasPin = true
                         appLockEnabled = true
@@ -569,14 +569,14 @@ fun SecurityPage(info: WalletRpc.WalletInfoSnapshot?, onBackup: () -> Unit, onCh
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = pin,
-                        onValueChange = { if (it.length <= AppAuthManager.MAX_PIN_LENGTH) pin = it },
+                        onValueChange = { pin = filterPinInput(it) },
                         label = { Text("Enter PIN (${AppAuthManager.pinLengthText()} digits)") },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword)
                     )
                     OutlinedTextField(
                         value = confirmPin,
-                        onValueChange = { if (it.length <= AppAuthManager.MAX_PIN_LENGTH) confirmPin = it },
+                        onValueChange = { confirmPin = filterPinInput(it) },
                         label = { Text("Confirm PIN") },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword)
@@ -608,7 +608,7 @@ fun BackupPage(
                     Text("Backup password", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                     OutlinedTextField(
                         password,
-                        onPasswordChange,
+                        { onPasswordChange(filterPasswordInput(it)) },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("Use a strong backup password") },
                         singleLine = true,
@@ -616,7 +616,7 @@ fun BackupPage(
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrect = false, capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None),
                         shape = RoundedCornerShape(14.dp)
                     )
-                    Text("This password is separate from your wallet passkey. Keep it safe; it cannot be recovered.", color = DarkMuted, fontSize = 10.sp)
+                    Text("Use letters, digits and spaces only. This password is separate from your wallet passkey. Keep it safe; it cannot be recovered.", color = DarkMuted, fontSize = 10.sp)
                 }
             }
         }
@@ -772,7 +772,7 @@ fun SecurityDialog(node: NodeController, info: WalletRpc.WalletInfoSnapshot?, on
     }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }, title = { Text(if (encrypted) "Change wallet passkey" else "Add wallet passkey", fontWeight = FontWeight.Black) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (encrypted) OutlinedTextField(
-                oldPass, { oldPass = it }, Modifier.fillMaxWidth(), label = { Text("Current passkey") },
+                oldPass, { oldPass = filterPasswordInput(it) }, Modifier.fillMaxWidth(), label = { Text("Current passkey") },
                 singleLine = true, visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     autoCorrect = false,
@@ -780,7 +780,7 @@ fun SecurityDialog(node: NodeController, info: WalletRpc.WalletInfoSnapshot?, on
                 )
             )
             OutlinedTextField(
-                newPass, { newPass = it }, Modifier.fillMaxWidth(),
+                newPass, { newPass = filterPasswordInput(it) }, Modifier.fillMaxWidth(),
                 label = { Text(if (encrypted) "New passkey" else "Passkey") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
@@ -789,14 +789,14 @@ fun SecurityDialog(node: NodeController, info: WalletRpc.WalletInfoSnapshot?, on
                 )
             )
             OutlinedTextField(
-                confirmPass, { confirmPass = it }, Modifier.fillMaxWidth(), label = { Text("Confirm passkey") },
+                confirmPass, { confirmPass = filterPasswordInput(it) }, Modifier.fillMaxWidth(), label = { Text("Confirm passkey") },
                 singleLine = true, visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     autoCorrect = false,
                     capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None
                 )
             )
-            Text("The passkey is sent only to the local Stohn Core RPC and is cleared from the UI state after the operation.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+            Text("Use letters, digits and spaces only. The passkey is sent only to the local Stohn Core RPC and is cleared from the UI state after the operation.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
         }
     })
 }

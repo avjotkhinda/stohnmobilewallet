@@ -357,7 +357,7 @@ fun SendPage(
         }
         if (info?.encrypted == true) item {
             OutlinedTextField(
-                passphrase, { passphrase = it }, Modifier.fillMaxWidth(), label = { Text("Wallet passkey") },
+                passphrase, { passphrase = filterPasswordInput(it) }, Modifier.fillMaxWidth(), label = { Text("Wallet passkey") },
                 singleLine = true, visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     autoCorrect = false,

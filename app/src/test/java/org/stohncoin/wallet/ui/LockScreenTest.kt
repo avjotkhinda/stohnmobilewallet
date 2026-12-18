@@ -174,4 +174,14 @@ class LockScreenTest {
         compose.onNodeWithText("Use Biometric/Device Unlock").assertDoesNotExist()
         compose.onNodeWithText("Enter PIN").assertIsDisplayed()
     }
+
+    @Test
+    fun `PIN input keeps only digits and the allowed length`() {
+        assertEquals("123456", filterPinInput("12a!3 45678"))
+    }
+
+    @Test
+    fun `password input keeps only letters, digits and spaces`() {
+        assertEquals("Abc 123", filterPasswordInput("Abc!@# 123$"))
+    }
 }
