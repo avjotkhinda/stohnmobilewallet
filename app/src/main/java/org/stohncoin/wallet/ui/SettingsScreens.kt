@@ -532,7 +532,7 @@ fun SecurityPage(info: WalletRpc.WalletInfoSnapshot?, onBackup: () -> Unit, onCh
             onDismissRequest = { showPinDialog = false },
             confirmButton = {
                 Button(onClick = {
-                    if (pin.length in AppAuthManager.MIN_PIN_LENGTH..AppAuthManager.MAX_PIN_LENGTH && pin == confirmPin && pin.all { it.isDigit() }) {
+                    if (isValidPinSetup(pin, confirmPin)) {
                         AppAuthManager.setPin(context, pin)
                         hasPin = true
                         appLockEnabled = true

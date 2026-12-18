@@ -108,6 +108,11 @@ internal fun filterPinInput(raw: String, maxLength: Int = AppAuthManager.MAX_PIN
 internal fun filterPasswordInput(raw: String): String =
     raw.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
 
+/** True when a new PIN has the right length, matches its confirmation and uses digits only. */
+internal fun isValidPinSetup(pin: String, confirmPin: String): Boolean =
+    pin.length in AppAuthManager.MIN_PIN_LENGTH..AppAuthManager.MAX_PIN_LENGTH &&
+        pin == confirmPin && pin.all { it.isDigit() }
+
 
 @Composable
 fun AnimatedBackdrop(dark: Boolean) {

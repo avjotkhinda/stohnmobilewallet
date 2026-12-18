@@ -590,19 +590,27 @@ class WalletRpcTest {
     }
 
     @Test
-    fun `changePassphrase rejects an empty side`() {
+    fun `changePassphrase rejects an empty side and wipes both`() {
+        val old = "old".toCharArray()
+        val empty = CharArray(0)
         expectFailure("Passphrase is required") {
-            runBlocking { WalletRpc(runtime).changePassphrase("old".toCharArray(), CharArray(0)) }
+            runBlocking { WalletRpc(runtime).changePassphrase(old, empty) }
         }
         assertTrue(runtime.calls.isEmpty())
+        assertWiped(old)
+        assertWiped(empty)
     }
 
     @Test
-    fun `changePassphrase refuses to reuse the old passphrase`() {
+    fun `changePassphrase refuses to reuse the old passphrase and wipes both`() {
+        val old = "samepass".toCharArray()
+        val new = "samepass".toCharArray()
         expectFailure("New passphrase must be different from the old passphrase") {
-            runBlocking { WalletRpc(runtime).changePassphrase("samepass".toCharArray(), "samepass".toCharArray()) }
+            runBlocking { WalletRpc(runtime).changePassphrase(old, new) }
         }
         assertTrue(runtime.calls.isEmpty())
+        assertWiped(old)
+        assertWiped(new)
     }
 
     @Test

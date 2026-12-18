@@ -184,4 +184,12 @@ class LockScreenTest {
     fun `password input keeps only letters and digits`() {
         assertEquals("Abc123", filterPasswordInput("Abc!@# 123$"))
     }
+
+    @Test
+    fun `PIN setup rejects special characters before it reaches the lock`() {
+        assertFalse(isValidPinSetup("12!456", "12!456"))
+        assertFalse(isValidPinSetup("12 456", "12 456"))
+        assertTrue(isValidPinSetup("123456", "123456"))
+        assertFalse(isValidPinSetup("123456", "123457"))
+    }
 }
