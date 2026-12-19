@@ -2,6 +2,9 @@ package org.stohncoin.wallet.wallet
 
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
@@ -32,9 +35,9 @@ data class AddressBook(val labels: List<AddressBookLabel>) {
         /**
          * Reads the book, decrypting it when [key] is given and the file is encrypted. A plaintext
          * (legacy) file is still read so an existing book is not lost, and is migrated to the
-         * encrypted form when [key] is available. With no [key] the book is read/written in plain
-         * text, which keeps the pure-JVM tests working and degrades gracefully on a device whose
-         * keystore is unavailable.
+         * encrypted form when [key] is available. With no [key], a plaintext book is still read,
+         * but [save] refuses to write plaintext unless [save]'s `plaintextOk` is set for backup
+         * staging; a device whose keystore is unavailable keeps the existing encrypted file.
          */
         fun load(dir: File, key: SecretKey? = null): AddressBook {
             val file = File(dir, FILENAME)
@@ -212,10 +215,21 @@ data class AddressBook(val labels: List<AddressBookLabel>) {
                     out.fd.sync()
                 }
             }
-            if (target.exists()) target.delete()
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
-                tmp.delete()
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            } catch (unsupported: AtomicMoveNotSupportedException) {
+                // Same-directory move normally supports an atomic replace. If a filesystem does
+                // not, replace in one move rather than deleting the old file first.
+                Files.move(
+                    tmp.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING
+                )
             }
             return AddressBook(labels)
         }
