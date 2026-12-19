@@ -72,6 +72,7 @@
 ./app/src/main/java/org/stohncoin/wallet/wallet/BackupReminder.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/BackupVerifier.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/CoreWalletMigration.kt
+./app/src/main/java/org/stohncoin/wallet/wallet/ReceiveAddressBook.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/Scrypt.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/WalletBackupManager.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/WalletMigration.kt
@@ -96,6 +97,7 @@
 ./app/src/test/java/org/stohncoin/wallet/core/PaymentNotifierTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/PendingSendGateTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/PendingSendTest.kt
+./app/src/test/java/org/stohncoin/wallet/core/ReceiveAddressControllerTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/RpcReadinessFailureTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/SeedConnectionSelfTestTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/SyncProgressTest.kt
@@ -159,6 +161,7 @@
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupVerificationTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupVerifierTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/CoreWalletMigrationImportTest.kt
+./app/src/test/java/org/stohncoin/wallet/wallet/ReceiveAddressBookTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/ScryptTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/WalletBackupManagerContextTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/WalletBackupManagerTest.kt

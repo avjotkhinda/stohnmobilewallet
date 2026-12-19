@@ -182,6 +182,54 @@ class WalletRpcTest {
         assertEquals("stohn-wallet", runtime.calls.single().walletName)
     }
 
+    @Test
+    fun `receivingAddresses keeps receive addresses and drops change addresses`() = runBlocking {
+        runtime.arrayReply = JSONArray()
+            .put(JSONObject().put("address", "SaddrReceive").put("label", "Stohn Wallet"))
+            .put(JSONObject().put("address", "SaddrReceive").put("label", "Stohn Wallet"))
+            .put(JSONObject().put("address", "SaddrChange").put("label", ""))
+            .put(JSONObject().put("address", "SaddrLegacy").put("label", "Stohn Wallet"))
+            .put(JSONObject().put("address", "SaddrUnlabeled").put("label", ""))
+            .put(JSONObject().put("address", "   ").put("label", "Stohn Wallet"))
+            .put("not-an-object")
+        runtime.objectReply = { method ->
+            check(method == "getaddressinfo")
+            val address = runtime.params().getString(0)
+            if (address == "SaddrLegacy" || address == "SaddrUnlabeled") error("lookup unavailable")
+            JSONObject().put("ischange", address == "SaddrChange")
+        }
+
+        val addresses = WalletRpc(runtime, "stohn-wallet").receivingAddresses()
+
+        assertEquals(listOf("SaddrReceive", "SaddrLegacy"), addresses)
+        assertEquals("listreceivedbyaddress", runtime.calls.first().method)
+        assertEquals("stohn-wallet", runtime.calls.first().walletName)
+        assertEquals("getaddressinfo", runtime.calls.last().method)
+        assertEquals("SaddrUnlabeled", runtime.params().getString(0))
+        assertEquals("stohn-wallet", runtime.calls.last().walletName)
+    }
+
+    @Test
+    fun `receivedByAddress asks for empty addresses and totals exact satoshis`() = runBlocking {
+        runtime.arrayReply = JSONArray()
+            .put(JSONObject().put("address", "SaddrOne").put("amount", 1.5))
+            .put(JSONObject().put("address", "SaddrOne").put("amount", 0.25))
+            .put(JSONObject().put("address", "SaddrTwo").put("amount", 0.00000001))
+            .put("not-an-object")
+            .put(JSONObject().put("address", "   ").put("amount", 2.0))
+            .put(JSONObject().put("address", "SaddrBad").put("amount", "bad"))
+
+        val totals = WalletRpc(runtime, "stohn-wallet").receivedByAddress()
+
+        assertEquals("listreceivedbyaddress", runtime.method())
+        val params = runtime.params()
+        assertEquals(2, params.length())
+        assertEquals(0, params.getInt(0))
+        assertTrue(params.getBoolean(1))
+        assertEquals("stohn-wallet", runtime.calls.single().walletName)
+        assertEquals(mapOf("SaddrOne" to 175_000_000L, "SaddrTwo" to 1L), totals)
+    }
+
     // ---- fee estimation ------------------------------------------------------------------
 
     @Test

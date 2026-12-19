@@ -36,6 +36,8 @@ Three versions exist. Every export writes version 3; versions 1 and 2 still rest
 
 - Same layout as v2, with two changes: the magic says `-3`, and the KDF cost is scrypt N=2^16,
   r=8, p=1, which costs 64 MiB per guess instead of 32 MiB
+- New exports also include `receive-addresses.json` in the payload when the saved receive address
+  list has addresses
 - A v3 file must name the v3 cost; a v2 file must name the v2 cost. A version byte that disagrees
   with the magic is refused
 - Every export writes v3. The manifest records `app_version`, `wallet_name`,
@@ -109,11 +111,13 @@ JVM.
    `filesDir/fullmode/stohn-data/restored-wallet`. That destination must not exist yet, and the live
    wallet is not changed unless the import succeeds.
 5. Address-book labels from the backup are merged with existing labels after the import. The backup
-   wins for the same address; labels saved after the backup for other addresses are kept.
+   wins for the same address; labels saved after the backup for other addresses are kept. The
+   saved receive address list from the backup is merged into the restored wallet's list too, so
+   old receiving addresses stay visible under Wallet Address Aggregation.
 6. The restored wallet is then loaded and becomes the active wallet. If the wallet was installed
-   but Core could not open it, or the labels could not be written, the app reports a finished
-   restore with the missing part named. Retrying is refused because the restored wallet already
-   exists.
+   but Core could not open it, or the labels or receive address list could not be written, the app
+   reports a finished restore with the missing part named. Retrying is refused because the
+   restored wallet already exists.
 
 ## Recovering from a locked data directory
 

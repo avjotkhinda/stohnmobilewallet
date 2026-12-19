@@ -21,6 +21,8 @@ class WalletBackupManager internal constructor(
     private val cacheDir: File,
     private val filesDir: File,
     private val runtime: RuntimeBackend,
+    private val receiveAddresses: () -> List<ReceiveAddressRecord> = { emptyList() },
+    private val restoreReceiveAddresses: (String, List<ReceiveAddressRecord>) -> Boolean = { _, _ -> true },
     private val addressBookKey: () -> javax.crypto.SecretKey? = { AddressBookKey.get() }
 ) {
     /**
@@ -33,8 +35,10 @@ class WalletBackupManager internal constructor(
     constructor(
         context: Context,
         runtime: RuntimeBackend,
+        receiveAddresses: () -> List<ReceiveAddressRecord> = { emptyList() },
+        restoreReceiveAddresses: (String, List<ReceiveAddressRecord>) -> Boolean = { _, _ -> true },
         addressBookKey: () -> javax.crypto.SecretKey? = { AddressBookKey.get() }
-    ) : this(context.cacheDir, context.filesDir, runtime, addressBookKey)
+    ) : this(context.cacheDir, context.filesDir, runtime, receiveAddresses, restoreReceiveAddresses, addressBookKey)
 
     /**
      * [creationHeight] is the wallet's birthday as this app knows it: the chain height at which the
@@ -78,7 +82,20 @@ class WalletBackupManager internal constructor(
             // tell the user the restore failed and send them into a second import of a wallet that
             // is already on disk. It is reported as a partial result instead.
             val labelsRestored = restoreAddressBook(contents.labels)
-            RestoreResult(imported, contents.manifest, labelsRestored)
+            val receiveAddressesRestored = if (contents.receiveAddresses.isEmpty()) {
+                true
+            } else {
+                runCatching {
+                    restoreReceiveAddresses(destination.name, contents.receiveAddresses)
+                }.getOrDefault(false)
+            }
+            RestoreResult(
+                imported,
+                contents.manifest,
+                labelsRestored,
+                receiveAddressesRestored = receiveAddressesRestored,
+                receiveAddresses = contents.receiveAddresses
+            )
         } finally {
             decrypted.delete()
             if (stagedWallet.exists()) stagedWallet.delete()
@@ -139,6 +156,14 @@ class WalletBackupManager internal constructor(
             AddressBook.save(d, labelsBook.labels, key = null, plaintextOk = true)
             d
         } else null
+        val savedReceiveAddresses = receiveAddresses()
+        val plainReceiveDir = if (savedReceiveAddresses.isNotEmpty()) {
+            val d = File(cacheDir, "stohn-receive-${System.currentTimeMillis()}")
+            d.mkdirs()
+            File(d, BackupContainer.ENTRY_RECEIVE_ADDRESSES)
+                .writeText(ReceiveAddressBook.encode(savedReceiveAddresses))
+            d
+        } else null
         try {
             // Keep the temporary plaintext inside app-private cache and delete it immediately.
             // The writer lives next to the reader in BackupContainer so the two cannot drift, and
@@ -153,13 +178,15 @@ class WalletBackupManager internal constructor(
                     creationHeight = creationHeight,
                     walletSha256 = sha256(snapshot)
                 ),
-                labels = plainLabelsDir?.let { File(it, "labels.json") }
+                labels = plainLabelsDir?.let { File(it, "labels.json") },
+                receiveAddresses = plainReceiveDir?.let { File(it, BackupContainer.ENTRY_RECEIVE_ADDRESSES) }
             )
             BackupCrypto.encrypt(plaintext, destination, password)
             return BackupResult(destination, sha256(destination))
         } finally {
             plaintext.delete()
             plainLabelsDir?.deleteRecursively()
+            plainReceiveDir?.deleteRecursively()
             password.fill('\u0000')
         }
     }
@@ -191,7 +218,9 @@ class WalletBackupManager internal constructor(
         val import: ImportResult,
         val manifest: BackupManifest,
         val labelsRestored: Boolean = true,
-        val walletLoaded: Boolean = true
+        val walletLoaded: Boolean = true,
+        val receiveAddressesRestored: Boolean = true,
+        val receiveAddresses: List<ReceiveAddressRecord> = emptyList()
     )
 
     companion object {
@@ -217,15 +246,20 @@ object BackupContainer {
     internal const val ENTRY_WALLET = "wallet.dat"
     internal const val ENTRY_MANIFEST = "MANIFEST.sha256"
     internal const val ENTRY_LABELS = "labels.json"
+    internal const val ENTRY_RECEIVE_ADDRESSES = "receive-addresses.json"
 
     /** The largest `labels.json` a restore reads, enforced as the entry streams. */
     internal const val MAX_LABELS_BYTES = 1024L * 1024
+
+    /** The largest `receive-addresses.json` a restore reads, enforced while streaming. */
+    internal const val MAX_RECEIVE_ADDRESSES_BYTES = 1024L * 1024
 
     data class Contents(
         val wallet: File,
         val walletSha256: String,
         val labels: List<AddressBookLabel>,
-        val manifest: BackupManifest
+        val manifest: BackupManifest,
+        val receiveAddresses: List<ReceiveAddressRecord> = emptyList()
     )
 
     /**
@@ -233,7 +267,8 @@ object BackupContainer {
      *
      * [manifest] carries the wallet name, creation height and app version a versioned backup
      * records; without it the entry holds the bare wallet checksum of an older backup. [labels]
-     * is the app's address-book file, copied in so a restore brings the names back too.
+     * is the app's address-book file and [receiveAddresses] is the saved receiving address list;
+     * both are copied in so a restore brings the names and the address list back too.
      */
     fun packageSnapshot(
         snapshot: File,
@@ -241,7 +276,9 @@ object BackupContainer {
         maxWalletBytes: Long,
         manifest: String? = null,
         labels: File? = null,
-        maxLabelsBytes: Long = MAX_LABELS_BYTES
+        maxLabelsBytes: Long = MAX_LABELS_BYTES,
+        receiveAddresses: File? = null,
+        maxReceiveAddressesBytes: Long = MAX_RECEIVE_ADDRESSES_BYTES
     ) {
         require(snapshot.isFile) { "Backup snapshot does not exist" }
         require(maxWalletBytes > 0L) { "Backup wallet size limit must be positive" }
@@ -257,6 +294,11 @@ object BackupContainer {
                 FileInputStream(labels).use { copyLimited(it, zip, maxLabelsBytes) }
                 zip.closeEntry()
             }
+            if (receiveAddresses != null && receiveAddresses.isFile) {
+                zip.putNextEntry(ZipEntry(ENTRY_RECEIVE_ADDRESSES))
+                FileInputStream(receiveAddresses).use { copyLimited(it, zip, maxReceiveAddressesBytes) }
+                zip.closeEntry()
+            }
         }
     }
 
@@ -268,12 +310,16 @@ object BackupContainer {
         var entries = 0
         var total = 0L
         var labelsJson: String? = null
+        var receiveAddressesJson: String? = null
         ZipInputStream(FileInputStream(archive)).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
                 require(++entries <= 8) { "Backup contains too many entries" }
                 val name = entry.name.replace('\\', '/')
-                require(name == ENTRY_WALLET || name == ENTRY_MANIFEST || name == ENTRY_LABELS) { "Unexpected backup entry" }
+                require(
+                    name == ENTRY_WALLET || name == ENTRY_MANIFEST ||
+                        name == ENTRY_LABELS || name == ENTRY_RECEIVE_ADDRESSES
+                ) { "Unexpected backup entry" }
                 require(!entry.isDirectory && !name.contains("..") && !name.startsWith('/')) { "Unsafe backup entry" }
                 when (name) {
                     ENTRY_WALLET -> {
@@ -293,6 +339,19 @@ object BackupContainer {
                         copyLimited(zip, baos, MAX_LABELS_BYTES, "Backup labels.json")
                         labelsJson = String(baos.toByteArray(), Charsets.UTF_8)
                     }
+                    ENTRY_RECEIVE_ADDRESSES -> {
+                        require(receiveAddressesJson == null) {
+                            "Backup contains duplicate receive-addresses.json entries"
+                        }
+                        val baos = java.io.ByteArrayOutputStream()
+                        copyLimited(
+                            zip,
+                            baos,
+                            MAX_RECEIVE_ADDRESSES_BYTES,
+                            "Backup receive-addresses.json"
+                        )
+                        receiveAddressesJson = String(baos.toByteArray(), Charsets.UTF_8)
+                    }
                     else -> {
                         require(manifestText == null) { "Backup contains duplicate manifest entries" }
                         val manifest = ByteArray(1024)
@@ -311,7 +370,8 @@ object BackupContainer {
         val walletSha256 = sha256(stagedWallet)
         require(walletSha256 == manifest.walletSha256) { "Backup wallet checksum mismatch" }
         val labels = if (labelsJson != null) AddressBook.parse(labelsJson).labels else emptyList()
-        return Contents(stagedWallet, walletSha256, labels, manifest)
+        val receiveAddresses = ReceiveAddressBook.decode(receiveAddressesJson)
+        return Contents(stagedWallet, walletSha256, labels, manifest, receiveAddresses)
     }
 
     private fun copyLimited(

@@ -28,6 +28,22 @@ class RestoreToastMessageTest {
     }
 
     @Test
+    fun addressesFailed() {
+        assertEquals(
+            "Wallet restored. Your saved receive address list could not be restored.",
+            restoreToastMessage(walletLoaded = true, labelsRestored = true, addressesRestored = false)
+        )
+    }
+
+    @Test
+    fun bothPartsFailed() {
+        assertEquals(
+            "Wallet restored. Your saved address labels and receive address list could not be restored.",
+            restoreToastMessage(walletLoaded = true, labelsRestored = false, addressesRestored = false)
+        )
+    }
+
+    @Test
     fun bothFine() {
         assertEquals(
             "Wallet restored successfully",

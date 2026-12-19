@@ -38,6 +38,8 @@ import org.stohncoin.wallet.wallet.WalletBackupVerifier
 import org.stohncoin.wallet.wallet.BackupReminder
 import org.stohncoin.wallet.wallet.BackupVerification
 import org.stohncoin.wallet.wallet.ImportResult
+import org.stohncoin.wallet.wallet.ReceiveAddressBook
+import org.stohncoin.wallet.wallet.ReceiveAddressRecord
 import org.stohncoin.wallet.wallet.WalletInfo
 import org.stohncoin.wallet.wallet.isAmbiguousBroadcast
 import org.stohncoin.wallet.wallet.isPaymentAlreadyKnown
@@ -123,6 +125,13 @@ class NodeController private constructor(context: Context) : SendGateway {
 
     enum class Status { STOPPED, STARTING, SYNCING, READY, STOPPING, ERROR }
 
+    /** One issued receiving address and its total received amount from Core. */
+    data class ReceiveAddressSummary(
+        val address: String,
+        val receivedSatoshis: Long,
+        val current: Boolean
+    )
+
     fun start() {
         if (_state.value.isRunning || _state.value.status == Status.STOPPING) return
         userStopped = false
@@ -192,6 +201,9 @@ class NodeController private constructor(context: Context) : SendGateway {
                     logStartupTiming(timingStart, "RPC ready")
                     restoreWallet(started)
                     logStartupTiming(timingStart, "wallet restored")
+                    // Create the first receiving address once per wallet, before the screen asks.
+                    runCatching { receiveAddresses() }
+                        .onFailure { logDiagnostic("startCoreFromService", "receive address setup failed", it) }
                     // Record what the wallet already holds before the poll loop starts, so a
                     // payment that arrives during sync is still reported as new once it is ready.
                     runCatching { checkNewPayments(started) }
@@ -461,6 +473,37 @@ class NodeController private constructor(context: Context) : SendGateway {
 
     suspend fun walletInfo(): WalletRpc.WalletInfoSnapshot = walletMutex.withLock { walletRpc().walletInfo() }
     suspend fun newAddress(): String = walletMutex.withLock { walletRpc().newAddress() }
+
+    /**
+     * The saved receiving address list for the active wallet, newest last.
+     *
+     * The first call creates one address. A later call returns the same list unless [regenerate]
+     * is true, which creates a new address and keeps every earlier address in the list and wallet.
+     */
+    suspend fun receiveAddresses(regenerate: Boolean = false): List<ReceiveAddressSummary> =
+        walletMutex.withLock {
+            val book = receiveAddressBook()
+            val rpc = walletRpc()
+            // Bring addresses made before this list existed into it, without change addresses.
+            val existing = runCatching { rpc.receivingAddresses() }.getOrDefault(emptyList())
+            if (existing.isNotEmpty()) book.prepend(existing)
+            if (regenerate || book.all().isEmpty()) book.add(rpc.newAddress())
+            val recorded = book.all()
+            val received = runCatching { rpc.receivedByAddress() }.getOrDefault(emptyMap())
+            recorded.mapIndexed { index, entry ->
+                ReceiveAddressSummary(
+                    address = entry.address,
+                    receivedSatoshis = received[entry.address] ?: 0L,
+                    current = index == recorded.lastIndex
+                )
+            }
+        }
+
+    private fun receiveAddressBook(): ReceiveAddressBook =
+        ReceiveAddressBook(
+            prefs,
+            ReceiveAddressBook.key(activeNetwork.name, activeWalletName ?: error("Wallet is still loading"))
+        )
     override suspend fun estimateFee(address: String, amountSatoshis: Long, subtractFeeFromAmount: Boolean, confTarget: Int?, inputs: List<WalletRpc.Utxo>): WalletRpc.FeeEstimate =
         walletMutex.withLock { walletRpc().estimateFee(address, amountSatoshis, subtractFeeFromAmount, confTarget, inputs) }
 
@@ -691,7 +734,15 @@ class NodeController private constructor(context: Context) : SendGateway {
     suspend fun createWalletBackup(destination: File, password: CharArray): WalletBackupManager.BackupResult =
         walletMutex.withLock {
             val name = activeWalletName ?: DEFAULT_WALLET_NAME
-            val result = WalletBackupManager(appContext, node()).createCoreBackup(
+            val addresses = ReceiveAddressBook(
+                prefs,
+                ReceiveAddressBook.key(activeNetwork.name, name)
+            ).all()
+            val result = WalletBackupManager(
+                appContext,
+                node(),
+                receiveAddresses = { addresses }
+            ).createCoreBackup(
                 destination,
                 password,
                 name,
@@ -709,7 +760,13 @@ class NodeController private constructor(context: Context) : SendGateway {
      */
     suspend fun restoreWalletBackup(input: File, password: CharArray, destination: File): WalletBackupManager.RestoreResult =
         walletMutex.withLock {
-            val restored = WalletBackupManager(appContext, node()).restoreCoreBackup(input, password, destination)
+            val restored = WalletBackupManager(
+                appContext,
+                node(),
+                restoreReceiveAddresses = { walletName, records ->
+                    restoreReceiveAddressRecords(walletName, records)
+                }
+            ).restoreCoreBackup(input, password, destination)
             val walletName = destination.name
             // The wallet file is in place from here on, so a failed load is not a failed restore:
             // it is a finished restore whose wallet Core has not opened yet. Throwing here would
@@ -727,6 +784,19 @@ class NodeController private constructor(context: Context) : SendGateway {
      * False means the import is done but Core did not load the wallet. That is reported, never
      * thrown: the payment file exists and a retry of the restore would be refused.
      */
+    /** Merges the backup's saved receiving addresses into the restored wallet's own list. */
+    private fun restoreReceiveAddressRecords(
+        walletName: String,
+        records: List<ReceiveAddressRecord>
+    ): Boolean = runCatching {
+        val book = ReceiveAddressBook(
+            prefs,
+            ReceiveAddressBook.key(activeNetwork.name, walletName)
+        )
+        book.prepend(records.map { it.address })
+        true
+    }.getOrDefault(false)
+
     internal suspend fun loadRestoredWallet(walletName: String): Boolean {
         val loaded = runCatching {
             node().rpcCall("loadwallet", org.json.JSONArray().put(walletName))

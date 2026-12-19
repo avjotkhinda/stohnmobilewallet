@@ -13,7 +13,7 @@ import org.junit.rules.TemporaryFolder
 
 /**
  * Property tests for [BackupContainer.restore] entry handling: the archive may name only the
- * three entries the writer produces, and anything else — traversal, absolute paths, directory
+ * entries the writer produces, and anything else — traversal, absolute paths, directory
  * entries, random bytes as a name — must be refused before a single byte reaches the staged
  * wallet. Cases are generated from a fixed seed so a failure can be replayed.
  */
@@ -27,7 +27,8 @@ class BackupContainerFuzzTest {
     private val allowlist = setOf(
         BackupContainer.ENTRY_WALLET,
         BackupContainer.ENTRY_MANIFEST,
-        BackupContainer.ENTRY_LABELS
+        BackupContainer.ENTRY_LABELS,
+        BackupContainer.ENTRY_RECEIVE_ADDRESSES
     )
 
     private fun newArchive(name: String, build: ZipOutputStream.() -> Unit): File {
@@ -46,7 +47,7 @@ class BackupContainerFuzzTest {
     /** A name the writer would never produce, generated from traversal-shaped fragments. */
     private fun randomEntryName(rng: Random): String {
         val fragments = listOf(
-            "..", ".", "wallet.dat", "labels.json", "MANIFEST.sha256", "x", "sub",
+            "..", ".",             "wallet.dat", "labels.json", "receive-addresses.json", "MANIFEST.sha256", "x", "sub",
             "..", "/etc/passwd", "C:", " ", "%2e%2e"
         )
         val separators = listOf("/", "//", "\\", "", "/")

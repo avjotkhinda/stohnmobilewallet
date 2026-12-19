@@ -71,7 +71,7 @@ fun StohnWalletScreen(
     var balance by remember { mutableLongStateOf(0L) }
     var transactions by remember { mutableStateOf(emptyList<WalletRpc.WalletTransaction>()) }
     var walletInfo by remember { mutableStateOf<WalletRpc.WalletInfoSnapshot?>(null) }
-    var receiveAddress by remember { mutableStateOf("") }
+    var receiveAddresses by remember { mutableStateOf(emptyList<NodeController.ReceiveAddressSummary>()) }
     // A backup password must not be persisted into saved state, so it lives in a plain remember holder.
     var backupPassword by remember { mutableStateOf("") }
     // Result of the last Test Backup, cleared whenever the password or the chosen file changes.
@@ -262,7 +262,11 @@ fun StohnWalletScreen(
                 // wallet that is already installed.
                 Toast.makeText(
                     context,
-                    restoreToastMessage(restored.walletLoaded, restored.labelsRestored),
+                    restoreToastMessage(
+                        restored.walletLoaded,
+                        restored.labelsRestored,
+                        restored.receiveAddressesRestored
+                    ),
                     Toast.LENGTH_LONG
                 ).show()
                 route = "home"
@@ -475,7 +479,7 @@ fun StohnWalletScreen(
                             onReceive = {
                                 scope.launch {
                                     busy = true
-                                    runCatching { receiveAddress = node.newAddress(); route = "receive" }
+                                    runCatching { receiveAddresses = node.receiveAddresses(); route = "receive" }
                                         .onFailure { Toast.makeText(context, "Unable to create a receiving address: ${it.message}", Toast.LENGTH_LONG).show() }
                                     busy = false
                                 }
@@ -567,7 +571,20 @@ fun StohnWalletScreen(
                             },
                             onDone = { sentReceipt = null; route = "home" }
                         )
-                        "receive" -> ReceivePage(receiveAddress, onCopy = { copy(context, receiveAddress) })
+                        "receive" -> ReceivePage(
+                            addresses = receiveAddresses,
+                            balanceSatoshis = balance,
+                            busy = busy,
+                            onCopy = { copy(context, it) },
+                            onRegenerate = {
+                                scope.launch {
+                                    busy = true
+                                    runCatching { receiveAddresses = node.receiveAddresses(regenerate = true) }
+                                        .onFailure { Toast.makeText(context, "Unable to create a new receiving address: ${it.message}", Toast.LENGTH_LONG).show() }
+                                    busy = false
+                                }
+                            }
+                        )
                         "coins" -> CoinsPage(node = node, onSendSelected = { inputs, amount ->
                             pendingSendInputs = inputs
                             pendingSendAddress = ""
@@ -931,8 +948,15 @@ internal fun WalletHome(
  * The toast shown after a restore. Kept as a pure function so the three cases are
  * testable without driving the Compose UI.
  */
-internal fun restoreToastMessage(walletLoaded: Boolean, labelsRestored: Boolean): String = when {
+internal fun restoreToastMessage(
+    walletLoaded: Boolean,
+    labelsRestored: Boolean,
+    addressesRestored: Boolean = true
+): String = when {
     !walletLoaded -> "Wallet restored, but the app could not open it. Restart the app to use it."
+    !labelsRestored && !addressesRestored ->
+        "Wallet restored. Your saved address labels and receive address list could not be restored."
     !labelsRestored -> "Wallet restored. Your saved address labels could not be restored."
+    !addressesRestored -> "Wallet restored. Your saved receive address list could not be restored."
     else -> "Wallet restored successfully"
 }

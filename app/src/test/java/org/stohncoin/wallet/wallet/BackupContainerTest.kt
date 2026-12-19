@@ -277,6 +277,37 @@ class BackupContainerTest {
     }
 
     @Test
+    fun `packageSnapshot includes receive addresses and restore reads them back`() {
+        val wallet = walletData(64)
+        val snapshot = temporaryFolder.newFile("snapshot-${System.nanoTime()}.dat").apply { writeBytes(wallet) }
+        val addresses = temporaryFolder.newFile("receive-${System.nanoTime()}.json").apply {
+            writeText(
+                ReceiveAddressBook.encode(
+                    listOf(
+                        ReceiveAddressRecord("SaddrOld", 111L),
+                        ReceiveAddressRecord("SaddrNew", 222L)
+                    )
+                )
+            )
+        }
+        val archive = temporaryFolder.newFile("packed-addresses-${System.nanoTime()}.zip")
+        val target = staged()
+
+        BackupContainer.packageSnapshot(
+            snapshot,
+            archive,
+            maxWalletBytes = 4096L,
+            receiveAddresses = addresses
+        )
+        val contents = BackupContainer.restore(archive, target, maxWalletBytes = 4096L)
+
+        assertEquals(
+            listOf(ReceiveAddressRecord("SaddrOld", 111L), ReceiveAddressRecord("SaddrNew", 222L)),
+            contents.receiveAddresses
+        )
+    }
+
+    @Test
     fun `packageSnapshot without a manifest records the checksum of an older backup`() {
         val wallet = walletData(64)
         val snapshot = temporaryFolder.newFile("snapshot-${System.nanoTime()}.dat").apply { writeBytes(wallet) }
@@ -368,6 +399,19 @@ class BackupContainerTest {
         }
         refusedBy("Backup labels.json exceeds safety limit") { BackupContainer.restore(hugeLabels, staged(), 1024L) }
 
+        val hugeAddresses = newArchive("huge-addresses-${System.nanoTime()}.zip") {
+            putNextEntry(ZipEntry(BackupContainer.ENTRY_WALLET))
+            write(walletData(8))
+            closeEntry()
+            writeSha256Entry(this, walletData(8))
+            putNextEntry(ZipEntry(BackupContainer.ENTRY_RECEIVE_ADDRESSES))
+            write(ByteArray(1024 * 1024 + 1))
+            closeEntry()
+        }
+        refusedBy("Backup receive-addresses.json exceeds safety limit") {
+            BackupContainer.restore(hugeAddresses, staged(), 1024L)
+        }
+
         val hugeManifest = newArchive("huge-manifest-${System.nanoTime()}.zip") {
             putNextEntry(ZipEntry(BackupContainer.ENTRY_WALLET))
             write(walletData(8))
@@ -456,6 +500,23 @@ class BackupContainerTest {
                         BackupContainer.ENTRY_MANIFEST to manifest,
                         BackupContainer.ENTRY_LABELS to labels,
                         BackupContainer.ENTRY_LABELS to labels
+                    )
+                ),
+                staged(),
+                4096L
+            )
+        }
+
+        val addresses = "[]".toByteArray(Charsets.UTF_8)
+        refusedBy("duplicate receive-addresses.json entries") {
+            BackupContainer.restore(
+                rawArchive(
+                    "duplicate-addresses-${System.nanoTime()}.zip",
+                    listOf(
+                        BackupContainer.ENTRY_WALLET to wallet,
+                        BackupContainer.ENTRY_MANIFEST to manifest,
+                        BackupContainer.ENTRY_RECEIVE_ADDRESSES to addresses,
+                        BackupContainer.ENTRY_RECEIVE_ADDRESSES to addresses
                     )
                 ),
                 staged(),

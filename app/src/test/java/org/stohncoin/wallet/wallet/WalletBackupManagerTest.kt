@@ -85,8 +85,20 @@ class WalletBackupManagerTest {
     private val addressBookKey: javax.crypto.SecretKey =
         javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
 
-    private fun newManager(cache: File, files: File, runtime: RuntimeBackend): WalletBackupManager =
-        WalletBackupManager(cache, files, runtime) { addressBookKey }
+    private fun newManager(
+        cache: File,
+        files: File,
+        runtime: RuntimeBackend,
+        receiveAddresses: () -> List<ReceiveAddressRecord> = { emptyList() },
+        restoreReceiveAddresses: (String, List<ReceiveAddressRecord>) -> Boolean = { _, _ -> true }
+    ): WalletBackupManager =
+        WalletBackupManager(
+            cache,
+            files,
+            runtime,
+            receiveAddresses,
+            restoreReceiveAddresses
+        ) { addressBookKey }
 
     private fun cacheDir(): File = temporaryFolder.newFolder("cache-${System.nanoTime()}")
 
@@ -326,6 +338,80 @@ class WalletBackupManagerTest {
         assertEquals("Saved after the backup", restored["SaddrOld"])
         assertEquals("the backup wins for an address it contains", "Alice", restored["SaddrAlice"])
         assertEquals("Bob", restored["SaddrBob"])
+    }
+
+    @Test
+    fun `backup carries the saved receive address list and restore returns it`() {
+        val records = listOf(
+            ReceiveAddressRecord("SaddrReceive1", 111L),
+            ReceiveAddressRecord("SaddrReceive2", 222L)
+        )
+        val backup = File(temporaryFolder.root, "addresses.stohnbackup")
+        newManager(
+            cacheDir(),
+            filesDir(),
+            FakeRuntime(temporaryFolder.root),
+            receiveAddresses = { records }
+        ).packageMigrationSnapshot(
+            snapshot(),
+            backup,
+            password.toCharArray(),
+            "stohn-wallet",
+            1L
+        )
+        var restoredFor: String? = null
+        var restoredRecords: List<ReceiveAddressRecord>? = null
+        val destination = File(temporaryFolder.root, "restored-addresses.dat")
+
+        val result = runBlocking {
+            newManager(
+                cacheDir(),
+                filesDir(),
+                FakeRuntime(temporaryFolder.root),
+                restoreReceiveAddresses = { name, saved ->
+                    restoredFor = name
+                    restoredRecords = saved
+                    true
+                }
+            ).restoreCoreBackup(backup, password.toCharArray(), destination)
+        }
+
+        assertEquals(destination.name, restoredFor)
+        assertEquals(records, restoredRecords)
+        assertEquals(records, result.receiveAddresses)
+        assertTrue("the restored address list must be reported as applied", result.receiveAddressesRestored)
+    }
+
+    @Test
+    fun `restore reports a failed receive address write without failing the wallet`() {
+        val records = listOf(ReceiveAddressRecord("SaddrReceive1", 111L))
+        val backup = File(temporaryFolder.root, "addresses-fail.stohnbackup")
+        newManager(
+            cacheDir(),
+            filesDir(),
+            FakeRuntime(temporaryFolder.root),
+            receiveAddresses = { records }
+        ).packageMigrationSnapshot(
+            snapshot(),
+            backup,
+            password.toCharArray(),
+            "stohn-wallet",
+            1L
+        )
+        val destination = File(temporaryFolder.root, "restored-addresses-fail.dat")
+
+        val result = runBlocking {
+            newManager(
+                cacheDir(),
+                filesDir(),
+                FakeRuntime(temporaryFolder.root),
+                restoreReceiveAddresses = { _, _ -> error("write failed") }
+            ).restoreCoreBackup(backup, password.toCharArray(), destination)
+        }
+
+        assertTrue("the wallet import must still count as done", destination.isFile)
+        assertFalse("a failed address-list write must be reported", result.receiveAddressesRestored)
+        assertEquals(records, result.receiveAddresses)
     }
 
     @Test

@@ -33,6 +33,45 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
     suspend fun newAddress(label: String = "Stohn Wallet"): String =
         runtime.rpcString("getnewaddress", JSONArray().put(label), walletName)
 
+    /**
+     * Existing receiving addresses in the wallet, without Core's internal change addresses.
+     *
+     * Core marks change addresses with `ischange`; when that lookup is unavailable, only
+     * explicitly labelled addresses are imported.
+     */
+    suspend fun receivingAddresses(): List<String> {
+        val result = runtime.rpcArray("listreceivedbyaddress", JSONArray().put(0).put(true), walletName)
+        val candidates = LinkedHashMap<String, String>()
+        for (i in 0 until result.length()) {
+            val item = result.optJSONObject(i) ?: continue
+            val address = item.optString("address").trim()
+            if (address.isEmpty()) continue
+            candidates.putIfAbsent(address, item.optString("label").trim())
+        }
+        return candidates.keys.filter { address ->
+            val info = runCatching {
+                runtime.rpcCall("getaddressinfo", JSONArray().put(address), walletName)
+            }.getOrNull()
+            if (info != null) !info.optBoolean("ischange", false)
+            else candidates[address].orEmpty().isNotBlank()
+        }
+    }
+
+    /** Total received per wallet address, including addresses with no payments yet. */
+    suspend fun receivedByAddress(): Map<String, Long> {
+        val result = runtime.rpcArray("listreceivedbyaddress", JSONArray().put(0).put(true), walletName)
+        val totals = LinkedHashMap<String, Long>()
+        for (i in 0 until result.length()) {
+            val item = result.optJSONObject(i) ?: continue
+            val address = item.optString("address").trim()
+            if (address.isEmpty()) continue
+            val rawAmount = (item.opt("amount") as? Number)?.toDouble() ?: continue
+            val amount = runCatching { Amounts.fromJsonCoin(rawAmount) }.getOrNull() ?: continue
+            totals[address] = (totals[address] ?: 0L) + amount
+        }
+        return totals
+    }
+
     data class FeeEstimate(
         val feeSatoshis: Long,
         val totalSatoshis: Long,

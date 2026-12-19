@@ -15,7 +15,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -45,6 +47,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.stohncoin.wallet.R
+import org.stohncoin.wallet.core.NodeController
 import org.stohncoin.wallet.core.PendingSend
 import org.stohncoin.wallet.core.PendingSendExpiry
 import org.stohncoin.wallet.core.PendingSendStateCorruptException
@@ -958,21 +961,32 @@ fun SentSuccessPage(
 
 
 @Composable
-fun ReceivePage(address: String, onCopy: () -> Unit) {
+fun ReceivePage(
+    addresses: List<NodeController.ReceiveAddressSummary>,
+    balanceSatoshis: Long,
+    busy: Boolean,
+    onCopy: (String) -> Unit,
+    onRegenerate: () -> Unit
+) {
     val context = LocalContext.current
-    val bitmap = remember(address) { qr(address, 720) }
-    Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    val currentAddress = addresses.firstOrNull { it.current }?.address ?: addresses.lastOrNull()?.address.orEmpty()
+    val bitmap = remember(currentAddress) { currentAddress.takeIf { it.isNotBlank() }?.let { qr(it, 720) } }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
         Text("Receive STOHN", fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text("Share this address to receive funds", color = DarkMuted, fontSize = 12.sp)
         Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1824)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF203548))) {
             Column(Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 bitmap?.let { Image(it.asImageBitmap(), "Stohn receive QR code", Modifier.size(238.dp)) }
-                Text(address, fontSize = 12.sp, color = DarkText, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(currentAddress, fontSize = 12.sp, color = DarkText, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ReceiveAction(
                         label = "Copy",
                         icon = Icons.Default.ContentCopy,
-                        onClick = onCopy,
+                        onClick = { onCopy(currentAddress) },
                         modifier = Modifier.weight(1f)
                     )
                     ReceiveAction(
@@ -981,7 +995,7 @@ fun ReceivePage(address: String, onCopy: () -> Unit) {
                         onClick = {
                             val intent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, address)
+                                putExtra(Intent.EXTRA_TEXT, currentAddress)
                             }
                             context.startActivity(Intent.createChooser(intent, "Share Stohn address"))
                         },
@@ -1011,7 +1025,43 @@ fun ReceivePage(address: String, onCopy: () -> Unit) {
                 }
             }
         }
-        Text("Use only this address for STOHN. Check the address before sharing.", color = DarkMuted, fontSize = 10.sp, textAlign = TextAlign.Center)
+        Text("Use the current address for STOHN. Check the address before sharing.", color = DarkMuted, fontSize = 10.sp, textAlign = TextAlign.Center)
+        OutlinedButton(
+            onClick = onRegenerate,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (busy) "Creating new address…" else "Regenerate New Address")
+        }
+        Text("A new address is used for new payments. Every earlier address stays active in this wallet.", color = DarkMuted, fontSize = 10.sp, textAlign = TextAlign.Center)
+        if (addresses.isNotEmpty()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1824)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF203548))
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Wallet Address Aggregation", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text("Combined wallet balance: ${Amounts.formatFixed(balanceSatoshis)} STOHN", color = Electric, fontSize = 12.sp)
+                    Text("Balance from all receiving addresses is combined. Earlier addresses stay active.", color = DarkMuted, fontSize = 10.sp)
+                    addresses.asReversed().forEach { entry ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (entry.current) {
+                                        Text("Current", color = Electric, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    Text("Received ${Amounts.formatFixed(entry.receivedSatoshis)} STOHN", color = DarkMuted, fontSize = 10.sp)
+                                }
+                                Text(entry.address, fontSize = 11.sp, color = DarkText, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            TextButton(onClick = { onCopy(entry.address) }) { Text("Copy", color = Electric, fontSize = 11.sp) }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
