@@ -75,6 +75,12 @@ When you hold the passphrase yourself, do not write it to a file by hand. `scrip
 
 ## Adding a new runtime artifact pin
 
+Core, Debian rootfs and pinned peer updates do not change the bundled PRoot pins in the APK. They
+go through a new signed runtime manifest version: raise `version` above both
+`BUILTIN_MANIFEST_VERSION` and the stored high-water mark, update the Core, Debian or peer fields,
+sign with `tools/sign-runtime-manifest.sh`, and publish the result as `runtime/manifest.txt` on
+`main`. `RuntimeManifestTransport` fetches it at app start and stages it for the next start.
+
 When a new PRoot version (or any of the four pinned `.so` packages) must be updated:
 
 1. **Update `runtime/proot/TERMUX-PACKAGE-LOCK.json`** — change the `version`, `path`, and `sha256` for the affected package.

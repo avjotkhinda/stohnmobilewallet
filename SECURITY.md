@@ -149,9 +149,9 @@ home to. The supported responses are local:
   itself lives in `EncryptedSharedPreferences` under an Android
   Keystore key, so copying the preference file off a non-rooted device yields nothing usable.
   Re-importing the backup from a fresh install is the recovery path; consider the device's own
-  remote-wipe facility for the hardware. A PIN set by an earlier release, when the app accepted
-  four digits, still unlocks the app: the six-digit floor applies when a PIN is set, never when it
-  is checked, so such a PIN keeps its weaker strength (about 52 days on average at this rate)
+  remote-wipe facility for the hardware. A new PIN must be exactly six digits, but that rule
+  applies when a PIN is set, not when it is checked: a four-digit PIN set by an earlier release
+  still unlocks the app, so it keeps its weaker strength (about 52 days on average at this rate)
   until the user sets a new one.
 - **Selling or recycling the device:** clear the app's data first. This removes the PIN verifier,
   the address book and the wallet files together, and nothing about the on-chain funds changes —

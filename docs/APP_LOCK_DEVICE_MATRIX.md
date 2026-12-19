@@ -77,9 +77,9 @@ boundaries.
    can mistype. Free attempts therefore have to cover ordinary fumbling: two tries that miss a
    digit, a third after a screen protector, and a spare. Five is thin once a phone is used one
    handed; eight covers it without giving an attacker anything worth the delay that follows.
-   The six-digit floor applies when a PIN is set, not when it is checked: a four-digit PIN chosen
-   under an earlier release still unlocks the app, so an upgraded user keeps the weaker value
-   until they set a new one.
+   A new PIN must be exactly six digits, and this length rule applies when a PIN is set, not when it
+   is checked: a four-digit PIN chosen under an earlier release still unlocks the app, so an
+   upgraded user keeps the weaker value until they set a new one.
 2. **The first delay must be longer than the time a person needs to notice.** Thirty seconds is
    short enough to retry inside a single attempt at guessing by hand; one minute is not, and it is
    still short enough that a legitimate user does not think the app has frozen.

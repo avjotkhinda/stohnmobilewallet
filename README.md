@@ -2,7 +2,7 @@
 
 Security-focused Android ARM64 StohnCoin wallet/node prototype.
 
-v0.33 keeps the hardened runtime execution boundary: PRoot and its loader are verified from the APK native-library directory, and the glibc Stohn wallet tool is executed through PRoot rather than directly by Android. It also adds app-lock hardening: a six-digit PIN floor with a salted PBKDF2 verifier, throttled lockout, biometric unlock gated on a Keystore-backed CryptoObject, clipboard sensitivity, and an address-poisoning warning before sending.
+v0.33 keeps the hardened runtime execution boundary: PRoot and its loader are verified from the APK native-library directory, and the glibc Stohn wallet tool is executed through PRoot rather than directly by Android. It also adds app-lock hardening: a new PIN must be exactly six digits, with a salted PBKDF2 verifier, throttled lockout, biometric unlock gated on a Keystore-backed CryptoObject, clipboard sensitivity, and an address-poisoning warning before sending.
 
 The project is an experimental, pre-release prototype. **Do not use it to store or transfer real funds or production wallet keys.** It has not had an independent security audit, and it has not been confirmed on the target Android device.
 

@@ -83,7 +83,9 @@ git ls-files | sed 's|^|./|' | LC_ALL=C sort > FILES.txt
   "close enough" binary. The preflight reads that record and fails when it disagrees with the lock:
   a re-pin updates `original_download`, `re_pinned_to` and `reason` by hand, and the check only
   refreshes the recorded hashes while `re_pinned_to` still matches the lock. `generated_at` dates
-  the recorded facts, not the last run.
+  the recorded facts, not the last run. Core, Debian rootfs and pinned peer updates use a new signed
+  runtime manifest version instead: bump the version, update the fields, sign with
+  `tools/sign-runtime-manifest.sh`, and publish `runtime/manifest.txt` on `main`.
 - **No plaintext key material.** Key export is restricted by `KeyExportGuard` to `info`, `dump` and
   `createfromdump`. A change that reaches `dumpwallet`, `dumpprivkey`, `dumphdinfo` or their
   relatives is rejected regardless of the reason.
