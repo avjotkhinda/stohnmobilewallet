@@ -151,7 +151,7 @@ object RuntimeInstaller {
             var coreDigest = if (core.isFile) sha256(core) else null
             var walletDigest = if (walletTool.isFile) sha256(walletTool) else null
 
-            val coreValid = coreDigest != null && coreDigest == coreStoredHash
+            val coreValid = isCoreCurrent(root, coreDigest, coreStoredHash, pins.coreSha256)
             val walletValid = walletDigest != null && walletDigest == walletStoredHash
 
             if (coreValid && walletValid) {
@@ -200,6 +200,28 @@ object RuntimeInstaller {
 
             stage("install: complete")
         }
+    }
+
+    /**
+     * True only when the installed Core binary matches its recorded digest and was extracted
+     * from the archive pinned by the signed manifest. A changed archive pin forces a reinstall
+     * even when the old binary still matches its own stored digest.
+     */
+    internal fun isCoreCurrent(
+        root: File,
+        coreDigest: String?,
+        storedCoreHash: String?,
+        pinnedArchiveSha: String
+    ): Boolean {
+        if (coreDigest == null || coreDigest != storedCoreHash) return false
+        val marker = File(root, ".installed-v5")
+        if (!marker.isFile) return false
+        val installedPin = marker.readLines()
+            .firstOrNull { it.startsWith("core-archive-sha256=") }
+            ?.removePrefix("core-archive-sha256=")
+            ?.trim()
+            ?.takeIf { it.matches(HEX64) }
+        return installedPin == pinnedArchiveSha
     }
 
     private fun prepareRootfs(rootfs: File) {
