@@ -7,7 +7,7 @@ The Stohn Wallet is a self-contained Android application with no third-party tel
 | Layer | Responsibility |
 |---|---|
 | **UI** | Compose-based screens: lock screen, send/receive, settings, transaction detail. All state is owned locally; RPC calls go through the embedded node. |
-| **Runtime** | An isolated execution environment for the Bitcoin full node and wallet tools. Currently provided by **PRoot** (user-space emulation of arm64 Linux) or a future **native backend** (`libstohncoind.so`). The runtime is selected via `RuntimeBackendFactory`, which verifies hash pins from `RuntimeManifest` before switching. |
+| **Runtime** | An isolated execution environment for the Bitcoin full node and wallet tools. Currently provided by **PRoot** (user-space emulation of arm64 Linux) or a future **native backend** (`libstohncoind.so`). The runtime is selected via `RuntimeBackendFactory`, which resolves effective pins through `SignedRuntimeManifest` (built-in `RuntimeManifest` values or a newer signed manifest) and verifies them before switching. |
 | **Node** | A loopback RPC-enabled `stohncoind` instance managed by `NodeController`. Foreground service, single-instance, cookie auth, ephemeral port. Start/stop controls live in the node screen. |
 
 ## Runtime backend interface
@@ -21,19 +21,21 @@ The Stohn Wallet is a self-contained Android application with no third-party tel
 
 Two implementations exist:
 
-- **`EmbeddedLinuxRuntime`** — wraps PRoot + a Debian rootfs. The PRoot binary and rootfs `deb` are downloaded, hash-verified, and extracted by `scripts/build-proot-android-bundle.sh` + `scripts/integrate-proot-bundle.sh`. Pin-gated through `RuntimeManifest.PROOT_SHA256`, `PROOT_LOADER_SHA256`, `LIBTALLOC_SHA256`, `LIBANDROID_SHMEM_SHA256`.
-- **`NativeRuntime`** — ships as `arm64-v8a/libstohncoind.so`. When both native binaries match their pins in `RuntimeManifest` the factory selects it; otherwise PRoot is used. The native backend is the long-term goal to eliminate glibc/PRoot overhead and enable store distribution.
+- **`EmbeddedLinuxRuntime`** — wraps PRoot + a Debian rootfs. The PRoot, loader and supporting `.so` files ship in the APK and are verified against the built-in pins in `RuntimeManifest` (`PROOT_SHA256`, `PROOT_LOADER_SHA256`, `LIBTALLOC_SHA256`, `LIBANDROID_SHMEM_SHA256`). The Debian rootfs (`.tar.xz`) and Core archive are downloaded at runtime by `RuntimeInstaller`, checked against the effective pins from `SignedRuntimeManifest` (built-in or a newer signed manifest), and extracted with path and size guards. The release pipeline builds the bundled PRoot libraries with `scripts/build-proot-android-bundle.sh` and `scripts/integrate-proot-bundle.sh`.
+- **`NativeRuntime`** — ships as `arm64-v8a/libstohncoind.so`. When both native binaries match their effective pins from `SignedRuntimeManifest.effective()` the factory selects it; otherwise PRoot is used. The native backend is the long-term goal to eliminate glibc/PRoot overhead and enable store distribution.
 
 ## Hash pinning discipline
 
-Every runtime artifact is hash-pinned in `app/src/main/java/org/stohncoin/wallet/runtime/RuntimeManifest.kt`:
+Bundled PRoot artifacts are hash-pinned in `app/src/main/java/org/stohncoin/wallet/runtime/RuntimeManifest.kt`:
 
-- `PROOT_SHA256` / `PROOT_LOADER_SHA256` — the PRoot `.deb` and loader `.so`
+- `PROOT_SHA256` / `PROOT_LOADER_SHA256` — the PRoot binary and loader `.so`
 - `LIBTALLOC_SHA256` / `LIBANDROID_SHMEM_SHA256` — the supporting `.so` files
+
+The built-in Core and Debian URL/SHA-256 pins and peer lists also start in `RuntimeManifest.kt`, but `RuntimeBackendFactory`, `RuntimeInstaller` and `NodeController` resolve them through `SignedRuntimeManifest.effective()`. A newer signed manifest staged at `filesDir/fullmode/runtime-update/manifest.txt` can change those pins and peer lists; its ECDSA P-256 signature is checked before parsing, and its version must be above both `BUILTIN_MANIFEST_VERSION` and the stored high-water mark. `RELEASE_PUBLIC_KEY` and `MANIFEST_URL` are live, `RuntimeManifestTransport` fetches the signed v2 document over HTTPS at app start, and a changed Debian or Core pin downloads and extracts that artifact again. Bundled PRoot pins still change only with a new APK and a new pin.
 
 The release pipeline (`build-proot-android-bundle.sh` → `integrate-proot-bundle.sh`) downloads the exact `.deb` versions pinned in `runtime/proot/TERMUX-PACKAGE-LOCK.json`, extracts the `.so` files, re-patches `libproot.so` with `patchelf --replace-needed libproot.so \`$ORIGIN\``, and verifies `readelf -d` DT_NEEDED for `$ORIGIN`. A hash mismatch is a hard failure — the pipeline will not proceed.
 
-New artifacts require a **new pin**; there is no silent swap path. The runtime-update path (M3 #4) adds signed manifest verification on top of this discipline.
+New artifacts require a **new pin** and a proven hash; there is no silent swap path.
 
 ### Publishing a peer in the signed manifest
 
@@ -110,8 +112,8 @@ start would dial are visible before anything has been probed.
 
 - `NodeController` foreground service owns the `stohncoind` process.
 - UI `MainActivity` binds to the service and displays sync progress (`syncPercent`).
-- User controls (Start/Stop) go through `LockGate` — a PIN is required to start unless `startUnlessStopped` is set.
-- Stopping the node clears `blocks`, `chainstate`, and `indexes` (never `wallets` or config) via the tested `NodeStorage` allowlist.
+- `LockGate` gates the app UI on cold start and on return from background after the configured grace; it does not check a PIN for Start/Stop. `NodeController.startUnlessStopped()` auto-starts the node on app open unless the user stopped it in this process.
+- Normal node stop only stops Core. Changing prune mode calls `NodeController.applyPruneMode`, which stops the node, clears only `blocks`, `chainstate` and `indexes` through the tested `NodeStorage` allowlist (never `wallets` or config), and restarts.
 
 ## Core start-up and shutdown
 

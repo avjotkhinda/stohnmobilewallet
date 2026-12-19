@@ -109,6 +109,7 @@
 ./app/src/test/java/org/stohncoin/wallet/runtime/ProcessRunnerTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/RuntimeArtifactDigestsTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/RuntimeBackendNetworkTest.kt
+./app/src/test/java/org/stohncoin/wallet/runtime/RuntimeInstallerCorePinTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/RuntimeInstallerInstallFailureTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/RuntimeInstallerLayoutTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/RuntimeInstallerPathFuzzTest.kt
