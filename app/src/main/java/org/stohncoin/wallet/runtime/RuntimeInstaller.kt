@@ -129,77 +129,94 @@ object RuntimeInstaller {
                 stage("install: debian rootfs ready")
             }
 
-            val core = File(bin, "stohncoind")
-            val walletTool = File(bin, "stohncoin-wallet")
-            val coreHashFile = File(root, ".stohncoind.sha256")
-            val walletHashFile = File(root, ".stohncoin-wallet.sha256")
-
-            val coreStoredHash = coreHashFile
-                .takeIf { it.isFile }
-                ?.readText()
-                ?.trim()
-                ?.takeIf { it.matches(HEX64) }
-
-            val walletStoredHash = walletHashFile
-                .takeIf { it.isFile }
-                ?.readText()
-                ?.trim()
-                ?.takeIf { it.matches(HEX64) }
-
-            // Read and hash each large binary once per start. The result is reused for the validity
-            // check and for the stored hash files, instead of hashing both a second time below.
-            var coreDigest = if (core.isFile) sha256(core) else null
-            var walletDigest = if (walletTool.isFile) sha256(walletTool) else null
-
-            val coreValid = isCoreCurrent(root, coreDigest, coreStoredHash, pins.coreSha256)
-            val walletValid = walletDigest != null && walletDigest == walletStoredHash
-
-            if (coreValid && walletValid) {
-                stage("install: core present")
-            } else {
-                stage("install: core missing, extracting")
-                bin.deleteRecursively()
-                bin.mkdirs()
-
-                val archive = File(root, "stohn-core.tar.gz")
-                downloadVerified(
-                    pins.coreUrl,
-                    archive,
-                    pins.coreSha256
-                )
-                stage("install: core downloaded")
-                extractCore(archive, bin)
-                stage("install: core extracted")
-                archive.delete()
-
-                coreDigest = sha256(core)
-                walletDigest = sha256(walletTool)
-            }
-
-            verifyArm64Elf(core, "stohncoind")
-            verifyArm64Elf(walletTool, "stohncoin-wallet")
-
-            core.setExecutable(true)
-            walletTool.setExecutable(true)
-
-            val coreHash = requireNotNull(coreDigest)
-            val walletHash = requireNotNull(walletDigest)
-
-            coreHashFile.writeText("$coreHash\n")
-            walletHashFile.writeText("$walletHash\n")
-
-            File(root, ".installed-v5").writeText(
-                "app=${RuntimeManifest.APP_VERSION}\n" +
-                    "debian=${pins.debianVersion}\n" +
-                    "debian-sha256=${pins.debianSha256}\n" +
-                    "core=${pins.coreVersion}\n" +
-                    "core-archive-sha256=${pins.coreSha256}\n" +
-                    "stohncoind-sha256=$coreHash\n" +
-                    "stohncoin-wallet-sha256=$walletHash\n"
-            )
-
-            stage("install: complete")
+            installCore(root, bin, pins)
         }
+    }
+
+    /**
+     * Installs or refreshes the Core binaries for [pins] and writes the install marker.
+     *
+     * [download] is injectable so a test can prove that a changed signed archive pin reaches
+     * the download and extraction path. Production uses [downloadVerified].
+     */
+    internal fun installCore(
+        root: File,
+        bin: File,
+        pins: RuntimePins,
+        download: (url: String, target: File, expectedSha: String) -> Unit = { url, target, expected ->
+            downloadVerified(url, target, expected)
+        }
+    ) {
+        val core = File(bin, "stohncoind")
+        val walletTool = File(bin, "stohncoin-wallet")
+        val coreHashFile = File(root, ".stohncoind.sha256")
+        val walletHashFile = File(root, ".stohncoin-wallet.sha256")
+
+        val coreStoredHash = coreHashFile
+            .takeIf { it.isFile }
+            ?.readText()
+            ?.trim()
+            ?.takeIf { it.matches(HEX64) }
+
+        val walletStoredHash = walletHashFile
+            .takeIf { it.isFile }
+            ?.readText()
+            ?.trim()
+            ?.takeIf { it.matches(HEX64) }
+
+        // Read and hash each large binary once per start. The result is reused for the validity
+        // check and for the stored hash files, instead of hashing both a second time below.
+        var coreDigest = if (core.isFile) sha256(core) else null
+        var walletDigest = if (walletTool.isFile) sha256(walletTool) else null
+
+        val coreValid = isCoreCurrent(root, coreDigest, coreStoredHash, pins.coreSha256)
+        val walletValid = walletDigest != null && walletDigest == walletStoredHash
+
+        if (coreValid && walletValid) {
+            stage("install: core present")
+        } else {
+            stage("install: core missing, extracting")
+            bin.deleteRecursively()
+            bin.mkdirs()
+
+            val archive = File(root, "stohn-core.tar.gz")
+            download(
+                pins.coreUrl,
+                archive,
+                pins.coreSha256
+            )
+            stage("install: core downloaded")
+            extractCore(archive, bin)
+            stage("install: core extracted")
+            archive.delete()
+
+            coreDigest = sha256(core)
+            walletDigest = sha256(walletTool)
+        }
+
+        verifyArm64Elf(core, "stohncoind")
+        verifyArm64Elf(walletTool, "stohncoin-wallet")
+
+        core.setExecutable(true)
+        walletTool.setExecutable(true)
+
+        val coreHash = requireNotNull(coreDigest)
+        val walletHash = requireNotNull(walletDigest)
+
+        coreHashFile.writeText("$coreHash\n")
+        walletHashFile.writeText("$walletHash\n")
+
+        File(root, ".installed-v5").writeText(
+            "app=${RuntimeManifest.APP_VERSION}\n" +
+                "debian=${pins.debianVersion}\n" +
+                "debian-sha256=${pins.debianSha256}\n" +
+                "core=${pins.coreVersion}\n" +
+                "core-archive-sha256=${pins.coreSha256}\n" +
+                "stohncoind-sha256=$coreHash\n" +
+                "stohncoin-wallet-sha256=$walletHash\n"
+        )
+
+        stage("install: complete")
     }
 
     /**
