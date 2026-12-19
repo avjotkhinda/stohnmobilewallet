@@ -8,6 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,6 +31,8 @@ class ReceiveAddressControllerTest {
 
     private class FakeReceiveNode : RuntimeBackend {
         var newAddressCalls = 0
+        val existingAddresses = mutableListOf<String>()
+        val changeAddresses = mutableSetOf<String>()
         private val issued = mutableListOf<String>()
 
         override val dataDir: File = File("/tmp/fake-receive")
@@ -56,14 +59,14 @@ class ReceiveAddressControllerTest {
 
         override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject =
             when (method) {
-                "getaddressinfo" -> JSONObject().put("ischange", false)
+                "getaddressinfo" -> JSONObject().put("ischange", params.optString(0) in changeAddresses)
                 else -> JSONObject()
             }
 
         override suspend fun rpcArray(method: String, params: JSONArray, walletName: String?): JSONArray {
             if (method != "listreceivedbyaddress") return JSONArray()
             return JSONArray().also { array ->
-                issued.forEach { address ->
+                (existingAddresses + issued).forEach { address ->
                     array.put(
                         JSONObject()
                             .put("address", address)
@@ -110,6 +113,66 @@ class ReceiveAddressControllerTest {
 
         assertEquals("a later open must show the same address", startup, reopened)
         assertEquals("a later open must not create another address", 1, fake.newAddressCalls)
+    }
+
+    @Test
+    fun `existing wallet imports only receiving addresses and keeps change addresses out`() = runBlocking {
+        fake.existingAddresses += listOf("SaddrOldOne", "SaddrOldChange", "SaddrOldTwo")
+        fake.changeAddresses += "SaddrOldChange"
+
+        val imported = node.receiveAddresses()
+
+        assertEquals(
+            listOf(
+                NodeController.ReceiveAddressSummary("SaddrOldOne", 0L, current = false),
+                NodeController.ReceiveAddressSummary("SaddrOldTwo", 0L, current = true)
+            ),
+            imported
+        )
+        assertEquals("an existing receiving wallet must not create a new address", 0, fake.newAddressCalls)
+        assertFalse(
+            "internal change addresses must stay out of the list",
+            imported.any { it.address == "SaddrOldChange" }
+        )
+    }
+
+    @Test
+    fun `existing addresses import without change addresses and regenerate adds one new address`() = runBlocking {
+        fake.existingAddresses += listOf("SaddrOldReceive", "SaddrOldChange")
+        fake.changeAddresses += "SaddrOldChange"
+
+        val firstOpen = node.receiveAddresses()
+
+        assertEquals(
+            listOf(NodeController.ReceiveAddressSummary("SaddrOldReceive", 0L, current = true)),
+            firstOpen
+        )
+        assertEquals("an existing receiving address must not create a new one", 0, fake.newAddressCalls)
+
+        val reopened = node.receiveAddresses()
+
+        assertEquals("reopen keeps the imported current address", firstOpen, reopened)
+        assertEquals("reopen must not create another address", 0, fake.newAddressCalls)
+
+        val regenerated = node.receiveAddresses(regenerate = true)
+
+        assertEquals(
+            listOf(
+                NodeController.ReceiveAddressSummary("SaddrOldReceive", 0L, current = false),
+                NodeController.ReceiveAddressSummary("SaddrReceive1", 0L, current = true)
+            ),
+            regenerated
+        )
+        assertEquals("regenerate creates exactly one new address", 1, fake.newAddressCalls)
+        assertFalse(
+            "internal change addresses must stay out of the list",
+            regenerated.any { it.address == "SaddrOldChange" }
+        )
+
+        val reopenedAfter = node.receiveAddresses()
+
+        assertEquals("later opens keep the regenerated list", regenerated, reopenedAfter)
+        assertEquals("later opens do not create another address", 1, fake.newAddressCalls)
     }
 
     @Test

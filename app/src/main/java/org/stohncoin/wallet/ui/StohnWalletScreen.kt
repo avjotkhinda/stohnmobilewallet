@@ -420,6 +420,22 @@ fun StohnWalletScreen(
             freeSpace = node.freeBytes()
         }
     }
+    // A saved route can reopen Receive after a process restart, when the in-memory list is empty.
+    LaunchedEffect(route) {
+        if (route == "receive" && receiveAddresses.isEmpty()) {
+            busy = true
+            val loaded = runCatching { node.receiveAddresses() }
+            loaded.onSuccess { receiveAddresses = it }
+                .onFailure {
+                    Toast.makeText(context, "Unable to create a receiving address: ${it.message}", Toast.LENGTH_LONG).show()
+                    route = "home"
+                }
+            if (loaded.isSuccess) {
+                runCatching { refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi } }
+            }
+            busy = false
+        }
+    }
 
     MaterialTheme(colorScheme = DarkScheme) {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF06101C), DarkBg, Color(0xFF02070D))))) {
@@ -479,8 +495,13 @@ fun StohnWalletScreen(
                             onReceive = {
                                 scope.launch {
                                     busy = true
-                                    runCatching { receiveAddresses = node.receiveAddresses(); route = "receive" }
+                                    val loaded = runCatching { node.receiveAddresses() }
+                                    loaded.onSuccess { receiveAddresses = it }
                                         .onFailure { Toast.makeText(context, "Unable to create a receiving address: ${it.message}", Toast.LENGTH_LONG).show() }
+                                    if (loaded.isSuccess) {
+                                        runCatching { refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi } }
+                                        route = "receive"
+                                    }
                                     busy = false
                                 }
                             },
