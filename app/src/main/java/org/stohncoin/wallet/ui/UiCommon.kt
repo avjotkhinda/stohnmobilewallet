@@ -113,6 +113,17 @@ internal fun isValidPinSetup(pin: String, confirmPin: String): Boolean =
     pin.length in AppAuthManager.MIN_PIN_LENGTH..AppAuthManager.MAX_PIN_LENGTH &&
         pin == confirmPin && pin.all { it.isDigit() }
 
+/** Message for a failed current-PIN check, or null when the PIN was accepted. */
+internal fun pinCheckError(verdict: AppAuthManager.PinVerdict): String? = when (verdict) {
+    AppAuthManager.PinVerdict.Success -> null
+    AppAuthManager.PinVerdict.Incorrect -> "Incorrect current PIN"
+    is AppAuthManager.PinVerdict.Blocked -> {
+        val seconds = ((verdict.retryAfterMillis + 999L) / 1000L).coerceAtLeast(1L)
+        "Too many attempts. Try again in $seconds seconds."
+    }
+    AppAuthManager.PinVerdict.Unavailable -> "PIN check is unavailable on this device"
+}
+
 
 @Composable
 fun AnimatedBackdrop(dark: Boolean) {

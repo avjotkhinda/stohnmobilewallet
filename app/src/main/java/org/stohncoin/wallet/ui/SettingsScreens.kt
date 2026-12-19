@@ -437,6 +437,7 @@ fun SecurityPage(info: WalletRpc.WalletInfoSnapshot?, onBackup: () -> Unit, onCh
     var hasPin by remember { mutableStateOf(AppAuthManager.hasPin(context)) }
     var lockGraceMillis by remember { mutableLongStateOf(AppAuthManager.lockGraceMillis(context)) }
     var showGraceDialog by remember { mutableStateOf(false) }
+    var showBiometricDisableDialog by remember { mutableStateOf(false) }
 
     LazyColumn(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Security", fontSize = 25.sp, fontWeight = FontWeight.Bold); Text("Protect access to your wallet", color = DarkMuted, fontSize = 12.sp) }
@@ -455,11 +456,11 @@ fun SecurityPage(info: WalletRpc.WalletInfoSnapshot?, onBackup: () -> Unit, onCh
                 if (biometricEnabled) "Enabled" else "Disabled",
                 Icons.Default.Fingerprint,
                 onClick = {
-                    val enabled = !biometricEnabled
-                    if (AppAuthManager.setBiometricEnabled(context, enabled)) {
-                        if (!enabled) BiometricKey.delete()
-                        biometricEnabled = enabled
-                        Toast.makeText(context, if (enabled) "Biometric unlock enabled" else "Biometric unlock disabled", Toast.LENGTH_SHORT).show()
+                    if (biometricEnabled) {
+                        showBiometricDisableDialog = true
+                    } else if (AppAuthManager.setBiometricEnabled(context, true)) {
+                        biometricEnabled = true
+                        Toast.makeText(context, "Biometric unlock enabled", Toast.LENGTH_SHORT).show()
                     } else {
                         Toast.makeText(context, "Set an app-lock PIN before enabling biometric unlock", Toast.LENGTH_LONG).show()
                     }
@@ -525,66 +526,155 @@ fun SecurityPage(info: WalletRpc.WalletInfoSnapshot?, onBackup: () -> Unit, onCh
         )
     }
 
+    if (showBiometricDisableDialog) {
+        DisableBiometricDialog(
+            onDismiss = { showBiometricDisableDialog = false },
+            verifyCurrentPin = { AppAuthManager.submitPin(context, it) },
+            onDisabled = {
+                AppAuthManager.setBiometricEnabled(context, false)
+                BiometricKey.delete()
+                biometricEnabled = false
+                Toast.makeText(context, "Biometric unlock disabled", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
     if (showPinDialog) {
-        var pin by remember { mutableStateOf("") }
-        var confirmPin by remember { mutableStateOf("") }
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showPinDialog = false },
-            confirmButton = {
-                Button(onClick = {
-                    if (isValidPinSetup(pin, confirmPin)) {
-                        AppAuthManager.setPin(context, pin)
-                        hasPin = true
-                        appLockEnabled = true
-                        Toast.makeText(context, "PIN set successfully", Toast.LENGTH_SHORT).show()
-                        showPinDialog = false
-                        pin = ""
-                        confirmPin = ""
-                    } else {
-                        Toast.makeText(
-                            context,
-                            "PINs must match and be ${AppAuthManager.pinLengthText()} digits",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                }) { Text("Set PIN") }
+        SecurityPinDialog(
+            hasPin = hasPin,
+            onDismiss = { showPinDialog = false },
+            verifyCurrentPin = { AppAuthManager.submitPin(context, it) },
+            onPinSaved = { newPin ->
+                val changing = hasPin
+                AppAuthManager.setPin(context, newPin)
+                hasPin = true
+                appLockEnabled = true
+                Toast.makeText(context, if (changing) "PIN changed successfully" else "PIN set successfully", Toast.LENGTH_SHORT).show()
             },
-            dismissButton = {
-                androidx.compose.material3.TextButton(onClick = {
-                    if (hasPin) {
-                        AppAuthManager.clearPin(context)
-                        BiometricKey.delete()
-                        hasPin = false
-                        appLockEnabled = false
-                        biometricEnabled = false
-                        Toast.makeText(context, "App lock disabled", Toast.LENGTH_SHORT).show()
-                    }
-                    showPinDialog = false
-                    pin = ""
-                    confirmPin = ""
-                }) { Text(if (hasPin) "Disable" else "Cancel") }
-            },
-            title = { Text("App Lock PIN") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            onLockDisabled = {
+                AppAuthManager.clearPin(context)
+                BiometricKey.delete()
+                hasPin = false
+                appLockEnabled = false
+                biometricEnabled = false
+                Toast.makeText(context, "App lock disabled", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+}
+
+/** PIN setup and reset dialog. With an existing PIN, both change and disable require that PIN first. */
+@Composable
+internal fun SecurityPinDialog(
+    hasPin: Boolean,
+    onDismiss: () -> Unit,
+    verifyCurrentPin: (String) -> AppAuthManager.PinVerdict,
+    onPinSaved: (String) -> Unit,
+    onLockDisabled: () -> Unit
+) {
+    var currentPin by remember { mutableStateOf("") }
+    var pin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    fun currentPinAccepted(): Boolean {
+        val message = pinCheckError(verifyCurrentPin(currentPin))
+        error = message
+        return message == null
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            Button(onClick = {
+                if (hasPin && !currentPinAccepted()) return@Button
+                if (isValidPinSetup(pin, confirmPin)) {
+                    onPinSaved(pin)
+                    onDismiss()
+                } else {
+                    error = "PINs must match and be ${AppAuthManager.pinLengthText()} digits"
+                }
+            }) { Text(if (hasPin) "Change PIN" else "Set PIN") }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                if (hasPin) {
+                    if (!currentPinAccepted()) return@TextButton
+                    onLockDisabled()
+                }
+                onDismiss()
+            }) { Text(if (hasPin) "Disable" else "Cancel") }
+        },
+        title = { Text(if (hasPin) "Change App Lock PIN" else "App Lock PIN") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (hasPin) {
                     OutlinedTextField(
-                        value = pin,
-                        onValueChange = { pin = filterPinInput(it) },
-                        label = { Text("Enter PIN (${AppAuthManager.pinLengthText()} digits)") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword)
-                    )
-                    OutlinedTextField(
-                        value = confirmPin,
-                        onValueChange = { confirmPin = filterPinInput(it) },
-                        label = { Text("Confirm PIN") },
+                        value = currentPin,
+                        onValueChange = { currentPin = filterPinInput(it); error = null },
+                        label = { Text("Current PIN") },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword)
                     )
                 }
+                OutlinedTextField(
+                    value = pin,
+                    onValueChange = { pin = filterPinInput(it); error = null },
+                    label = { Text(if (hasPin) "New PIN (${AppAuthManager.pinLengthText()} digits)" else "Enter PIN (${AppAuthManager.pinLengthText()} digits)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword)
+                )
+                OutlinedTextField(
+                    value = confirmPin,
+                    onValueChange = { confirmPin = filterPinInput(it); error = null },
+                    label = { Text("Confirm PIN") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword)
+                )
+                error?.let { Text(it, color = Danger, fontSize = 11.sp) }
             }
-        )
-    }
+        }
+    )
+}
+
+/** Biometric unlock can only be turned off after the current PIN is checked. */
+@Composable
+internal fun DisableBiometricDialog(
+    onDismiss: () -> Unit,
+    verifyCurrentPin: (String) -> AppAuthManager.PinVerdict,
+    onDisabled: () -> Unit
+) {
+    var currentPin by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            Button(onClick = {
+                val message = pinCheckError(verifyCurrentPin(currentPin))
+                if (message != null) {
+                    error = message
+                    return@Button
+                }
+                onDisabled()
+                onDismiss()
+            }) { Text("Disable") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+        title = { Text("Disable biometric unlock") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Enter your current PIN to turn off biometric unlock.", color = DarkMuted, fontSize = 12.sp)
+                OutlinedTextField(
+                    value = currentPin,
+                    onValueChange = { currentPin = filterPinInput(it); error = null },
+                    label = { Text("Current PIN") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword)
+                )
+                error?.let { Text(it, color = Danger, fontSize = 11.sp) }
+            }
+        }
+    )
 }
 
 

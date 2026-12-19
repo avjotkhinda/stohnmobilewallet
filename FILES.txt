@@ -138,6 +138,7 @@
 ./app/src/test/java/org/stohncoin/wallet/ui/QrTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/ReceivePageTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/RestoreToastMessageTest.kt
+./app/src/test/java/org/stohncoin/wallet/ui/SecuritySettingsDialogsTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/SendPageTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/SentSuccessPageTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/SettingsNodeStatusWarningTest.kt
