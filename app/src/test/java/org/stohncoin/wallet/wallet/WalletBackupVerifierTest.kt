@@ -57,6 +57,7 @@ class WalletBackupVerifierTest {
         wallet: ByteArray,
         manifest: String = BackupManifest.render("0.28.2-fullmode", "stohn-wallet", 123_456L, sha256Hex(wallet)),
         labelsJson: String? = null,
+        receiveAddressesJson: String? = null,
         password: String = this.password
     ): File {
         val archive = temporaryFolder.newFile("$name.zip")
@@ -72,6 +73,11 @@ class WalletBackupVerifierTest {
                 zip.write(labelsJson.toByteArray(Charsets.UTF_8))
                 zip.closeEntry()
             }
+            if (receiveAddressesJson != null) {
+                zip.putNextEntry(ZipEntry(BackupContainer.ENTRY_RECEIVE_ADDRESSES))
+                zip.write(receiveAddressesJson.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
         }
         val output = File(temporaryFolder.root, "$name.stohnbackup")
         BackupCrypto.encrypt(archive, output, password.toCharArray())
@@ -84,6 +90,13 @@ class WalletBackupVerifierTest {
         AddressBook.save(dir, listOf(AddressBookLabel("SaddrAlice", "Alice"), AddressBookLabel("SaddrBob", "Bob")), plaintextOk = true)
         return File(dir, "labels.json").readText()
     }
+
+    private fun receiveAddressesFixture(): String = ReceiveAddressBook.encode(
+        listOf(
+            ReceiveAddressRecord("SaddrAlice", 100L),
+            ReceiveAddressRecord("SaddrBob", 200L)
+        )
+    )
 
     /** Answers Core's `info` the way the real wallet tool does. */
     private class FakeRuntime(
@@ -119,13 +132,14 @@ class WalletBackupVerifierTest {
     @Test
     fun `a good backup verifies, and Core has the last word on what is inside`() {
         val wallet = walletData()
-        val backup = buildBackup("good", wallet, labelsJson = labelsFixture())
+        val backup = buildBackup("good", wallet, labelsJson = labelsFixture(), receiveAddressesJson = receiveAddressesFixture())
 
         val result = runBlocking { WalletBackupVerifier(context, fakeRuntime()).verify(backup, password.toCharArray()) }
 
         assertEquals(wallet.size.toLong(), result.walletBytes)
         assertEquals(sha256Hex(wallet), result.walletSha256)
         assertEquals(2, result.labelCount)
+        assertEquals(2, result.receiveAddressCount)
         assertEquals("stohn-wallet", result.walletName)
         assertEquals(123_456L, result.creationHeight)
         assertEquals("0.28.2", result.appVersion)

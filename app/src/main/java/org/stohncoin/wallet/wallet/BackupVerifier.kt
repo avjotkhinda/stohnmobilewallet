@@ -26,6 +26,7 @@ object BackupVerifier {
         val walletBytes: Long,
         val walletSha256: String,
         val labelCount: Int,
+        val receiveAddressCount: Int,
         val walletFormat: String?,
         val walletEncrypted: Boolean?,
         val walletName: String?,
@@ -63,6 +64,7 @@ object BackupVerifier {
                 walletBytes = contents.wallet.length(),
                 walletSha256 = contents.walletSha256,
                 labelCount = contents.labels.count { it.raw.isNotBlank() && it.label.isNotBlank() },
+                receiveAddressCount = contents.receiveAddresses.size,
                 walletFormat = check?.format,
                 walletEncrypted = check?.encrypted,
                 walletName = contents.manifest.walletName,
@@ -91,7 +93,9 @@ data class BackupVerification(
     /** Differences between this backup and this device, e.g. a different wallet or app version. */
     val notes: List<String> = emptyList(),
     /** Container format of the checked file: 1, 2 or 3. See [BackupCrypto.containerVersion]. */
-    val containerVersion: Int = 3
+    val containerVersion: Int = 3,
+    /** Saved receive addresses included in the file; older backups have none. */
+    val receiveAddressCount: Int = 0
 ) {
     /** True only when Core itself read the unpacked wallet; false means the structure alone was checked. */
     val coreChecked: Boolean get() = walletFormat != null
@@ -148,6 +152,7 @@ class WalletBackupVerifier(private val context: Context, private val runtime: Ru
                 walletSha256 = report.walletSha256,
                 labelCount = report.labelCount,
                 walletFormat = report.walletFormat,
+                receiveAddressCount = report.receiveAddressCount,
                 walletEncrypted = report.walletEncrypted,
                 walletName = report.walletName,
                 creationHeight = report.creationHeight,

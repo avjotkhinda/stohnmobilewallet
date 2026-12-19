@@ -672,6 +672,9 @@ fun BackupPage(
                         if (v.labelCount > 0) {
                             Text("${v.labelCount} address-book label${if (v.labelCount == 1) "" else "s"} included", color = DarkMuted, fontSize = 11.sp)
                         }
+                        if (v.receiveAddressCount > 0) {
+                            Text("${v.receiveAddressCount} saved receive address${if (v.receiveAddressCount == 1) "" else "es"} included", color = DarkMuted, fontSize = 11.sp)
+                        }
                         val manifestLine = v.summary
                         if (manifestLine != null) {
                             Text(manifestLine, color = DarkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)

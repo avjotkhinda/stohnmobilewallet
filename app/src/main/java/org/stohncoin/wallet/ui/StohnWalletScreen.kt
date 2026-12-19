@@ -43,6 +43,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.MultiFormatWriter
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.stohncoin.wallet.R
 import org.stohncoin.wallet.core.NodeController
@@ -420,20 +421,28 @@ fun StohnWalletScreen(
             freeSpace = node.freeBytes()
         }
     }
-    // A saved route can reopen Receive after a process restart, when the in-memory list is empty.
+    // The Receive page refreshes while it stays open, including after a saved-route restart.
     LaunchedEffect(route) {
-        if (route == "receive" && receiveAddresses.isEmpty()) {
+        if (route != "receive") return@LaunchedEffect
+        if (receiveAddresses.isEmpty()) {
             busy = true
             val loaded = runCatching { node.receiveAddresses() }
-            loaded.onSuccess { receiveAddresses = it }
-                .onFailure {
-                    Toast.makeText(context, "Unable to create a receiving address: ${it.message}", Toast.LENGTH_LONG).show()
-                    route = "home"
-                }
-            if (loaded.isSuccess) {
-                runCatching { refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi } }
+            if (loaded.isFailure) {
+                Toast.makeText(context, "Unable to create a receiving address: ${loaded.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                route = "home"
+                busy = false
+                return@LaunchedEffect
             }
+            receiveAddresses = loaded.getOrThrow()
+            runCatching { refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi } }
             busy = false
+        }
+        while (true) {
+            delay(RECEIVE_REFRESH_INTERVAL_MILLIS)
+            val status = node.state.value.status
+            if (status != NodeController.Status.READY && status != NodeController.Status.SYNCING) continue
+            runCatching { receiveAddresses = node.receiveAddresses() }
+            runCatching { refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi } }
         }
     }
 
@@ -964,6 +973,8 @@ internal fun WalletHome(
         )
     }
 }
+
+private const val RECEIVE_REFRESH_INTERVAL_MILLIS = 5_000L
 
 /**
  * The toast shown after a restore. Kept as a pure function so the three cases are

@@ -21,7 +21,8 @@ class BackupVerificationTest {
         walletName: String? = null,
         creationHeight: Long? = null,
         appVersion: String? = null,
-        notes: List<String> = emptyList()
+        notes: List<String> = emptyList(),
+        receiveAddressCount: Int = 2
     ) = BackupVerification(
         walletBytes = 4096L,
         walletSha256 = "a".repeat(64),
@@ -31,7 +32,8 @@ class BackupVerificationTest {
         walletName = walletName,
         creationHeight = creationHeight,
         appVersion = appVersion,
-        notes = notes
+        notes = notes,
+        receiveAddressCount = receiveAddressCount
     )
 
     @Test
@@ -93,6 +95,7 @@ class BackupVerificationTest {
         assertTrue(legacy.notes.isEmpty())
         assertNull(legacy.summary)
         assertTrue(legacy.coreChecked)
+        assertEquals(0, legacy.receiveAddressCount)
     }
 
     @Test
@@ -102,6 +105,7 @@ class BackupVerificationTest {
         assertEquals(4096L, report.walletBytes)
         assertEquals("a".repeat(64), report.walletSha256)
         assertEquals(3, report.labelCount)
+        assertEquals(2, report.receiveAddressCount)
         assertEquals(true, report.walletEncrypted)
         assertEquals("stohn-wallet", report.walletName)
         assertEquals(7L, report.creationHeight)

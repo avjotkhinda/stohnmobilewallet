@@ -30,6 +30,7 @@ class BackupVerifierTest {
         wallet: ByteArray,
         manifestHash: String = sha256Hex(wallet),
         labelsJson: String? = null,
+        receiveAddressesJson: String? = null,
         password: String = this.password
     ): File {
         val archive = temporaryFolder.newFile("$name.zip")
@@ -43,6 +44,11 @@ class BackupVerifierTest {
             if (labelsJson != null) {
                 zip.putNextEntry(ZipEntry(BackupContainer.ENTRY_LABELS))
                 zip.write(labelsJson.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+            if (receiveAddressesJson != null) {
+                zip.putNextEntry(ZipEntry(BackupContainer.ENTRY_RECEIVE_ADDRESSES))
+                zip.write(receiveAddressesJson.toByteArray(Charsets.UTF_8))
                 zip.closeEntry()
             }
         }
@@ -65,12 +71,19 @@ class BackupVerifierTest {
         return File(dir, "labels.json").readText()
     }
 
+    private fun receiveAddressesFixture(): String = ReceiveAddressBook.encode(
+        listOf(
+            ReceiveAddressRecord("SaddrAlice", 100L),
+            ReceiveAddressRecord("SaddrBob", 200L)
+        )
+    )
+
     private fun workspace(): File = temporaryFolder.newFolder("workspace-${System.nanoTime()}")
 
     @Test
     fun `a good backup verifies and reports its contents`() {
         val wallet = walletData()
-        val backup = buildBackup("good", wallet, labelsJson = labelsFixture())
+        val backup = buildBackup("good", wallet, labelsJson = labelsFixture(), receiveAddressesJson = receiveAddressesFixture())
         val workspace = workspace()
 
         val report = runBlocking {
@@ -82,6 +95,7 @@ class BackupVerifierTest {
         assertEquals(wallet.size.toLong(), report.walletBytes)
         assertEquals(sha256Hex(wallet), report.walletSha256)
         assertEquals(2, report.labelCount)
+        assertEquals(2, report.receiveAddressCount)
         assertEquals("sqlite", report.walletFormat)
         assertEquals(true, report.walletEncrypted)
         assertTrue("Verification must not leave plaintext behind", workspace.listFiles().isNullOrEmpty())
@@ -96,6 +110,7 @@ class BackupVerifierTest {
 
         assertEquals(sha256Hex(wallet), report.walletSha256)
         assertEquals(0, report.labelCount)
+        assertEquals(0, report.receiveAddressCount)
         assertEquals(null, report.walletFormat)
         assertEquals(null, report.walletEncrypted)
     }
@@ -245,5 +260,20 @@ class BackupVerifierTest {
         }
 
         assertEquals(1, report.labelCount)
+    }
+
+    @Test
+    fun `saved receive addresses without an address are not counted`() {
+        val addresses = """[{"address":"SaddrAlice","createdAtMillis":1},{"address":"","createdAtMillis":2},{"address":"  ","createdAtMillis":3}]
+"""
+        val backup = buildBackup("blank-receive-addresses", walletData(), receiveAddressesJson = addresses)
+
+        val report = runBlocking {
+            BackupVerifier.verify(backup, password.toCharArray(), workspace()) {
+                BackupVerifier.WalletCheck("sqlite", encrypted = true)
+            }
+        }
+
+        assertEquals(1, report.receiveAddressCount)
     }
 }
