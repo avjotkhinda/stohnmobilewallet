@@ -98,6 +98,7 @@
 ./app/src/test/java/org/stohncoin/wallet/core/PendingSendGateTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/PendingSendTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/ReceiveAddressControllerTest.kt
+./app/src/test/java/org/stohncoin/wallet/core/ReceiveAddressRestoreTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/RpcReadinessFailureTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/SeedConnectionSelfTestTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/SyncProgressTest.kt
