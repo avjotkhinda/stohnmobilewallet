@@ -29,16 +29,18 @@ object RuntimeManifest {
     // match the shipped binary is a hard failure, never a quiet swap to another backend.
     const val NATIVE_CORE_SHA256 = ""
     const val NATIVE_WALLET_TOOL_SHA256 = ""
-    // The runtime update path. Version of the pins this APK ships with; a staged manifest must be
-    // strictly newer than this to be applied, so a captured old manifest can never roll pins back.
+    // The runtime update path. Version of the pins this APK ships with; the published manifest is
+    // version 2, and a staged manifest must be strictly newer than both this value and the stored
+    // high-water mark, so a captured old manifest can never roll pins back.
     const val BUILTIN_MANIFEST_VERSION = 1
     // The public half of the release key that signs a runtime manifest (base64 SPKI, EC P-256).
-    // Blank until the project publishes one, which keeps the update path inert: with no key every
-    // staged document is refused, exactly like the blank native pins above.
+    // It is published now, and every fetched or staged document must verify against it. A blank
+    // value would refuse every document instead of accepting one unchecked.
     const val RELEASE_PUBLIC_KEY = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAENoI3lrXq9/VQAT4KtFbqKd+1yaLi0aQ2N1EIuc9syRF0jJ0s/F1hjpQlvzGOL6iFJlOHZR56pkP3V0Q6Z4VUDA=="
-    // Where RuntimeManifestTransport looks for a signed manifest. Blank means no transport happens:
-    // no request is made and the pins stay the ones this APK was built with. Set it together with
-    // RELEASE_PUBLIC_KEY, and only to a plain HTTPS URL: a document that does not verify against
-    // that key is refused, so publishing the address alone changes nothing.
+    // Where RuntimeManifestTransport looks for a signed manifest. It points at the signed v2
+    // document on main, so each app start fetches and verifies it over HTTPS. A newer version is
+    // staged for the next start, and a changed Core or Debian pin makes the installer download and
+    // extract that artifact again. A blank value would disable transport and keep the compiled-in
+    // pins.
     const val MANIFEST_URL = "https://raw.githubusercontent.com/avjotkhinda/stohnmobilewallet/main/runtime/manifest.txt"
 }

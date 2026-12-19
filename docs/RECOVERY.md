@@ -2,89 +2,118 @@
 
 ## Backup container format
 
-The wallet backup is an encrypted container stored at `filesDir/backup/`. Three versions exist.
-Every export writes the current one; the older two still restore.
+The wallet backup is a single encrypted container. The UI does not keep a fixed backup folder:
+**Export Encrypted Backup** opens Android's document picker and writes to the location the user
+chooses, with the suggested name `stohn-wallet-backup.stohnbackup`. The app builds the container in
+its private cache first, copies it to the chosen destination, and deletes the cache copy. A restore
+or Test Backup copies the chosen file into app cache and deletes that copy when the operation ends.
+
+Three versions exist. Every export writes version 3; versions 1 and 2 still restore.
 
 ### Version 1 (`STOHN-BACKUP-1`)
 
 - KDF: PBKDF2-HMAC-SHA256, 600k iterations, 16-byte random salt
-- Symmetric cipher: AES-256-GCM
+- Symmetric cipher: AES-256-GCM, single stream
 - Payload: zip archive containing:
-  - `wallet.dat` (Core output, encrypted)
-  - `labels.json` (address‑book labels, included since M2)
-  - `MANIFEST.sha256` (first line: `app_version wallet_name creation_height checksum`)
+  - `wallet.dat` (Core output, encrypted by the wallet passkey)
+  - `labels.json` (address-book labels, included since M2 when labels exist)
+  - `MANIFEST.sha256` (wallet details and checksum)
 
 ### Version 2 (`STOHN-BACKUP-2`) — readable, no longer written
 
-- KDF: scrypt N=2^15/r=8 (RFC 7914 vectors, 32 MiB per guess), 1 MiB AES‑256‑GCM chunks
-- AAD per chunk: header || chunk-index || chunk-length
-- Terminal chunk authenticates trailing data (truncation‑resistant)
-- Payload structure:
-  - Header: `magic` + `version` (2) + `kdf_id` + `logN` + `r` + `p` + `salt_len` + `salt`
-  - Chunks: `length||ciphertext||tag` (AAD = header||index||length)
-  - `MANIFEST.sha256` (same format as v1)
+- KDF: scrypt N=2^15, r=8, p=1 (RFC 7914 vectors, 32 MiB per guess), 16-byte salt
+- Cipher: AES-256-GCM in 1 MiB chunks
+- Header: `magic` + `version` (2) + `kdf_id` + `logN` + `r` + `p` + `salt_len` + `salt` +
+  `nonce_prefix` + `chunk_size` + `plaintext_length`
+- Chunks: `ciphertext||tag` (16-byte tag), with AAD = header || chunk-index || last-flag ||
+  plaintext length
+- A terminal chunk authenticates the end of the stream, so truncation and trailing data are
+  refused
+- Payload inside the decrypted stream: zip archive with `wallet.dat`, `MANIFEST.sha256`, and
+  `labels.json` when labels exist
 
 ### Version 3 (`STOHN-BACKUP-3`) — current
 
-- Same layout as v2, with two changes: the magic says `-3`, and the KDF cost is scrypt N=2^16/r=8,
-  which costs 64 MiB per guess instead of 32 MiB
+- Same layout as v2, with two changes: the magic says `-3`, and the KDF cost is scrypt N=2^16,
+  r=8, p=1, which costs 64 MiB per guess instead of 32 MiB
 - A v3 file must name the v3 cost; a v2 file must name the v2 cost. A version byte that disagrees
   with the magic is refused
-- The rest is unchanged: 1 MiB AES‑256‑GCM chunks, per-chunk AAD, terminal chunk, `MANIFEST.sha256`
+- Every export writes v3. The manifest records `app_version`, `wallet_name`,
+  `creation_height` and `sha256` of `wallet.dat` as `key=value` lines. Older backups with a bare
+  checksum still restore without wallet details
 
 ### Migrating an older backup
 
-A v2 (or v1) backup restores as it is. To raise it to the v3 cost without changing the passphrase:
+A v2 or v1 backup restores as it is. To raise it to the v3 cost without changing the password:
 
 1. Open **Settings → Backup**, enter the backup password and tap **Test Backup**.
-2. Pick the older file. The result shows its format: v2 (or v1) instead of v3.
+2. Pick the older file. The result shows its format: v2 or v1 instead of v3.
 3. Tap **Save Upgraded Copy** and choose where the new file goes.
 
 The upgrade uses `BackupCrypto.migrateToLatest`: it checks the format with `containerVersion`,
-decrypts to a temporary file and re-encrypts as v3 under the same password. A wrong password leaves
-the new file unwritten, and the file you picked is never changed - delete the old copy yourself once
-the upgraded one is stored. Every new export is already v3, so exporting again also migrates.
+decrypts to a temporary file and re-encrypts as v3 under the same backup password. A wrong password
+leaves the new file unwritten, and the file you picked is never changed - delete the old copy
+yourself once the upgraded one is stored. Every new export is already v3, so exporting again also
+migrates.
 
 ## Creating a backup
 
 ### From the UI
 
 1. Open **Settings → Backup**.
-2. Tap **Export** (or **Create Backup**).
-3. The `BackupReminder` records the timestamp and increments the send counter.
-4. A prompt appears after N days (default 30) or M transactions (default 20).
+2. Enter a **backup password** of at least 8 characters. Use letters and digits only; spaces and
+   symbols are removed by the field. This password is separate from the app-lock PIN and the wallet
+   passkey. It cannot be recovered.
+3. Tap **Export Encrypted Backup** and pick where to save the file. The suggested file name is
+   `stohn-wallet-backup.stohnbackup`.
+4. On success, the app records the backup time and resets the sends-since-backup counter. The
+   `BackupReminder` prompts again after the configured interval (default 30 days or 20 sends).
 
 ### From the command line (dev)
 
-```bash
-# Via the BackupVerifier/KT helper; the exact command depends on the KT API.
-# Typically: invoke the BackupManager which writes to filesDir/backup/
-```
+There is no fixed `filesDir/backup/` directory. The UI uses Android's document picker. For
+development and tests, call `WalletBackupManager` and `WalletBackupVerifier` with temporary files;
+see `WalletBackupManagerTest`, `WalletBackupVerifierTest` and `BackupRestoreRoundTripTest`.
 
 ## Testing a backup before reliance
 
 ### From the UI
 
-1. Open **Settings → Backup**.
-2. Tap **Test Backup** next to the exported container.
-3. `BackupVerifier` decrypts and unpacks into the app cache (never the wallet directory).
-4. If the node is running, `CoreWalletMigration.inspect` opens the wallet via Core itself — "valid" means Core can read it.
-5. Mismatches between the manifest (app version, wallet name, creation height, checksum) and the current app state are displayed; the user must resolve them before the backup is considered trustworthy.
+1. Open **Settings → Backup**, enter the backup password and tap **Test Backup**.
+2. Pick a backup file in the document picker. Any file type can be selected; the app checks the
+   container magic, not the file extension.
+3. `BackupVerifier` decrypts and unpacks into the app cache and verifies the container, archive
+   entries and manifest checksum. It never touches the live wallet directory.
+4. If the node is running, `CoreWalletMigration.inspect` asks Core itself to open the unpacked
+   wallet. "Valid" then means Core can read it.
+5. The result shows the container format, wallet size, checksum, address-label count, and the
+   manifest details (app version, wallet name, creation height). Differences from the current app
+   or active wallet are shown as notes, not as blockers. An older format also offers
+   **Save Upgraded Copy**.
 
 ### From the command line (dev)
 
-```bash
-# The test flow is exercised by the instrumented test
-# BackupRestoreRoundTripTest — it creates a backup, tests it, and asserts validity.
-```
+`BackupRestoreRoundTripTest` creates a backup, verifies it and checks the restored wallet on the
+JVM.
 
 ## Restoring from a backup
 
-1. Place the backup `.zip` (v1) or `.enc` (v2) file in `filesDir/backup/` (or select it via the UI).
-2. The `BackupVerifier` attempts decryption using the user's PIN.
-3. If decryption succeeds, the contents are unpacked into `app cache/` (v1) or restored through the `BackupRestoreManager` (v2).
-4. **Never** restore directly into the wallet directory from untrusted sources — the verified path always uses the cache or the node‑assisted migration.
-5. After restoration, the wallet service restarts with the recovered wallet. The `NodeController` may need to be restarted to pick up the new chain state.
+1. Open **Settings → Backup**, enter the backup password for that file, and tap
+   **Restore from Backup**.
+2. Pick the backup file in the document picker. The app copies it into app cache and verifies it
+   with the backup password. The file extension does not decide the format.
+3. On success, a confirmation dialog shows the wallet details recorded in the manifest and any
+   notes. Nothing is installed until the user taps **Restore**.
+4. The app decrypts into app-private cache, checks the archive entry allowlist and size limits,
+   then imports the wallet through Core's official migration path into
+   `filesDir/fullmode/stohn-data/restored-wallet`. That destination must not exist yet, and the live
+   wallet is not changed unless the import succeeds.
+5. Address-book labels from the backup are merged with existing labels after the import. The backup
+   wins for the same address; labels saved after the backup for other addresses are kept.
+6. The restored wallet is then loaded and becomes the active wallet. If the wallet was installed
+   but Core could not open it, or the labels could not be written, the app reports a finished
+   restore with the missing part named. Retrying is refused because the restored wallet already
+   exists.
 
 ## Recovering from a locked data directory
 
@@ -126,6 +155,12 @@ The recovery writes its outcome as one line in the node diagnostics log (**Setti
 ## Known limitations
 
 - v1 and v2 backups still restore. A v2 file keeps the 32 MiB KDF cost until it is migrated; a v1
-  file lacks the chunked‑AEAD authenticity of `STOHN-BACKUP-2` and later.
-- The PIN is required to both create and verify a backup. If the PIN is forgotten, there is no backdoor — the backup is unrecoverable without the PIN.
-- Restore does NOT require the node to be running; it works offline. If the node IS running, `CoreWalletMigration.inspect` provides an extra validity check.
+  file uses PBKDF2-HMAC-SHA256 (600k iterations) and a single AES-GCM stream.
+- The backup password protects the backup file. It is not the app-lock PIN and not the wallet
+  passkey, and the app never stores it. If the backup password is forgotten, there is no backdoor —
+  the backup is unrecoverable. Clearing or forgetting the PIN does not affect the backup password.
+- The backup password field accepts letters and digits only. The app no longer accepts spaces or
+  symbols in this field.
+- Restore requires the backup password and uses Core's migration path. Test Backup asks Core to
+  open the unpacked wallet only when the local node runtime is running; otherwise it checks the
+  container, archive entries and checksum only.

@@ -45,9 +45,12 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   measured against the monotonic clock, so moving the device clock forward does not retire a record
   early. A retired record is not deleted: the send screen still names its amount and address, says
   the payment may be on its way, and keeps that notice until the user dismisses it.
-- App lock: the PIN is stored only as a salted PBKDF2-HMAC-SHA256 verifier (210k iterations, 16-byte
-  random salt) inside `EncryptedSharedPreferences`; the old unsalted digest is still accepted but is
-  rewritten on the first correct entry. Failed attempts are throttled with an exponential backoff
+- App lock: a new PIN must be exactly six digits, and the PIN fields accept digits only. The PIN is
+  stored only as a salted PBKDF2-HMAC-SHA256 verifier (210k iterations, 16-byte random salt) inside
+  `EncryptedSharedPreferences`; `PinHasher` accepts only this record and refuses the old unsalted
+  digest (no public release stored it). Checking a PIN does not enforce the six-digit length, so a
+  four-digit PIN set by an earlier release still unlocks the app until the user sets a new one.
+  Failed attempts are throttled with an exponential backoff
   after five failures, persisted across restarts, and measured against the monotonic clock as well
   as the wall clock, so winding the device clock forward or backward does not shorten a lockout.
   After a reboot the monotonic clock restarts, so the block is re-served from boot: uptime counts
@@ -74,16 +77,20 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
 - The wallet tool runs as a child process with a 120-second timeout, and both of its output streams
   are drained to the end but kept only up to 1 MiB each. A tool that prints without end is marked
   `[output truncated at …]` instead of growing the heap.
-- Wallet encryption and locking are available through Stohn Core.
+- Wallet passkey and backup password are separate secrets, different from the app-lock PIN. The UI
+  accepts only letters and digits for both, with no spaces or symbols. A new wallet passkey and a
+  backup password must be at least eight characters in the UI. A new wallet passkey must differ
+  from the current one, and a successful passkey change locks the wallet so the old unlocked
+  session cannot spend. The backup password is never stored by the app in any form.
 
 ## Passkeys and passwords in memory
 
 The wallet passkey and the backup password cross the app as a caller-owned `CharArray` and are
 wiped as soon as their one use is over: the send path unlocks Core, sends and re-locks; the backup
 path derives a key and drops the bytes; every UI path fills its array with NULs in a `finally`.
-The scrypt KDF and `PinHasher` encode the characters straight to UTF-8 bytes instead of building a
-`String`, through one shared helper (`Utf8Chars`), so those derivation paths add no further
-immutable copy. This is depth, not protection: the `String` that Compose's text field hands over is
+`PinHasher` passes its `CharArray` to `PBEKeySpec` and clears the spec's copy afterwards. The
+scrypt KDF encodes the characters to UTF-8 bytes through `Utf8Chars` instead of building a
+`String`, then wipes those bytes. Neither derivation path adds an immutable `String` copy. This is depth, not protection: the `String` that Compose's text field hands over is
 still the master copy of a typed passkey or PIN, it cannot be wiped, and it lives as long as the
 field holds it. The helper only stops the derivations from making the count of unwipeable copies
 worse, and keeps the malformed-input rule identical on both paths, so records and backup containers
@@ -124,7 +131,7 @@ repeated operations re-use the caller's mutable array rather than re-reading the
 process that is already compromised, or a memory dump taken before collection, defeats this; it is
 depth in front of a local attacker with code execution, not a guarantee against one.
 
-These controls address specific risks; they do not establish that the app or its build process is secure. In particular, app sandbox protections do not protect wallet files from a compromised or rooted device, and wallet encryption depends on the user choosing and protecting a strong passphrase.
+These controls address specific risks; they do not establish that the app or its build process is secure. In particular, app sandbox protections do not protect wallet files from a compromised or rooted device, and wallet encryption depends on the user choosing and protecting a strong wallet passkey.
 
 ## Lost device, forgotten PIN, wipe policy
 
@@ -133,9 +140,9 @@ reachable over the network is also reachable by an attacker, and the wallet has 
 home to. The supported responses are local:
 
 - **Forgot the PIN:** clear the app's data (Android Settings → Apps → Stohn Wallet → Storage →
-  Clear storage) or uninstall the app, then restore the encrypted backup with the backup
-  passphrase. The PIN protects local access only; it is not a wallet passphrase and it cannot
-  recover funds.
+  Clear storage) or uninstall the app, then restore the encrypted backup with the separate backup
+  password. The PIN protects local access only; it is not a wallet passkey or backup password and
+  it cannot recover funds.
 - **Lost or stolen device:** the throttle allows five free attempts and then caps an attacker at
   one attempt per fifteen minutes, about 96 guesses a day. A six-digit PIN has 1,000,000 values, so
   that rate needs about 14 years to find it on average and about 29 years at worst. The verifier
@@ -156,7 +163,9 @@ wipe-after-N, and adding one would weaken the offline threat model above.
 ## Backup container
 
 Backups are a single self-describing file that never leaves app-private storage except when the user
-shares it deliberately:
+shares it deliberately. An export writes a temporary container in app cache, copies it to the
+location the user chooses in Android's document picker, then deletes the temporary file. A restore
+copies the chosen file into app cache for verification and removes it afterwards:
 
 - The payload is `wallet.dat` plus the address book, and only those. `BackupManifest` walks the
   archive on restore and refuses any entry outside a three-name allowlist, so a crafted container
@@ -173,17 +182,17 @@ shares it deliberately:
   block buffer and each ROMix and Salsa stage as it finishes with them, so a derivation does not
   leave key material for the collector to reclaim.
 - Migration is explicit rather than silent, and it is reachable: `BackupCrypto.containerVersion`
-  reads the format without the passphrase and `needsMigration` says whether a file is older than
-  v3. Test Backup reports the format of the file it just checked, and for an older file it offers
-  **Save Upgraded Copy**, which calls `WalletBackupVerifier.upgrade` → `BackupCrypto.migrateToLatest`:
-  the checked file is re-encrypted under the same passphrase as v3 and written where the user
-  chooses, while the file they picked is left unchanged. A wrong passphrase fails before the new
-  file is touched. Every export the app makes is already v3, so a re-export also upgrades the cost.
+  reads the format without the backup password and `needsMigration` says whether a file is older
+  than v3. Test Backup reports the format of the file it just checked, and for an older file it
+  offers **Save Upgraded Copy**, which calls `WalletBackupVerifier.upgrade` →
+  `BackupCrypto.migrateToLatest`: the checked file is re-encrypted under the same backup password
+  as v3 and written where the user chooses, while the file they picked is left unchanged. A wrong
+  backup password fails before the new file is touched. Every export the app makes is already v3, so a re-export also upgrades the cost.
 - A chunked header names its own KDF parameters, so they are hostile input. Only the profile of the
   container's own version is accepted (v3: N=2^16; v2: N=2^15; r=8, p=1 in both), the magic and the
   version byte must agree, and `Scrypt` refuses any parameter set above a 128 MiB budget before
-  allocating, so a crafted backup cannot choose the work a restore does before the passphrase is
-  checked.
+  allocating, so a crafted backup cannot choose the work a restore does before the backup
+  password is checked.
 - The stream is chunked, each chunk bound to the header and its own index as additional
   authenticated data, and the file ends with an explicit terminal chunk. Truncating or reordering
   a container therefore fails authentication rather than yielding a shorter wallet.
@@ -198,8 +207,9 @@ shares it deliberately:
   ("Wallet restored, but the app could not open it." or "Wallet restored. Your saved address
   labels could not be restored.") rather than that the restore failed.
 
-The backup passphrase is the only thing protecting a written backup. It is never stored, never
-recoverable in-app, and losing it means losing the backup.
+The backup password is the only thing protecting a written backup. It is never stored (not even
+hashed), never recoverable in-app, and losing it means losing the backup. It is separate from the
+wallet passkey and the app-lock PIN.
 
 ## Known gaps
 
@@ -213,11 +223,16 @@ The controls above describe what the source does, not what has been proven. The 
 - No instrumented or device tests, so unlock, send and restore are exercised only by unit tests
   against fakes.
 - The runtime update path (`RuntimeManifestTransport` plus `SignedRuntimeManifest`) is live:
-  `RELEASE_PUBLIC_KEY` is published and `MANIFEST_URL` points at a signed v2 manifest, so a newer
-  document is fetched, verified and staged on first run. The pins in force are still the ones
-  compiled into the APK until that document applies.
-- `RuntimeInstaller` still fetches the Debian rootfs even when the native backend would be chosen,
-  and the bionic `stohncoind` build has not been produced, so PRoot remains the only live path.
+  `RELEASE_PUBLIC_KEY` is published and `MANIFEST_URL` points at the signed v2 manifest
+  (`runtime/manifest.txt`). At app start the app fetches it over HTTPS, verifies its ECDSA P-256
+  signature, refuses downgrades through the built-in version and a stored high-water mark, and
+  stages a newer document for the next start. The manifest can update the Core and Debian
+  URL/SHA-256 pins and pinned peers. A changed Debian pin re-extracts the rootfs. A changed Core
+  archive pin re-downloads and re-extracts Core even when the old binary still matches its own
+  stored digest. Bundled PRoot library pins still come from `RuntimeManifest` in the APK.
+- The bionic `stohncoind` build has not been produced, so the native pins stay blank and PRoot
+  remains the only live path. `RuntimeInstaller` returns early when the native backend is ready and
+  does not download the Debian rootfs in that case.
 - A rooted or compromised device defeats the app lock at runtime; the PIN is a local access
   control, not a defence against a hostile OS.
 - Biometric unlock gates a Keystore-backed AES key via a CryptoObject: the prompt carries a cipher
