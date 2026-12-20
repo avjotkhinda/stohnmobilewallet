@@ -4,7 +4,7 @@
 
 The wallet backup is a single encrypted container. The UI does not keep a fixed backup folder:
 **Export Encrypted Backup** opens Android's document picker and writes to the location the user
-chooses, with the suggested name `stohn-wallet-backup.stohnbackup`. The app builds the container in
+chooses, with the suggested name `stohn-wallet-backup.dat`. The app builds the container in
 its private cache first, copies it to the chosen destination, and deletes the cache copy. A restore
 or Test Backup copies the chosen file into app cache and deletes that copy when the operation ends.
 
@@ -67,7 +67,9 @@ migrates.
    symbols are removed by the field. This password is separate from the app-lock PIN and the wallet
    passkey. It cannot be recovered.
 3. Tap **Export Encrypted Backup** and pick where to save the file. The suggested file name is
-   `stohn-wallet-backup.stohnbackup`.
+   `stohn-wallet-backup.dat`. The backup uses the `.dat` extension because the desktop Stohn wallet
+   accepts `.dat` files only. The app refuses to save a backup whose file name does not end in
+   `.dat`.
 4. On success, the app records the backup time and resets the sends-since-backup counter. The
    `BackupReminder` prompts again after the configured interval (default 30 days or 20 sends).
 
@@ -82,8 +84,8 @@ see `WalletBackupManagerTest`, `WalletBackupVerifierTest` and `BackupRestoreRoun
 ### From the UI
 
 1. Open **Settings → Backup**, enter the backup password and tap **Test Backup**.
-2. Pick a backup file in the document picker. Any file type can be selected; the app checks the
-   container magic, not the file extension.
+2. Pick a `.dat` backup file in the document picker. Only `.dat` file names are accepted; the app
+   refuses any other name. It then checks the container magic, so a damaged file still fails.
 3. `BackupVerifier` decrypts and unpacks into the app cache and verifies the container, archive
    entries and manifest checksum. It never touches the live wallet directory.
 4. If the node is running, `CoreWalletMigration.inspect` asks Core itself to open the unpacked
@@ -102,8 +104,9 @@ JVM.
 
 1. Open **Settings → Backup**, enter the backup password for that file, and tap
    **Restore from Backup**.
-2. Pick the backup file in the document picker. The app copies it into app cache and verifies it
-   with the backup password. The file extension does not decide the format.
+2. Pick a `.dat` backup file in the document picker. Only `.dat` file names are accepted. The app
+   copies the file into app cache and verifies it with the backup password; the container magic
+   decides the format, not the extension.
 3. On success, a confirmation dialog shows the wallet details recorded in the manifest and any
    notes. Nothing is installed until the user taps **Restore**.
 4. The app decrypts into app-private cache, checks the archive entry allowlist and size limits,

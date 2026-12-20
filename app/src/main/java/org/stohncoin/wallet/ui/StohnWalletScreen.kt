@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -152,8 +153,15 @@ fun StohnWalletScreen(
     }
     BackHandler(enabled = route !in rootRoutes) { goBack() }
 
+    fun isAcceptedDat(uri: Uri, message: String): Boolean {
+        if (isDatFileName(documentDisplayName(context, uri))) return true
+        toast(context, message)
+        return false
+    }
+
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        if (!isAcceptedDat(uri, "Choose a .dat wallet file")) return@rememberLauncherForActivityResult
         scope.launch {
             busy = true
             val staged = File(context.cacheDir, "wallet-import-${System.currentTimeMillis()}.dat")
@@ -189,10 +197,11 @@ fun StohnWalletScreen(
         }
     }
 
-    val backupExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+    val backupExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DAT_FILE_MIME)) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        if (!isAcceptedDat(uri, "Save the backup with a .dat file name")) return@rememberLauncherForActivityResult
         scope.launch {
-            val encryptedFile = File(context.cacheDir, "stohn-backup-${System.currentTimeMillis()}.stohnbackup")
+            val encryptedFile = File(context.cacheDir, "stohn-backup-${System.currentTimeMillis()}.dat")
             busy = true
             val passChars = backupPassword.toCharArray()
             try {
@@ -214,8 +223,9 @@ fun StohnWalletScreen(
 
     val backupImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        if (!isAcceptedDat(uri, "Choose a .dat backup file")) return@rememberLauncherForActivityResult
         scope.launch {
-            val staged = File(context.cacheDir, "stohn-backup-import-${System.currentTimeMillis()}.stohnbackup")
+            val staged = File(context.cacheDir, "stohn-backup-import-${System.currentTimeMillis()}.dat")
             val destination = File(context.filesDir, "fullmode/stohn-data/restored-wallet")
             busy = true
             try {
@@ -322,8 +332,9 @@ fun StohnWalletScreen(
 
     val backupVerifyLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        if (!isAcceptedDat(uri, "Choose a .dat backup file")) return@rememberLauncherForActivityResult
         scope.launch {
-            val staged = File(context.cacheDir, "stohn-backup-verify-${System.currentTimeMillis()}.stohnbackup")
+            val staged = File(context.cacheDir, "stohn-backup-verify-${System.currentTimeMillis()}.dat")
             busy = true
             val verifyChars = backupPassword.toCharArray()
             try {
@@ -362,11 +373,12 @@ fun StohnWalletScreen(
 
     // Writes the checked file back out as a current container, at a place the user picks. Only
     // offered when the file really is older, so this never produces a second copy of a v3 backup.
-    val backupUpgradeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+    val backupUpgradeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DAT_FILE_MIME)) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        if (!isAcceptedDat(uri, "Save the backup with a .dat file name")) return@rememberLauncherForActivityResult
         val source = verifySource ?: return@rememberLauncherForActivityResult
         scope.launch {
-            val upgraded = File(context.cacheDir, "stohn-backup-upgraded-${System.currentTimeMillis()}.stohnbackup")
+            val upgraded = File(context.cacheDir, "stohn-backup-upgraded-${System.currentTimeMillis()}.dat")
             busy = true
             val upgradeChars = backupPassword.toCharArray()
             try {
@@ -520,7 +532,7 @@ fun StohnWalletScreen(
                             onBackup = { backupFrom = "home"; route = "backup" },
                             skippedPeer = node.skippedPeer()
                         )
-                        "wallets" -> WalletManagerPage(balance, walletInfo, onImport = { importLauncher.launch(arrayOf("application/octet-stream", "*/*")) }, onSecurity = { route = "security" })
+                        "wallets" -> WalletManagerPage(balance, walletInfo, onImport = { importLauncher.launch(arrayOf(DAT_FILE_MIME)) }, onSecurity = { route = "security" })
                         "activity" -> ActivityPage(
                             state = state,
                             txs = transactions,
@@ -536,7 +548,7 @@ fun StohnWalletScreen(
                             state = state,
                             info = walletInfo,
                             onSecurity = { route = "security" },
-                            onImport = { importLauncher.launch(arrayOf("application/octet-stream", "*/*")) },
+                            onImport = { importLauncher.launch(arrayOf(DAT_FILE_MIME)) },
                             onLock = { scope.launch { runCatching { node.lockWallet() } } },
                             onNode = { route = "node" },
                             onWallets = { route = "wallets" },
@@ -701,10 +713,10 @@ fun StohnWalletScreen(
                                 verifySource?.delete()
                                 verifySource = null
                             },
-                            onExport = { backupExportLauncher.launch("stohn-wallet-backup.stohnbackup") },
-                            onRestore = { backupImportLauncher.launch(arrayOf("application/octet-stream", "*/*")) },
-                            onVerify = { backupVerifyLauncher.launch(arrayOf("application/octet-stream", "*/*")) },
-                            onUpgrade = { backupUpgradeLauncher.launch("stohn-wallet-backup.stohnbackup") }
+                            onExport = { backupExportLauncher.launch("stohn-wallet-backup.dat") },
+                            onRestore = { backupImportLauncher.launch(arrayOf(DAT_FILE_MIME)) },
+                            onVerify = { backupVerifyLauncher.launch(arrayOf(DAT_FILE_MIME)) },
+                            onUpgrade = { backupUpgradeLauncher.launch("stohn-wallet-backup.dat") }
                         )
                     }
                 }

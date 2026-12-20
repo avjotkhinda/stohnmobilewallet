@@ -130,6 +130,7 @@
 ./app/src/test/java/org/stohncoin/wallet/security/Utf8CharsTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/ActivityPageTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/CustomPeerDialogTest.kt
+./app/src/test/java/org/stohncoin/wallet/ui/DatFileNameTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/DiagnosticsSkippedPeerTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/LockScreenTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/ModeDialogCloseTest.kt

@@ -139,5 +139,5 @@ object AppUpdate {
     /** Cache files that are safe to drop: app-generated copies only, never user data. */
     fun isTransientCacheFile(name: String): Boolean =
         (name.startsWith("wallet-import-") && name.endsWith(".dat")) ||
-            (name.startsWith("stohn-backup-") && name.endsWith(".stohnbackup"))
+            (name.startsWith("stohn-backup-") && (name.endsWith(".dat") || name.endsWith(".stohnbackup")))
 }

@@ -4,10 +4,12 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
+import android.provider.OpenableColumns
 import android.content.Intent
 import android.util.Log
 import android.widget.Toast
@@ -507,6 +509,20 @@ object CrashLogCapture {
 
 
 const val MAX_IMPORT_BYTES = 256L * 1024 * 1024
+
+/** MIME type sent to document pickers; Android cannot filter on the `.dat` extension itself. */
+const val DAT_FILE_MIME = "application/octet-stream"
+
+/** True for a file name that ends in `.dat`, ignoring case. */
+fun isDatFileName(name: String?): Boolean =
+    name != null && name.length > 4 && name.endsWith(".dat", ignoreCase = true)
+
+/** Display name of a document URI, or null when the provider does not report one. */
+fun documentDisplayName(context: Context, uri: Uri): String? = runCatching {
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) cursor.getString(0) else null
+    }
+}.getOrNull()
 
 
 /** App-private directory that holds address-book labels. */
