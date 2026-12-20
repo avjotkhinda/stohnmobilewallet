@@ -428,16 +428,64 @@ private fun graceLabel(millis: Long): String = when (millis) {
 }
 
 
+/**
+ * Store and side effects behind [SecurityPage].
+ *
+ * The default seams call [AppAuthManager], the biometric key and a real `Toast`. Tests pass a
+ * fake so the success path of this page runs on the JVM without the Android keystore.
+ */
+class SecuritySettingsSeams(
+    val isAppLockEnabled: () -> Boolean,
+    val isBiometricEnabled: () -> Boolean,
+    val hasPin: () -> Boolean,
+    val lockGraceMillis: () -> Long,
+    val submitPin: (String) -> AppAuthManager.PinVerdict,
+    val setPin: (String) -> Unit,
+    val clearPin: () -> Unit,
+    val setBiometricEnabled: (Boolean) -> Boolean,
+    val setLockGraceMillis: (Long) -> Unit,
+    val deleteBiometricKey: () -> Unit,
+    val toast: (String, Boolean) -> Unit
+)
+
 @Composable
-fun SecurityPage(info: WalletRpc.WalletInfoSnapshot?, onBackup: () -> Unit, onChangePasskey: () -> Unit, onLock: () -> Unit) {
+private fun rememberSecuritySettingsSeams(): SecuritySettingsSeams {
     val context = LocalContext.current
+    return remember(context) {
+        SecuritySettingsSeams(
+            isAppLockEnabled = { AppAuthManager.isAppLockEnabled(context) },
+            isBiometricEnabled = { AppAuthManager.isBiometricEnabled(context) },
+            hasPin = { AppAuthManager.hasPin(context) },
+            lockGraceMillis = { AppAuthManager.lockGraceMillis(context) },
+            submitPin = { AppAuthManager.submitPin(context, it) },
+            setPin = { AppAuthManager.setPin(context, it) },
+            clearPin = { AppAuthManager.clearPin(context) },
+            setBiometricEnabled = { AppAuthManager.setBiometricEnabled(context, it) },
+            setLockGraceMillis = { AppAuthManager.setLockGraceMillis(context, it) },
+            deleteBiometricKey = { BiometricKey.delete() },
+            toast = { message, long ->
+                Toast.makeText(context, message, if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+}
+
+@Composable
+fun SecurityPage(
+    info: WalletRpc.WalletInfoSnapshot?,
+    onBackup: () -> Unit,
+    onChangePasskey: () -> Unit,
+    onLock: () -> Unit,
+    seams: SecuritySettingsSeams = rememberSecuritySettingsSeams()
+) {
     var showPinDialog by remember { mutableStateOf(false) }
-    var appLockEnabled by remember { mutableStateOf(AppAuthManager.isAppLockEnabled(context)) }
-    var biometricEnabled by remember { mutableStateOf(AppAuthManager.isBiometricEnabled(context)) }
-    var hasPin by remember { mutableStateOf(AppAuthManager.hasPin(context)) }
-    var lockGraceMillis by remember { mutableLongStateOf(AppAuthManager.lockGraceMillis(context)) }
+    var appLockEnabled by remember { mutableStateOf(seams.isAppLockEnabled()) }
+    var biometricEnabled by remember { mutableStateOf(seams.isBiometricEnabled()) }
+    var hasPin by remember { mutableStateOf(seams.hasPin()) }
+    var lockGraceMillis by remember { mutableLongStateOf(seams.lockGraceMillis()) }
     var showGraceDialog by remember { mutableStateOf(false) }
     var showBiometricDisableDialog by remember { mutableStateOf(false) }
+    var showBiometricEnableDialog by remember { mutableStateOf(false) }
 
     LazyColumn(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Security", fontSize = 25.sp, fontWeight = FontWeight.Bold); Text("Protect access to your wallet", color = DarkMuted, fontSize = 12.sp) }
@@ -458,11 +506,10 @@ fun SecurityPage(info: WalletRpc.WalletInfoSnapshot?, onBackup: () -> Unit, onCh
                 onClick = {
                     if (biometricEnabled) {
                         showBiometricDisableDialog = true
-                    } else if (AppAuthManager.setBiometricEnabled(context, true)) {
-                        biometricEnabled = true
-                        Toast.makeText(context, "Biometric unlock enabled", Toast.LENGTH_SHORT).show()
+                    } else if (hasPin) {
+                        showBiometricEnableDialog = true
                     } else {
-                        Toast.makeText(context, "Set an app-lock PIN before enabling biometric unlock", Toast.LENGTH_LONG).show()
+                        seams.toast("Set an app-lock PIN before enabling biometric unlock", true)
                     }
                 }
             )
@@ -504,7 +551,7 @@ fun SecurityPage(info: WalletRpc.WalletInfoSnapshot?, onBackup: () -> Unit, onCh
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    AppAuthManager.setLockGraceMillis(context, value)
+                                    seams.setLockGraceMillis(value)
                                     lockGraceMillis = value
                                     showGraceDialog = false
                                 },
@@ -513,7 +560,7 @@ fun SecurityPage(info: WalletRpc.WalletInfoSnapshot?, onBackup: () -> Unit, onCh
                             RadioButton(
                                 selected = lockGraceMillis == value,
                                 onClick = {
-                                    AppAuthManager.setLockGraceMillis(context, value)
+                                    seams.setLockGraceMillis(value)
                                     lockGraceMillis = value
                                     showGraceDialog = false
                                 }
@@ -526,15 +573,30 @@ fun SecurityPage(info: WalletRpc.WalletInfoSnapshot?, onBackup: () -> Unit, onCh
         )
     }
 
+    if (showBiometricEnableDialog) {
+        EnableBiometricDialog(
+            onDismiss = { showBiometricEnableDialog = false },
+            verifyCurrentPin = seams.submitPin,
+            onEnabled = {
+                if (seams.setBiometricEnabled(true)) {
+                    biometricEnabled = true
+                    seams.toast("Biometric unlock enabled", false)
+                } else {
+                    seams.toast("Set an app-lock PIN before enabling biometric unlock", true)
+                }
+            }
+        )
+    }
+
     if (showBiometricDisableDialog) {
         DisableBiometricDialog(
             onDismiss = { showBiometricDisableDialog = false },
-            verifyCurrentPin = { AppAuthManager.submitPin(context, it) },
+            verifyCurrentPin = seams.submitPin,
             onDisabled = {
-                AppAuthManager.setBiometricEnabled(context, false)
-                BiometricKey.delete()
+                seams.setBiometricEnabled(false)
+                seams.deleteBiometricKey()
                 biometricEnabled = false
-                Toast.makeText(context, "Biometric unlock disabled", Toast.LENGTH_SHORT).show()
+                seams.toast("Biometric unlock disabled", false)
             }
         )
     }
@@ -543,21 +605,21 @@ fun SecurityPage(info: WalletRpc.WalletInfoSnapshot?, onBackup: () -> Unit, onCh
         SecurityPinDialog(
             hasPin = hasPin,
             onDismiss = { showPinDialog = false },
-            verifyCurrentPin = { AppAuthManager.submitPin(context, it) },
+            verifyCurrentPin = seams.submitPin,
             onPinSaved = { newPin ->
                 val changing = hasPin
-                AppAuthManager.setPin(context, newPin)
+                seams.setPin(newPin)
                 hasPin = true
                 appLockEnabled = true
-                Toast.makeText(context, if (changing) "PIN changed successfully" else "PIN set successfully", Toast.LENGTH_SHORT).show()
+                seams.toast(if (changing) "PIN changed successfully" else "PIN set successfully", false)
             },
             onLockDisabled = {
-                AppAuthManager.clearPin(context)
-                BiometricKey.delete()
+                seams.clearPin()
+                seams.deleteBiometricKey()
                 hasPin = false
                 appLockEnabled = false
                 biometricEnabled = false
-                Toast.makeText(context, "App lock disabled", Toast.LENGTH_SHORT).show()
+                seams.toast("App lock disabled", false)
             }
         )
     }
@@ -635,12 +697,49 @@ internal fun SecurityPinDialog(
     )
 }
 
+/** Biometric unlock can only be turned on after the current PIN is checked. */
+@Composable
+internal fun EnableBiometricDialog(
+    onDismiss: () -> Unit,
+    verifyCurrentPin: (String) -> AppAuthManager.PinVerdict,
+    onEnabled: () -> Unit
+) {
+    BiometricPinDialog(
+        title = "Enable biometric unlock",
+        message = "Enter your current PIN to turn on biometric unlock.",
+        confirmLabel = "Enable",
+        onDismiss = onDismiss,
+        verifyCurrentPin = verifyCurrentPin,
+        onConfirmed = onEnabled
+    )
+}
+
 /** Biometric unlock can only be turned off after the current PIN is checked. */
 @Composable
 internal fun DisableBiometricDialog(
     onDismiss: () -> Unit,
     verifyCurrentPin: (String) -> AppAuthManager.PinVerdict,
     onDisabled: () -> Unit
+) {
+    BiometricPinDialog(
+        title = "Disable biometric unlock",
+        message = "Enter your current PIN to turn off biometric unlock.",
+        confirmLabel = "Disable",
+        onDismiss = onDismiss,
+        verifyCurrentPin = verifyCurrentPin,
+        onConfirmed = onDisabled
+    )
+}
+
+/** Asks for the current PIN before biometric unlock changes state. */
+@Composable
+private fun BiometricPinDialog(
+    title: String,
+    message: String,
+    confirmLabel: String,
+    onDismiss: () -> Unit,
+    verifyCurrentPin: (String) -> AppAuthManager.PinVerdict,
+    onConfirmed: () -> Unit
 ) {
     var currentPin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -653,17 +752,17 @@ internal fun DisableBiometricDialog(
                     error = message
                     return@Button
                 }
-                onDisabled()
+                onConfirmed()
                 onDismiss()
-            }) { Text("Disable") }
+            }) { Text(confirmLabel) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
         },
-        title = { Text("Disable biometric unlock") },
+        title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Enter your current PIN to turn off biometric unlock.", color = DarkMuted, fontSize = 12.sp)
+                Text(message, color = DarkMuted, fontSize = 12.sp)
                 OutlinedTextField(
                     value = currentPin,
                     onValueChange = { currentPin = filterPinInput(it); error = null },

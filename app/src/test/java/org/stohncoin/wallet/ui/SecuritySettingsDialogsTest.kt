@@ -1,9 +1,11 @@
 package org.stohncoin.wallet.ui
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -19,9 +21,9 @@ import org.stohncoin.wallet.security.AppAuthManager
 /**
  * The Security settings dialogs, rendered without the Android keystore.
  *
- * [SecurityPinDialog] and [DisableBiometricDialog] take the PIN check as a callback, so these
- * tests pin the rule the user sees: changing or disabling the PIN and turning off biometric unlock
- * must all reject a wrong current PIN and accept the right one.
+ * [SecurityPinDialog], [EnableBiometricDialog] and [DisableBiometricDialog] take the PIN check as
+ * a callback, so these tests pin the rule the user sees: changing or disabling the PIN and turning
+ * biometric unlock on or off must all reject a wrong current PIN and accept the right one.
  */
 @RunWith(RobolectricTestRunner::class)
 class SecuritySettingsDialogsTest {
@@ -30,6 +32,46 @@ class SecuritySettingsDialogsTest {
     val compose = createComposeRule()
 
     private val currentPin = "123456"
+
+    /** In-memory seams for [SecurityPage], so its success path runs without the Android keystore. */
+    private class FakeSeams {
+        var pin = ""
+        var hasPin = false
+        var appLock = false
+        var biometric = false
+        var grace = 30_000L
+        val calls = mutableListOf<String>()
+        val toasts = mutableListOf<Pair<String, Boolean>>()
+
+        val seams = SecuritySettingsSeams(
+            isAppLockEnabled = { hasPin && appLock },
+            isBiometricEnabled = { hasPin && biometric },
+            hasPin = { hasPin },
+            lockGraceMillis = { grace },
+            submitPin = { if (it == pin) AppAuthManager.PinVerdict.Success else AppAuthManager.PinVerdict.Incorrect },
+            setPin = { calls += "setPin:$it"; pin = it; hasPin = true; appLock = true },
+            clearPin = { calls += "clearPin"; pin = ""; hasPin = false; appLock = false; biometric = false },
+            setBiometricEnabled = { enabled ->
+                calls += "biometric:$enabled"
+                if (enabled && !hasPin) false else { biometric = enabled; true }
+            },
+            setLockGraceMillis = { grace = it },
+            deleteBiometricKey = { calls += "deleteBiometricKey" },
+            toast = { message, long -> toasts.add(message to long) }
+        )
+    }
+
+    private fun renderPage(fake: FakeSeams) {
+        compose.setContent {
+            SecurityPage(
+                info = null,
+                onBackup = {},
+                onChangePasskey = {},
+                onLock = {},
+                seams = fake.seams
+            )
+        }
+    }
 
     private fun verify(pin: String): AppAuthManager.PinVerdict =
         if (pin == currentPin) AppAuthManager.PinVerdict.Success else AppAuthManager.PinVerdict.Incorrect
@@ -124,6 +166,94 @@ class SecuritySettingsDialogsTest {
 
         assertTrue("the right current PIN must disable app lock", disabled)
         assertTrue("the dialog must close after app lock is disabled", dismissed)
+    }
+
+    @Test
+    fun `SecurityPage saves and changes the PIN and shows the success toast`() {
+        val fake = FakeSeams()
+        renderPage(fake)
+
+        compose.onNodeWithText("App Lock (PIN)").performClick()
+        enter("123456", "Enter PIN (6 digits)")
+        enter("123456", "Confirm PIN")
+        compose.onNodeWithText("Set PIN").performClick()
+
+        assertTrue("the new PIN must be stored", fake.hasPin && fake.appLock && fake.pin == "123456")
+        assertEquals(listOf("setPin:123456"), fake.calls)
+        assertEquals(listOf("PIN set successfully" to false), fake.toasts)
+        compose.onNodeWithText("Enabled · PIN ••••").assertIsDisplayed()
+
+        compose.onNodeWithText("App Lock (PIN)").performClick()
+        enter("123456", "Current PIN")
+        enter("654321", "New PIN (6 digits)")
+        enter("654321", "Confirm PIN")
+        compose.onNodeWithText("Change PIN").performClick()
+
+        assertEquals(listOf("setPin:123456", "setPin:654321"), fake.calls)
+        assertEquals("PIN changed successfully" to false, fake.toasts.last())
+        compose.onNodeWithText("Enabled · PIN ••••").assertIsDisplayed()
+    }
+
+    @Test
+    fun `SecurityPage disables app lock and biometric unlock and shows the success toast`() {
+        val fake = FakeSeams().apply {
+            pin = currentPin
+            hasPin = true
+            appLock = true
+            biometric = true
+        }
+        renderPage(fake)
+        compose.onNodeWithText("Enabled · PIN ••••").assertIsDisplayed()
+        compose.onNodeWithText("Enabled").assertIsDisplayed()
+
+        compose.onNodeWithText("App Lock (PIN)").performClick()
+        enter(currentPin, "Current PIN")
+        compose.onNodeWithText("Disable").performClick()
+
+        assertFalse("app lock must be off after disabling", fake.hasPin || fake.appLock)
+        assertFalse("biometric unlock must be off after disabling app lock", fake.biometric)
+        assertFalse(fake.seams.hasPin() || fake.seams.isAppLockEnabled() || fake.seams.isBiometricEnabled())
+        assertEquals(listOf("clearPin", "deleteBiometricKey"), fake.calls)
+        assertEquals(listOf("App lock disabled" to false), fake.toasts)
+        compose.onAllNodesWithText("Disabled").assertCountEquals(2)
+        compose.onNodeWithText("Enabled · PIN ••••").assertDoesNotExist()
+    }
+
+    @Test
+    fun `enabling biometric unlock fails on a wrong current PIN`() {
+        var enabled = false
+        compose.setContent {
+            EnableBiometricDialog(
+                onDismiss = {},
+                verifyCurrentPin = ::verify,
+                onEnabled = { enabled = true }
+            )
+        }
+
+        enter("000000", "Current PIN")
+        compose.onNodeWithText("Enable").performClick()
+
+        assertFalse("a wrong current PIN must not enable biometric unlock", enabled)
+        compose.onNodeWithText("Incorrect current PIN").assertIsDisplayed()
+    }
+
+    @Test
+    fun `enabling biometric unlock succeeds on the right current PIN`() {
+        var enabled = false
+        var dismissed = false
+        compose.setContent {
+            EnableBiometricDialog(
+                onDismiss = { dismissed = true },
+                verifyCurrentPin = ::verify,
+                onEnabled = { enabled = true }
+            )
+        }
+
+        enter(currentPin, "Current PIN")
+        compose.onNodeWithText("Enable").performClick()
+
+        assertTrue("the right current PIN must enable biometric unlock", enabled)
+        assertTrue("the dialog must close after biometric unlock is turned on", dismissed)
     }
 
     @Test
