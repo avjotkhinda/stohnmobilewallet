@@ -504,8 +504,8 @@ class NodeController private constructor(context: Context) : SendGateway {
             prefs,
             ReceiveAddressBook.key(activeNetwork.name, activeWalletName ?: error("Wallet is still loading"))
         )
-    override suspend fun estimateFee(address: String, amountSatoshis: Long, subtractFeeFromAmount: Boolean, confTarget: Int?, inputs: List<WalletRpc.Utxo>): WalletRpc.FeeEstimate =
-        walletMutex.withLock { walletRpc().estimateFee(address, amountSatoshis, subtractFeeFromAmount, confTarget, inputs) }
+    override suspend fun estimateFee(address: String, amountSatoshis: Long, subtractFeeFromAmount: Boolean, confTarget: Int?, inputs: List<WalletRpc.Utxo>, replaceable: Boolean): WalletRpc.FeeEstimate =
+        walletMutex.withLock { walletRpc().estimateFee(address, amountSatoshis, subtractFeeFromAmount, confTarget, inputs, replaceable) }
 
     /**
      * Unlocks, then signs and broadcasts the exact funded transaction the user confirmed.

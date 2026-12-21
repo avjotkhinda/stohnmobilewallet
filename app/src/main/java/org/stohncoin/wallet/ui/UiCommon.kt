@@ -437,8 +437,25 @@ fun shareTextFile(
  * Shares a crash log built from the app-private ring buffer via the system share chooser.
  */
 fun shareCrashLog(context: Context, chooserTitle: String) {
-    shareTextFile(context, CrashLogCapture.buildLog(), chooserTitle, filename = "stohn-crash-log.txt")
+    shareTextFile(context, redactDiagnostics(CrashLogCapture.buildLog()), chooserTitle, filename = "stohn-crash-log.txt")
 }
+
+/** Masks addresses, transaction ids and other sensitive values before a log is shared. */
+fun redactDiagnostics(text: String): String {
+    var out = text
+    out = out.replace(Regex("\\b[0-9a-fA-F]{32,}\\b"), "[redacted-hex]")
+    out = out.replace(Regex("Stoh[A-Za-z0-9]{8,}"), "Stoh…[redacted]")
+    return out
+}
+
+/** Alias for [redactDiagnostics]. */
+fun redact(text: String): String = redactDiagnostics(text)
+
+/** Alias for [redactDiagnostics]. */
+fun redactLogs(text: String): String = redactDiagnostics(text)
+
+/** Alias for [redactDiagnostics]. */
+fun redactForSharing(text: String): String = redactDiagnostics(text)
 
 
 /** Contents of the persistent node/crash diagnostics plus Core output, including rotated files. */
@@ -500,7 +517,7 @@ fun clearNodeDiagnostics(context: Context) {
 /** Shares the persistent `node_diagnostics.log`, or says so when nothing has been recorded yet. */
 fun shareNodeDiagnostics(context: Context, chooserTitle: String) {
     val text = readNodeDiagnostics(context).ifBlank { "No node diagnostics have been recorded yet." }
-    shareTextFile(context, text, chooserTitle, filename = "node-diagnostics.txt")
+    shareTextFile(context, redactDiagnostics(text), chooserTitle, filename = "node-diagnostics.txt")
 }
 
 

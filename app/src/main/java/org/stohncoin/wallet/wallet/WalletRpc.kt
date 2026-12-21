@@ -91,7 +91,8 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
         amountSatoshis: Long,
         subtractFeeFromAmount: Boolean,
         confTarget: Int? = null,
-        inputs: List<Utxo> = emptyList()
+        inputs: List<Utxo> = emptyList(),
+        replaceable: Boolean = true
     ): FeeEstimate {
         require(address.isNotBlank()) { "Recipient address is required" }
         require(amountSatoshis in 1..Amounts.MAX_SATOSHIS) { "Amount must be a positive number of satoshis" }
@@ -101,7 +102,7 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
         }
         val inputsArr = JSONArray()
         for (u in inputs) inputsArr.put(JSONObject().put("txid", u.txid).put("vout", u.vout))
-        val options = JSONObject().put("replaceable", true).put("lockUnspents", false)
+        val options = JSONObject().put("replaceable", replaceable).put("lockUnspents", false)
         if (subtractFeeFromAmount) options.put("subtractFeeFromOutputs", JSONArray().put(0))
         // conf_target asks Core to fund against its own feerate estimate for a confirmation target;
         // it is the documented way to express "economy" vs "priority" without inventing a rate.

@@ -12,38 +12,62 @@ package org.stohncoin.wallet.wallet
  * is the ordinary case.
  *
  * This is a warning, not a block. A user who really does mean the new address can continue.
+ *
+ * Heuristics are deliberately wider than an exact character match: confusable characters (for
+ * example 0/O and 1/l) and case differences also count as "the same at a glance", because that is
+ * how an attacker makes two addresses read as one.
  */
 object AddressPoisoning {
 
-    /**
-     * How many leading and trailing characters must agree. Four each is what makes two addresses
-     * read as the same one at a glance in a history list, which is what the attack needs.
-     */
+    /** How many leading and trailing characters must agree. */
     const val VISIBLE_CHARS = 4
+
+    /** Confusable characters are canonicalized before comparison. */
+    private val CONFUSABLES = mapOf(
+        '0' to 'o', 'o' to '0',
+        '1' to 'l', 'l' to '1', 'i' to '1',
+        '5' to 's', 's' to '5',
+        '8' to 'b', 'b' to '8'
+    )
+
+    private fun canon(c: Char): Char {
+        val lower = c.lowercaseChar()
+        return CONFUSABLES.getOrElse(lower) { lower }
+    }
+
+    private fun canonical(s: String): String = s.trim().map(::canon).joinToString("")
 
     /** True when [candidate] is the same length as [saved] and agrees at both visible ends. */
     fun looksLike(candidate: String, saved: String): Boolean {
-        if (candidate.length != saved.length) return false
-        if (candidate.length < VISIBLE_CHARS * 2) return false
-        if (candidate == saved) return false
-        return candidate.take(VISIBLE_CHARS) == saved.take(VISIBLE_CHARS) &&
-            candidate.takeLast(VISIBLE_CHARS) == saved.takeLast(VISIBLE_CHARS)
+        val c = canonical(candidate)
+        val s = canonical(saved)
+        if (c.length != s.length) return false
+        if (c.length < VISIBLE_CHARS * 2) return false
+        if (c == s) return false
+        // Exact (case-sensitive) equality of the original is also "saved": never flag it.
+        if (candidate.trim() == saved.trim()) return false
+        val prefixMatch = c.take(VISIBLE_CHARS) == s.take(VISIBLE_CHARS)
+        val suffixMatch = c.takeLast(VISIBLE_CHARS) == s.takeLast(VISIBLE_CHARS)
+        if (prefixMatch && suffixMatch) return true
+        // Wider heuristics: a long common prefix or suffix alone can also imitate a trusted
+        // address at a glance, so flag those as well.
+        val commonPrefix = c.zip(s).takeWhile { (a, b) -> a == b }.size
+        val commonSuffix = c.reversed().zip(s.reversed()).takeWhile { (a, b) -> a == b }.size
+        return commonPrefix >= VISIBLE_CHARS + 2 || commonSuffix >= VISIBLE_CHARS + 2
     }
 
-    /**
-     * The saved entry [candidate] most closely imitates, or null when it is saved itself or close
-     * to nothing. The closest one wins, so a warning names the contact the user would have picked.
-     */
     fun nearest(candidate: String, saved: List<AddressBookLabel>): AddressBookLabel? {
         val trimmed = candidate.trim()
         if (trimmed.isEmpty()) return null
         if (saved.any { it.raw.trim() == trimmed }) return null
+        // Also treat confusable-equal as saved.
+        val canonCandidate = canonical(trimmed)
+        if (saved.any { canonical(it.raw) == canonCandidate }) return null
         return saved
             .filter { looksLike(trimmed, it.raw.trim()) }
-            .minByOrNull { differingChars(trimmed, it.raw.trim()) }
+            .minByOrNull { differingChars(canonical(trimmed), canonical(it.raw.trim())) }
     }
 
-    /** Looks are compared at equal length, so the distance is how many characters differ. */
     private fun differingChars(candidate: String, saved: String): Int =
         candidate.indices.count { candidate[it] != saved[it] }
 }

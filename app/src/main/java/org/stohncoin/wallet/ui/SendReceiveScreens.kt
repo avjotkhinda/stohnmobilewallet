@@ -403,7 +403,7 @@ fun SendPage(
                     if (amount == null || amount <= 0L || address.isBlank()) return@OutlinedButton
                     scope.launch {
                         onBusy(true)
-                        runCatching { estimate = node.estimateFee(address, amount, subtractFee, confTarget, selectedInputs) }
+                        runCatching { estimate = node.estimateFee(address, amount, subtractFee, confTarget, selectedInputs, org.stohncoin.wallet.core.SendSettings.isRbfEnabled(context)) }
                             .onFailure { toast(context, "Fee estimate failed: ${it.message}") }
                         onBusy(false)
                     }
@@ -506,7 +506,7 @@ fun SendPage(
                     DetailRow("Network fee", estimate?.let { Amounts.formatFixed(it.feeSatoshis) + " STOHN" } ?: "Estimated above")
                     DetailRow("Wallet total", estimate?.let { Amounts.formatFixed(it.totalSatoshis) + " STOHN" } ?: "—")
                     DetailRow("Fee target", FeePreset.of(feePreset).name)
-                    DetailRow("Replaceable", "Yes (RBF): an unconfirmed payment can be replaced with a higher fee")
+                    DetailRow("Replaceable", if (org.stohncoin.wallet.core.SendSettings.isRbfEnabled(context)) "Yes (RBF): an unconfirmed payment can be replaced with a higher fee" else "No (RBF off): the payment cannot be replaced")
                     if (highFee) {
                         Text(
                             "This network fee is unusually high compared with the amount sent.",

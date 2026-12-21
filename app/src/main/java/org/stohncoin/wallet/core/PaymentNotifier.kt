@@ -27,6 +27,8 @@ import kotlin.math.abs
  * as new notifications.
  */
 object PaymentNotifier {
+    @Volatile
+    private var appContext: Context? = null
     const val CHANNEL_ID = "stohn_payments"
     const val EXTRA_OPEN_TXID = "org.stohncoin.wallet.OPEN_TXID"
     internal const val PREFS = "stohn_payment_notifications"
@@ -35,6 +37,7 @@ object PaymentNotifier {
     internal const val KEY_CONFIRMED = "confirmed_txids"
     internal const val KEY_BASELINE_PREFIX = "baseline_"
     internal const val KEY_CONFIRMED_BASELINE_PREFIX = "confirmed_baseline_"
+    internal const val KEY_PRIVACY = "privacy_hide_details"
     private const val MAX_SEEN = 1000
 
     data class Notice(
@@ -53,15 +56,32 @@ object PaymentNotifier {
     )
 
     /** True unless the user turned payment notifications off in Settings. */
-    fun isEnabled(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, true)
+    fun isEnabled(context: Context): Boolean {
+        appContext = context.applicationContext
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, true)
+    }
 
     /** Saves the Settings switch and prepares the channel when notifications are turned on. */
     fun setEnabled(context: Context, enabled: Boolean) {
-        val appContext = context.applicationContext
-        appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val ac = context.applicationContext
+        appContext = ac
+        ac.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit(commit = true) { putBoolean(KEY_ENABLED, enabled) }
-        if (enabled) ensureChannel(appContext)
+        if (enabled) ensureChannel(ac)
+    }
+
+    /** True unless the user asked to hide amounts and addresses in notification text. */
+    fun isPrivacyEnabled(context: Context): Boolean {
+        appContext = context.applicationContext
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_PRIVACY, false)
+    }
+
+    /** Saves the privacy switch. */
+    fun setPrivacyEnabled(context: Context, enabled: Boolean) {
+        val ac = context.applicationContext
+        appContext = ac
+        ac.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit(commit = true) { putBoolean(KEY_PRIVACY, enabled) }
     }
 
     /** True when Android allows this app to show payment notifications and the channel is not blocked. */
@@ -93,10 +113,12 @@ object PaymentNotifier {
     /** Announces a payment Core accepted, and marks its transaction as already seen. */
     fun notifySent(context: Context, txid: String, amountSatoshis: Long, address: String) {
         val appContext = context.applicationContext
+        this.appContext = appContext
+        val hide = isPrivacyEnabled(appContext)
         val notice = Notice(
             txid = txid,
-            title = "✅ Sent: ${Amounts.format(amountSatoshis)} STOHN",
-            body = "To ${shortAddress(address)}"
+            title = if (hide) "✅ Sent payment" else "✅ Sent: ${Amounts.format(amountSatoshis)} STOHN",
+            body = if (hide) "To a recipient" else "To ${shortAddress(address)}"
         )
         markSeen(appContext, txid)
         post(appContext, notice)
@@ -109,6 +131,7 @@ object PaymentNotifier {
      */
     fun observe(context: Context, transactions: List<WalletRpc.WalletTransaction>, scopeKey: String) {
         val appContext = context.applicationContext
+        this.appContext = appContext
         val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val seen = prefs.getStringSet(KEY_SEEN, emptySet())?.toSet() ?: emptySet()
         val confirmed = prefs.getStringSet(KEY_CONFIRMED, emptySet())?.toSet() ?: emptySet()
@@ -116,7 +139,8 @@ object PaymentNotifier {
         val confirmedBaselineKey = KEY_CONFIRMED_BASELINE_PREFIX + scopeKey
         val baselineReady = prefs.getBoolean(baselineKey, false)
         val confirmedBaselineReady = prefs.getBoolean(confirmedBaselineKey, false)
-        val plan = plan(transactions, seen, baselineReady, confirmed, confirmedBaselineReady)
+        val hideDetails = isPrivacyEnabled(appContext)
+        val plan = plan(transactions, seen, baselineReady, confirmed, confirmedBaselineReady, hideDetails)
         prefs.edit(commit = true) {
             putStringSet(KEY_SEEN, plan.seen)
             putStringSet(KEY_CONFIRMED, plan.confirmed)
@@ -131,8 +155,10 @@ object PaymentNotifier {
         seen: Set<String>,
         baselineReady: Boolean,
         confirmed: Set<String> = emptySet(),
-        confirmedBaselineReady: Boolean = true
+        confirmedBaselineReady: Boolean = true,
+        hideDetails: Boolean = false
     ): Plan {
+        val effectiveHide = hideDetails || (appContext?.let { isPrivacyEnabled(it) } == true)
         val nextSeen = LinkedHashSet(seen)
         val nextConfirmed = LinkedHashSet(confirmed)
         if (!baselineReady) {
@@ -152,14 +178,14 @@ object PaymentNotifier {
                 if (isNew) {
                     // A new payment already confirmed gets its initial notice; it must not also
                     // produce a separate confirmation notice in the same scan.
-                    noticeFor(tx)?.let(notices::add)
+                    noticeFor(tx, effectiveHide)?.let(notices::add)
                     nextSeen += tx.txid
                     if (tx.confirmations >= 1) nextConfirmed += tx.txid
                 } else if (tx.confirmations >= 1 && tx.txid !in nextConfirmed) {
                     // Existing installs have confirmed history from before this feature. Seed it
                     // silently on the first scan instead of notifying about old payments.
                     if (confirmedBaselineReady) {
-                        confirmedNoticeFor(tx)?.let(notices::add)
+                        confirmedNoticeFor(tx, effectiveHide)?.let(notices::add)
                     }
                     nextConfirmed += tx.txid
                 }
@@ -167,38 +193,40 @@ object PaymentNotifier {
         return Plan(notices, trim(nextSeen), true, trim(nextConfirmed), true)
     }
 
-    internal fun noticeFor(tx: WalletRpc.WalletTransaction): Notice? {
+    internal fun noticeFor(tx: WalletRpc.WalletTransaction, hideDetails: Boolean = false): Notice? {
         if (tx.txid.isBlank()) return null
+        val hide = hideDetails || (appContext?.let { isPrivacyEnabled(it) } == true)
         return when (tx.category.lowercase()) {
             "receive" -> Notice(
                 txid = tx.txid,
-                title = "💰 Received: ${Amounts.format(abs(tx.amountSatoshis))} STOHN",
-                body = "From ${shortAddress(tx.address)}"
+                title = if (hide) "💰 Payment received" else "💰 Received: ${Amounts.format(abs(tx.amountSatoshis))} STOHN",
+                body = if (hide) "From a sender" else "From ${shortAddress(tx.address)}"
             )
             "send" -> Notice(
                 txid = tx.txid,
-                title = "✅ Sent: ${Amounts.format(abs(tx.amountSatoshis))} STOHN",
-                body = "To ${shortAddress(tx.address)}"
+                title = if (hide) "✅ Payment sent" else "✅ Sent: ${Amounts.format(abs(tx.amountSatoshis))} STOHN",
+                body = if (hide) "To a recipient" else "To ${shortAddress(tx.address)}"
             )
             else -> null
         }
     }
 
-    internal fun confirmedNoticeFor(tx: WalletRpc.WalletTransaction): Notice? {
+    internal fun confirmedNoticeFor(tx: WalletRpc.WalletTransaction, hideDetails: Boolean = false): Notice? {
         if (tx.txid.isBlank() || tx.confirmations < 1) return null
         val count = tx.confirmations
         val label = if (count == 1) "1 confirmation" else "$count confirmations"
+        val hide = hideDetails || (appContext?.let { isPrivacyEnabled(it) } == true)
         return when (tx.category.lowercase()) {
             "receive" -> Notice(
                 txid = tx.txid,
-                title = "✅ Confirmed: ${Amounts.format(abs(tx.amountSatoshis))} STOHN received",
-                body = "From ${shortAddress(tx.address)} · $label",
+                title = if (hide) "✅ Payment confirmed" else "✅ Confirmed: ${Amounts.format(abs(tx.amountSatoshis))} STOHN received",
+                body = if (hide) "Received · $label" else "From ${shortAddress(tx.address)} · $label",
                 idSuffix = ":confirmed"
             )
             "send" -> Notice(
                 txid = tx.txid,
-                title = "✅ Confirmed: ${Amounts.format(abs(tx.amountSatoshis))} STOHN sent",
-                body = "To ${shortAddress(tx.address)} · $label",
+                title = if (hide) "✅ Payment confirmed" else "✅ Confirmed: ${Amounts.format(abs(tx.amountSatoshis))} STOHN sent",
+                body = if (hide) "Sent · $label" else "To ${shortAddress(tx.address)} · $label",
                 idSuffix = ":confirmed"
             )
             else -> null

@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import org.stohncoin.wallet.core.NodeController
 import org.stohncoin.wallet.core.PaymentNotifier
+import org.stohncoin.wallet.core.SendSettings
 import org.stohncoin.wallet.core.SendGateway
 import org.stohncoin.wallet.core.SeedConnectionSelfTest
 import org.stohncoin.wallet.runtime.RuntimeBackend
@@ -204,6 +205,8 @@ fun SettingsPage(
 ) {
     val context = LocalContext.current
     var paymentNotificationsEnabled by remember { mutableStateOf(PaymentNotifier.isEnabled(context)) }
+    var notificationPrivacy by remember { mutableStateOf(PaymentNotifier.isPrivacyEnabled(context)) }
+    var rbfEnabled by remember { mutableStateOf(SendSettings.isRbfEnabled(context)) }
     var notificationPermissionOn by remember { mutableStateOf(PaymentNotifier.notificationsAvailable(context)) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -277,6 +280,30 @@ fun SettingsPage(
         // being started without the peer right now may name it. A stopped node is skipping nothing,
         // and the value left from the last run would otherwise read as news about a node that is down.
         item { SettingCard("Node Status", "${state.status} · ${state.peers} peers", Icons.Default.Dns, onNode, warning = if (state.isRunning) skippedPeer else null) }
+        item {
+            SettingToggleCard(
+                title = "Hide amounts in notifications",
+                subtitle = if (notificationPrivacy) "On · Amounts and addresses are hidden" else "Off · Full payment details shown",
+                icon = Icons.Default.Lock,
+                checked = notificationPrivacy,
+                onCheckedChange = { enabled ->
+                    PaymentNotifier.setPrivacyEnabled(context, enabled)
+                    notificationPrivacy = enabled
+                }
+            )
+        }
+        item {
+            SettingToggleCard(
+                title = "Replaceable transactions (RBF)",
+                subtitle = if (rbfEnabled) "On · Unconfirmed payments can be replaced" else "Off · Payments are final once broadcast",
+                icon = Icons.Default.SwapHoriz,
+                checked = rbfEnabled,
+                onCheckedChange = { enabled ->
+                    SendSettings.setRbfEnabled(context, enabled)
+                    rbfEnabled = enabled
+                }
+            )
+        }
         item { SettingCard("Wallet", if (info?.encrypted == true) "Encrypted wallet · Manage keys" else "Manage wallet and keys", Icons.Default.AccountBalanceWallet, onWallets) }
         item { SettingCard("Address Book", "Saved names for people you pay", Icons.Default.Person, onAddressBook) }
         item { SettingCard("Coins", "View unspent outputs (coin control)", Icons.Default.Payments, onCoins) }

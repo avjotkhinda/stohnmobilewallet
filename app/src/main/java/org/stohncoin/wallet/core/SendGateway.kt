@@ -15,7 +15,8 @@ interface SendGateway {
         amountSatoshis: Long,
         subtractFeeFromAmount: Boolean,
         confTarget: Int? = null,
-        inputs: List<WalletRpc.Utxo> = emptyList()
+        inputs: List<WalletRpc.Utxo> = emptyList(),
+        replaceable: Boolean = true
     ): WalletRpc.FeeEstimate
 
     /** Signs and broadcasts the exact funded transaction [estimate] quoted. */
