@@ -63,9 +63,9 @@ migrates.
 ### From the UI
 
 1. Open **Settings → Backup**.
-2. Enter a **backup password** of at least 8 characters. Use letters and digits only; spaces and
-   symbols are removed by the field. This password is separate from the app-lock PIN and the wallet
-   passkey. It cannot be recovered.
+2. Enter a **backup password** of at least 10 characters. Letters, digits, spaces and symbols are
+   allowed. A long random passphrase is stronger; the field warns about short or simple passwords.
+   This password is separate from the app-lock PIN and the wallet passkey. It cannot be recovered.
 3. Tap **Export Encrypted Backup** and pick where to save the file. The suggested file name is
    `stohn-wallet-backup.dat`. The backup uses the `.dat` extension because the desktop Stohn wallet
    accepts `.dat` files only. The app refuses to save a backup whose file name does not end in
@@ -168,8 +168,8 @@ The recovery writes its outcome as one line in the node diagnostics log (**Setti
 - The backup password protects the backup file. It is not the app-lock PIN and not the wallet
   passkey, and the app never stores it. If the backup password is forgotten, there is no backdoor —
   the backup is unrecoverable. Clearing or forgetting the PIN does not affect the backup password.
-- The backup password field accepts letters and digits only. The app no longer accepts spaces or
-  symbols in this field.
+- The backup password field accepts letters, digits, spaces and symbols. Control characters are
+  removed. Passwords shorter than 10 characters are not accepted in the UI.
 - Restore requires the backup password and uses Core's migration path. Test Backup asks Core to
   open the unpacked wallet only when the local node runtime is running; otherwise it checks the
   container, archive entries and checksum only.

@@ -41,8 +41,17 @@ class CoreConfigTest {
     fun sharedSettingsStayAboveTheSections() {
         val shared = config.substringBefore("[main]").lines().map { it.trim() }
 
-        listOf("server=1", "daemon=0", "listen=1", "discover=1", "rpcallowip=127.0.0.1")
+        listOf("server=1", "daemon=0", "listen=0", "discover=1", "rpcallowip=127.0.0.1")
             .forEach { setting -> assertTrue("$setting must stay shared", setting in shared) }
+    }
+
+    @Test
+    fun inboundListeningIsOffByDefaultAndCanBeEnabled() {
+        assertTrue("outbound-only is the default", config.contains("listen=0"))
+        assertTrue(
+            "the opt-in setting must switch inbound listening on",
+            RuntimeBackend.coreConfig(inboundListen = true).contains("listen=1")
+        )
     }
 
     @Test

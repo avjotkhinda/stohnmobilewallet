@@ -109,9 +109,40 @@ val DarkScheme = darkColorScheme(
 internal fun filterPinInput(raw: String, maxLength: Int = AppAuthManager.MAX_PIN_LENGTH): String =
     raw.filter { it.isDigit() }.take(maxLength)
 
-/** Keeps only letters and digits for passkeys and backup passwords. */
+/**
+ * Keeps printable characters, including spaces and symbols, for passkeys and backup passwords.
+ * Control characters are dropped and the length is capped so a paste cannot grow without bound.
+ */
+internal const val MAX_PASSWORD_LENGTH = 256
 internal fun filterPasswordInput(raw: String): String =
-    raw.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
+    raw.filter { !it.isISOControl() }.take(MAX_PASSWORD_LENGTH)
+
+/** Minimum length accepted for a new backup password in the UI. */
+internal const val MIN_BACKUP_PASSWORD_LENGTH = 10
+
+/**
+ * A strength hint for a backup password, or null when it looks strong enough. Length and a mix
+ * of character kinds are checked; this warns, it does not block.
+ */
+internal fun backupPasswordWarning(password: String): String? {
+    if (password.length < MIN_BACKUP_PASSWORD_LENGTH) {
+        return "Use at least $MIN_BACKUP_PASSWORD_LENGTH characters."
+    }
+    val kinds = listOf(
+        password.any { it.isLowerCase() },
+        password.any { it.isUpperCase() },
+        password.any { it.isDigit() },
+        password.any { !it.isLetterOrDigit() }
+    ).count { it }
+    if (password.length < 16 || kinds < 3) {
+        return "Weak password: use a longer random passphrase with mixed letters, digits and symbols."
+    }
+    return null
+}
+
+/** True when a backup password meets the UI minimum. */
+internal fun isValidBackupPassword(password: String): Boolean =
+    password.length >= MIN_BACKUP_PASSWORD_LENGTH
 
 /** True when a new PIN has the right length, matches its confirmation and uses digits only. */
 internal fun isValidPinSetup(pin: String, confirmPin: String): Boolean =

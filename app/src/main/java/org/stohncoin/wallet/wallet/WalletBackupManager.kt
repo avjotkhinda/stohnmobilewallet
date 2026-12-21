@@ -120,8 +120,14 @@ class WalletBackupManager internal constructor(
         val dir = File(filesDir, "addressbook")
         val key = addressBookKey() ?: return@runCatching false
         // Keep labels saved after the backup was taken; the backup wins for the same address.
+        // An unreadable existing book is left alone: merging into an empty stand-in would replace
+        // the unreadable file with only the backup's labels.
         val merged = LinkedHashMap<String, AddressBookLabel>()
-        AddressBook.load(dir, key).labels.forEach { merged[it.raw] = it }
+        when (val state = AddressBook.loadState(dir, key)) {
+            is AddressBookLoadState.Loaded -> state.book.labels.forEach { merged[it.raw] = it }
+            AddressBookLoadState.Empty -> Unit
+            else -> return@runCatching false
+        }
         usable.forEach { merged[it.raw] = it }
         AddressBook.save(dir, merged.values.toList(), key)
         true
@@ -142,29 +148,34 @@ class WalletBackupManager internal constructor(
         require(destination.canonicalFile.parentFile?.exists() == true) {
             "Backup destination directory does not exist"
         }
-        val plaintext = File.createTempFile("stohn-backup-", ".snapshot", cacheDir)
-        // Decrypt the address book into a temporary plaintext file so an encrypted book is
-        // packaged as JSON rather than as ciphertext.
-        val labelsDir = File(filesDir, "addressbook")
-        val labelsKey = addressBookKey()
-        val labelsBook = AddressBook.load(labelsDir, labelsKey)
-        val plainLabelsDir = if (labelsBook.labels.isNotEmpty()) {
-            val d = File(cacheDir, "stohn-labels-${System.currentTimeMillis()}")
-            d.mkdirs()
-            // Explicit plaintext staging: the directory is app-private cache and the file is
-            // packaged into the encrypted container immediately, then removed with the directory.
-            AddressBook.save(d, labelsBook.labels, key = null, plaintextOk = true)
-            d
-        } else null
-        val savedReceiveAddresses = receiveAddresses()
-        val plainReceiveDir = if (savedReceiveAddresses.isNotEmpty()) {
-            val d = File(cacheDir, "stohn-receive-${System.currentTimeMillis()}")
-            d.mkdirs()
-            File(d, BackupContainer.ENTRY_RECEIVE_ADDRESSES)
-                .writeText(ReceiveAddressBook.encode(savedReceiveAddresses))
-            d
-        } else null
+        // All plaintext staging happens in one dedicated cache directory inside one try/finally,
+        // so a failure at any step removes every file this backup wrote.
+        val staging = File(cacheDir, "stohn-backup-staging-${java.util.UUID.randomUUID()}")
         try {
+            check(staging.mkdirs()) { "Unable to create backup staging directory" }
+            val plaintext = File(staging, "backup.snapshot")
+            // Decrypt the address book into a temporary plaintext file so an encrypted book is
+            // packaged as JSON rather than as ciphertext. If an existing book cannot be read,
+            // refuse the backup instead of silently leaving contact labels out of it.
+            val labelsDir = File(filesDir, "addressbook")
+            val labelsKey = addressBookKey()
+            val labelsBook = when (val state = AddressBook.loadState(labelsDir, labelsKey)) {
+                is AddressBookLoadState.Loaded -> state.book
+                AddressBookLoadState.Empty -> AddressBook(emptyList())
+                else -> error("Address-book labels could not be read; refusing to create an incomplete backup")
+            }
+            val plainLabels = if (labelsBook.labels.isNotEmpty()) {
+                // Explicit plaintext staging: the directory is app-private cache and the file is
+                // packaged into the encrypted container immediately, then removed with the directory.
+                AddressBook.save(staging, labelsBook.labels, key = null, plaintextOk = true)
+                File(staging, "labels.json")
+            } else null
+            val savedReceiveAddresses = receiveAddresses()
+            val plainReceive = if (savedReceiveAddresses.isNotEmpty()) {
+                File(staging, BackupContainer.ENTRY_RECEIVE_ADDRESSES).apply {
+                    writeText(ReceiveAddressBook.encode(savedReceiveAddresses))
+                }
+            } else null
             // Keep the temporary plaintext inside app-private cache and delete it immediately.
             // The writer lives next to the reader in BackupContainer so the two cannot drift, and
             // the manifest and the address-book labels ride along in the same archive.
@@ -178,15 +189,13 @@ class WalletBackupManager internal constructor(
                     creationHeight = creationHeight,
                     walletSha256 = sha256(snapshot)
                 ),
-                labels = plainLabelsDir?.let { File(it, "labels.json") },
-                receiveAddresses = plainReceiveDir?.let { File(it, BackupContainer.ENTRY_RECEIVE_ADDRESSES) }
+                labels = plainLabels,
+                receiveAddresses = plainReceive
             )
             BackupCrypto.encrypt(plaintext, destination, password)
             return BackupResult(destination, sha256(destination))
         } finally {
-            plaintext.delete()
-            plainLabelsDir?.deleteRecursively()
-            plainReceiveDir?.deleteRecursively()
+            staging.deleteRecursively()
             password.fill('\u0000')
         }
     }

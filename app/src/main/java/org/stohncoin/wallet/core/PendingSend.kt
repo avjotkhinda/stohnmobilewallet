@@ -130,15 +130,9 @@ class PendingSendStore(
      * send gate.
      */
     fun live(): List<PendingSend> {
-        val stored = all()
-        if (stored.isEmpty()) return stored
-        val nowWall = clock()
-        val nowElapsed = elapsedClock()
-        val live = PendingSendExpiry.keepUnexpired(stored, nowWall, nowElapsed)
-        if (live.size == stored.size) return live
-        retire(stored.filter { PendingSendExpiry.isExpired(it, nowWall, nowElapsed) })
-        keep(live)
-        return live
+        // An unresolved payment stays blocking until Core reports its exact transaction or the
+        // user resolves it by hand. Time alone never proves that a payment failed.
+        return all()
     }
 
     /** Moves records into the retired list, newest last and never twice. */

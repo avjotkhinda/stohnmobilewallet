@@ -232,6 +232,53 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
         }
     }
 
+    /** Finds one wallet transaction by exact txid, or null when Core does not know it. An RPC
+     * failure other than a definite "not found" is thrown, so a node that cannot answer never
+     * looks like a payment that does not exist. */
+    suspend fun transaction(txid: String): WalletTransaction? {
+        val result = try {
+            runtime.rpcCall("gettransaction", JSONArray().put(txid).put(true), walletName)
+        } catch (t: CoreRpcException) {
+            val text = t.message?.lowercase().orEmpty()
+            if (text.contains("invalid or non-wallet transaction") || text.contains("no such transaction") ||
+                text.contains("not found")
+            ) return null
+            throw t
+        }
+        val foundTxid = result.optString("txid", "")
+        if (foundTxid.isBlank()) return null
+        val details = result.optJSONArray("details")
+        var category = if (result.optDouble("amount", 0.0) < 0.0) "send" else "receive"
+        var address = result.optString("address", "")
+        var amount = result.optDouble("amount", 0.0)
+        if (details != null) {
+            for (i in 0 until details.length()) {
+                val entry = details.optJSONObject(i) ?: continue
+                val entryCategory = entry.optString("category")
+                if (entryCategory.isNotBlank()) category = entryCategory
+                if (entry.optString("address").isNotBlank()) address = entry.optString("address")
+                if (entry.has("amount")) amount = entry.optDouble("amount", amount)
+                if (category == "send") break
+            }
+        }
+        return WalletTransaction(
+            txid = foundTxid,
+            category = category,
+            amountSatoshis = Amounts.fromJsonCoin(amount),
+            feeSatoshis = Amounts.fromJsonCoin(result.optDouble("fee", 0.0)),
+            confirmations = result.optInt("confirmations", 0),
+            address = address,
+            time = result.optLong("timereceived", result.optLong("time", 0L)),
+            replaceable = parseReplaceable(result.optString("bip125-replaceable", ""))
+        )
+    }
+
+    internal fun parseReplaceable(raw: String): Boolean? = when (raw.trim().lowercase()) {
+        "yes" -> true
+        "no" -> false
+        else -> null
+    }
+
     suspend fun transactions(count: Int = 25): List<WalletTransaction> {
         val result = runtime.rpcArray("listtransactions", JSONArray().put("*").put(count).put(0).put(true), walletName)
         return buildList {
@@ -243,7 +290,8 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
                     feeSatoshis = Amounts.fromJsonCoin(item.optDouble("fee", 0.0)),
                     confirmations = item.optInt("confirmations", 0),
                     address = item.optString("address", ""),
-                    time = item.optLong("timereceived", item.optLong("time", 0L))
+                    time = item.optLong("timereceived", item.optLong("time", 0L)),
+                    replaceable = parseReplaceable(item.optString("bip125-replaceable", ""))
                 ).takeIf { it.txid.isNotBlank() }?.let(::add)
             }
         }
@@ -355,6 +403,8 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
         val feeSatoshis: Long,
         val confirmations: Int,
         val address: String,
-        val time: Long
+        val time: Long,
+        /** True when Core says the transaction can be replaced (RBF); null when not reported. */
+        val replaceable: Boolean? = null
     )
 }

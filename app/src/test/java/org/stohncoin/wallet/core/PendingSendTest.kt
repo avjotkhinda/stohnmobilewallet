@@ -89,21 +89,17 @@ class PendingSendTest {
     }
 
     @Test
-    fun `reading the live list retires an expired record once`() {
-        // The window is applied in exactly one place: PendingSendStore.live(). With an injected
-        // clock, every caller that needs the live list gets the same answer, and the expired
-        // record moves to the retired list instead of being dropped outright.
+    fun `reading the live list never retires a record by time alone`() {
+        // An unresolved payment stays blocking until Core reports its exact transaction or the
+        // user resolves it. A silent wallet is not proof that the payment failed.
         val clockStore = PendingSendStore(prefs, { now })
-        val expired = intent(at = now - PendingSendExpiry.WINDOW_MILLIS)
+        val old = intent(at = now - PendingSendExpiry.WINDOW_MILLIS * 5)
         val fresh = intent(amount = 2_000L, at = now)
-        clockStore.record(expired)
+        clockStore.record(old)
         clockStore.record(fresh)
 
-        assertEquals(listOf(fresh), clockStore.live())
-        assertEquals(listOf(expired), clockStore.retired())
-        // A second read does not retire the same record twice.
-        assertEquals(listOf(fresh), clockStore.live())
-        assertEquals(listOf(expired), clockStore.retired())
+        assertEquals(listOf(old, fresh), clockStore.live())
+        assertEquals(emptyList<PendingSend>(), clockStore.retired())
 
         clockStore.dismissRetired()
         assertEquals(emptyList<PendingSend>(), clockStore.retired())

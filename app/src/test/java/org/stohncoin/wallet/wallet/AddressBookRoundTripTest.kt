@@ -89,4 +89,51 @@ class AddressBookRoundTripTest {
         }
         assertTrue("should reject blank label", failed)
     }
+
+    @Test
+    fun loadStateTellsAnUnreadableBookApartFromAnEmptyOne() {
+        val dir = File(temporaryFolder.root, "states")
+        assertTrue(AddressBook.loadState(dir) is AddressBookLoadState.Empty)
+
+        AddressBook.save(dir, listOf(AddressBookLabel("Saddr1", "Alice")), addressBookKey)
+        assertTrue(AddressBook.loadState(dir, addressBookKey) is AddressBookLoadState.Loaded)
+        assertTrue(
+            "an encrypted book without its key must not read as empty",
+            AddressBook.loadState(dir, null) is AddressBookLoadState.KeystoreUnavailable
+        )
+        val otherKey = javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        assertTrue(
+            "a wrong key must report a decryption failure",
+            AddressBook.loadState(dir, otherKey) is AddressBookLoadState.DecryptionFailed
+        )
+
+        val corruptDir = File(temporaryFolder.root, "corrupt")
+        corruptDir.mkdirs()
+        File(corruptDir, "labels.json").writeText("{not a valid book")
+        assertTrue(AddressBook.loadState(corruptDir, null) is AddressBookLoadState.Corrupted)
+    }
+
+    @Test
+    fun saveRefusesToReplaceAnUnreadableEncryptedBook() {
+        val dir = File(temporaryFolder.root, "unreadable")
+        AddressBook.save(dir, listOf(AddressBookLabel("SaddrKeep", "Keep")), addressBookKey)
+        val book = File(dir, "labels.json")
+        val before = book.readBytes().toList()
+        val otherKey = javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+
+        var failed = false
+        try {
+            AddressBook.save(dir, listOf(AddressBookLabel("SaddrNew", "New")), otherKey)
+        } catch (e: IllegalStateException) {
+            failed = e.message.orEmpty().contains("unreadable")
+        }
+
+        assertTrue("a normal save must not replace an unreadable encrypted book", failed)
+        assertEquals("the unreadable file must stay as it was", before, book.readBytes().toList())
+    }
+
+    companion object {
+        private val addressBookKey: javax.crypto.SecretKey =
+            javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    }
 }

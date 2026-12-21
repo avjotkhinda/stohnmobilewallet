@@ -40,11 +40,11 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   asks the wallet once more, and clears only that record, and only when the node answers; a check
   that fails leaves every record and the warning in place. It
   survives a restart, so closing the screen cannot turn a payment that may exist into a payment
-  the user has forgotten. A record the wallet never lists is retired 24 hours after the attempt,
-  so one unknown payment cannot block sending forever; the screen states that window. The wait is
-  measured against the monotonic clock, so moving the device clock forward does not retire a record
-  early. A retired record is not deleted: the send screen still names its amount and address, says
-  the payment may be on its way, and keeps that notice until the user dismisses it.
+  the user has forgotten. A record is cleared only when Core reports its exact transaction (looked
+  up by txid, not limited to the latest 25 history entries) or when the user resolves it after
+  checking Transactions. Time alone never retires a record: a silent wallet is not proof that a
+  payment failed. Records retired by older builds are still named on the send screen until the
+  user dismisses them.
 - App lock: a new PIN must be exactly six digits, and the PIN fields accept digits only. The PIN is
   stored only as a salted PBKDF2-HMAC-SHA256 verifier (210k iterations, 16-byte random salt) inside
   `EncryptedSharedPreferences`; `PinHasher` accepts only this record and refuses the old unsalted
@@ -64,8 +64,16 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   double to a fifteen-minute cap; `docs/APP_LOCK_DEVICE_MATRIX.md` is the plan for raising them.
   Biometric unlock cannot be enabled unless a PIN backs it (clearing the PIN clears biometric too).
 - The lock gates cold start and every return from background after a configurable grace period
-  (immediately / 30 seconds by default / 2 minutes), so a pocketed phone re-locks while a short trip
-  into the biometric prompt, scanner or file picker does not bounce the user back to the lock.
+  (immediately / 30 seconds by default / 2 minutes), measured with the monotonic `elapsedRealtime`
+  clock, so moving the wall clock cannot shorten the grace. A reboot resets that clock, so a stored
+  timestamp larger than the current clock locks the app instead of granting grace. The grace keeps
+  a short trip into the biometric prompt, scanner or file picker from bouncing the user back to the
+  lock.
+- New wallets are created without a passkey. The app shows a blocking warning that the app-lock PIN
+  does not encrypt the wallet database, and requires either setting a wallet passkey or an explicit
+  acknowledgement before sending. The acknowledgement is stored per network and wallet.
+- Inbound P2P listening is off by default (`listen=0`, outbound-only). Node Status can turn it on
+  and explains that inbound peers may reach the phone and learn its network address.
   `FLAG_SECURE` is set on the activity, and the node-service notification is `VISIBILITY_SECRET`
   with a coarse public version, so neither wallet content nor node state leaks into screenshots,
   the recents thumbnail or the lock-screen shade.
@@ -78,10 +86,11 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   are drained to the end but kept only up to 1 MiB each. A tool that prints without end is marked
   `[output truncated at …]` instead of growing the heap.
 - Wallet passkey and backup password are separate secrets, different from the app-lock PIN. The UI
-  accepts only letters and digits for both, with no spaces or symbols. A new wallet passkey and a
-  backup password must be at least eight characters in the UI. A new wallet passkey must differ
-  from the current one, and a successful passkey change locks the wallet so the old unlocked
-  session cannot spend. The backup password is never stored by the app in any form.
+  accepts letters, digits, spaces and symbols (control characters are removed). A new wallet
+  passkey must be at least eight characters and a backup password at least ten in the UI, with a
+  strength warning for short or simple passwords. A new wallet passkey must differ from the current
+  one, and a successful passkey change locks the wallet so the old unlocked session cannot spend.
+  The backup password is never stored by the app in any form.
 
 ## Passkeys and passwords in memory
 
@@ -200,12 +209,24 @@ copies the chosen file into app cache for verification and removes it afterwards
   interrupted backup cannot replace a good one with a partial file.
 - `scripts/verify-restore-path.sh` runs in CI and fails if the restore path stops matching the
   migration script, so the two cannot drift apart silently.
+- The address book reports explicit load states: Loaded, Empty, KeystoreUnavailable, Corrupted and
+  DecryptionFailed. A normal save refuses to replace an unreadable encrypted book, and the send and
+  address-book screens say when saved-contact checks are unavailable instead of showing an empty
+  book. A backup refuses to run when an existing encrypted book cannot be read, so labels are not
+  silently left out.
 - A restore that imports the wallet but cannot open it in Core is reported as a finished restore,
   not as a failure: the wallet file is already on disk, so retrying the restore would be refused
   and the user would be told a restore failed when it did not. The same rule applies when the
   address-book labels cannot be re-applied. In both cases the user is told what is missing
   ("Wallet restored, but the app could not open it." or "Wallet restored. Your saved address
   labels could not be restored.") rather than that the restore failed.
+
+- The send confirmation shows the full recipient address, says whether it exactly matches a saved
+  contact, warns when it does not match any saved contact, states whether the payment is
+  replaceable (RBF), and requires a second acknowledgement when the fee is above 10 percent of the
+  amount. Transaction details also show the RBF status.
+- All plaintext backup staging happens in one dedicated cache directory inside one `try/finally`,
+  which is deleted on success and on failure.
 
 The backup password is the only thing protecting a written backup. It is never stored (not even
 hashed), never recoverable in-app, and losing it means losing the backup. It is separate from the

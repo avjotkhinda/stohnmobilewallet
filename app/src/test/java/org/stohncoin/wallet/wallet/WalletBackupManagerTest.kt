@@ -603,6 +603,27 @@ class WalletBackupManagerTest {
         maybeDelete(huge)
     }
 
+    @Test
+    fun `a backup refuses to run when an existing encrypted address book cannot be read`() {
+        val files = filesDir()
+        val cache = cacheDir()
+        AddressBook.save(File(files, "addressbook"), listOf(AddressBookLabel("SaddrKeep", "Keep")), addressBookKey)
+        val destination = File(temporaryFolder.root, "no-labels.stohnbackup")
+        val manager = WalletBackupManager(
+            cache,
+            files,
+            FakeRuntime(temporaryFolder.root),
+            { emptyList() },
+            { _, _ -> true }
+        ) { null }
+
+        expectFailure("Address-book labels could not be read") {
+            manager.packageMigrationSnapshot(snapshot(), destination, password.toCharArray(), "stohn-wallet", 1L)
+        }
+        assertFalse("a refused backup must not leave a file", destination.exists())
+        assertTrue("a refused backup must not leave plaintext in cache", cache.listFiles().isNullOrEmpty())
+    }
+
     // ---- helpers -------------------------------------------------------------------------
 
     private fun maybeDelete(file: File) {

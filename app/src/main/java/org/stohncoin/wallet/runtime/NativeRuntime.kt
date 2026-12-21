@@ -28,7 +28,8 @@ class NativeRuntime(
     private val pins: RuntimePins,
     private val network: RuntimeBackend.Network = RuntimeBackend.Network.MAINNET,
     private val testnetPeer: String? = null,
-    private val pinnedPeers: List<String> = pins.peersFor(network)
+    private val pinnedPeers: List<String> = pins.peersFor(network),
+    private val allowInboundPeers: Boolean = false
 ) : RuntimeBackend {
     private val nativeDir = File(context.applicationInfo.nativeLibraryDir)
     private val core = File(nativeDir, NativeLaunch.CORE_LIB)
@@ -52,7 +53,7 @@ class NativeRuntime(
         NativeLaunch.requireReady(core, walletTool, pins.nativeCoreSha256, pins.nativeWalletToolSha256)
         dataDir.mkdirs()
         // The config is app-managed, so rewrite it each start to pick up network fixes.
-        conf.writeText(RuntimeBackend.coreConfig())
+        conf.writeText(RuntimeBackend.coreConfig(allowInboundPeers))
         // RPC listens on a fresh random loopback port for every start so another app on the
         // device cannot pre-bind a fixed, publicly known port.
         rpcPort = RuntimeBackend.reserveRpcPort()

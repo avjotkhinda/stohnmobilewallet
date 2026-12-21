@@ -79,7 +79,9 @@ data class NodeStatusTarget(
      * Core dials them, resolved by the wallet for [network] — the other chain's pins never show
      * here, and a pin staged after the run started does not claim to be part of it.
      */
-    val pinnedPeers: List<String> = emptyList()
+    val pinnedPeers: List<String> = emptyList(),
+    /** True when Core accepts inbound P2P connections; false is outbound-only. */
+    val allowInboundPeers: Boolean = false
 ) {
     /** The peer Core would dial on [network]; the other network's saved value never applies. */
     val activePeer: String? get() = if (network == RuntimeBackend.Network.TESTNET) testnetPeer else mainnetPeer
@@ -100,6 +102,7 @@ class NodeStatusActions(
     val onTestnetPeer: (String?) -> Unit = {},
     val onMainnetPeer: (String?) -> Unit = {},
     val onDiagnostics: () -> Unit = {},
+    val onAllowInboundPeers: (Boolean) -> Unit = {},
     val loadPeers: suspend () -> List<WalletRpc.PeerInfo> = { emptyList() }
 )
 
@@ -264,6 +267,20 @@ fun NodeStatusPage(
                 TextButton(onClick = { dialogs.openPeer(activeCustomPeer) }) {
                     Text(if (ignoredPeer != null) "Fix custom peer" else "Set custom peer", color = Electric)
                 }
+                // Inbound listening is off by default. Turning it on lets other peers connect
+                // to this phone and learn its network address.
+                NodeFact("Inbound peers", if (target.allowInboundPeers) "On · other peers can connect to this phone" else "Off · outbound only")
+                TextButton(onClick = { actions.onAllowInboundPeers(!target.allowInboundPeers) }) {
+                    Text(
+                        if (target.allowInboundPeers) "Turn off inbound peers (outbound only)" else "Allow inbound peers",
+                        color = Electric
+                    )
+                }
+                Text(
+                    "Outbound-only keeps the local node from accepting inbound connections. Turning inbound peers on can make this phone reachable from other peers and reveals its network address.",
+                    color = DarkMuted,
+                    fontSize = 10.sp
+                )
                 ignoredPeer?.let { ignored ->
                     // Starting without it is silent otherwise: 0 peers would look like a bug.
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

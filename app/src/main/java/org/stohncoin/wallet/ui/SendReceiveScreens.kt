@@ -54,6 +54,7 @@ import org.stohncoin.wallet.core.PendingSendStateCorruptException
 import org.stohncoin.wallet.core.PendingSendUnresolvedException
 import org.stohncoin.wallet.core.SendGateway
 import org.stohncoin.wallet.wallet.AddressBook
+import org.stohncoin.wallet.wallet.AddressBookLoadState
 import org.stohncoin.wallet.wallet.AddressBookLabel
 import org.stohncoin.wallet.wallet.AddressPoisoning
 import org.stohncoin.wallet.wallet.Amounts
@@ -83,7 +84,9 @@ fun SendPage(
     // The screen that lists payments. The warning tells the user to check it, so it needs a way
     // there from this screen.
     onTransactions: () -> Unit = {},
-    selectedInputs: List<WalletRpc.Utxo> = emptyList()
+    selectedInputs: List<WalletRpc.Utxo> = emptyList(),
+    // False until the user has accepted that an unencrypted wallet is not protected by the app PIN.
+    walletEncryptionAcknowledged: Boolean = true
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -97,13 +100,21 @@ fun SendPage(
     // nothing, so the warning below only fires when there is something to say.
     var lookalike by remember { mutableStateOf<AddressBookLabel?>(null) }
     var showLookalike by remember { mutableStateOf(false) }
+    // All saved names, kept so the confirmation can say whether the address exactly matches one.
+    var savedBook by remember { mutableStateOf<AddressBook?>(null) }
+    // Non-null when saved labels exist but could not be read: the checks below are then
+    // unavailable, and the screen must say so instead of looking like an empty address book.
+    var addressBookIssue by remember { mutableStateOf<String?>(null) }
     // The label field always follows the address being paid to, so a saved name shows up as soon
     // as the recipient is entered or scanned.
     LaunchedEffect(address) {
         val trimmed = address.trim()
-        val book = withContext(Dispatchers.IO) {
-            runCatching { AddressBook.load(addressBookDir, addressBookKey) }.getOrNull()
+        val state = withContext(Dispatchers.IO) {
+            runCatching { AddressBook.loadState(addressBookDir, addressBookKey) }.getOrNull()
         }
+        val book = (state as? AddressBookLoadState.Loaded)?.book
+        addressBookIssue = addressBookStateProblem(state)
+        savedBook = book
         label = book?.labelFor(trimmed) ?: ""
         lookalike = book?.let { AddressPoisoning.nearest(trimmed, it.labels) }
     }
@@ -158,6 +169,13 @@ fun SendPage(
                 }
             }
         }
+        if (addressBookIssue != null) item {
+            Text(
+                addressBookIssue!!,
+                color = Color(0xFFE9B455),
+                fontSize = 11.sp
+            )
+        }
         if (corrupt) {
             item {
                 Card(
@@ -207,7 +225,7 @@ fun SendPage(
                             )
                         }
                         Text(
-                            "Core never confirmed this payment, and the ${PendingSendExpiry.WINDOW_HOURS} hours to wait have passed. It may still be on its way, so check Transactions before you send again: a second send could pay twice.",
+                            "Core never confirmed this payment. It may still be on its way, so check Transactions before you send again: a second send could pay twice.",
                             color = DarkMuted,
                             fontSize = 10.sp
                         )
@@ -253,7 +271,7 @@ fun SendPage(
                             fontSize = 10.sp
                         )
                         Text(
-                            "This record clears itself ${PendingSendExpiry.WINDOW_HOURS} hours after the attempt if the wallet still does not list the payment.",
+                            "This record stays until the wallet reports the exact transaction or you resolve it. Time alone does not prove the payment failed.",
                             color = DarkMuted,
                             fontSize = 10.sp
                         )
@@ -358,6 +376,15 @@ fun SendPage(
                 Text("Subtract fee from amount", color = DarkMuted, fontSize = 12.sp)
             }
         }
+        if (info?.encrypted == false && !walletEncryptionAcknowledged) item {
+            Text(
+                "This wallet is not encrypted with a passkey. The app-lock PIN does not protect the wallet file. Set a wallet passkey in Security before you send.",
+                color = Danger,
+                fontSize = 11.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
         if (info?.encrypted == true) item {
             OutlinedTextField(
                 passphrase, { passphrase = filterPasswordInput(it) }, Modifier.fillMaxWidth(), label = { Text("Wallet passkey") },
@@ -394,7 +421,7 @@ fun SendPage(
                     // be reached without the user seeing which saved contact it copies.
                     if (lookalike != null) showLookalike = true else showConfirm = true
                 },
-                enabled = !busy && pending.isEmpty() && !corrupt && estimate != null && address.isNotBlank() && (Amounts.parse(amountText) ?: 0L) > 0L && (info?.encrypted != true || passphrase.isNotEmpty()),
+                enabled = !busy && pending.isEmpty() && !corrupt && estimate != null && address.isNotBlank() && (Amounts.parse(amountText) ?: 0L) > 0L && (info?.encrypted != true || passphrase.isNotEmpty()) && (info?.encrypted == true || walletEncryptionAcknowledged),
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 shape = RoundedCornerShape(16.dp)
             ) { Text("Review & Send", fontWeight = FontWeight.Bold) }
@@ -452,24 +479,48 @@ fun SendPage(
 
     if (showConfirm) {
         val confirmAmount = Amounts.parse(amountText) ?: 0L
+        val trimmedRecipient = address.trim()
+        val savedContact = savedBook?.labels?.firstOrNull { it.raw.trim() == trimmedRecipient }
+        val hasSavedContacts = !savedBook?.labels.isNullOrEmpty()
+        val highFee = estimate?.let { isHighFee(it.feeSatoshis, it.recipientSatoshis) } == true
+        var highFeeAck by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showConfirm = false; passphrase = "" },
             title = { Text("Confirm transaction", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("RECIPIENT", color = DarkMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    Text(address, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    // Full destination address, never shortened, so the sender can check all of it.
+                    Text(trimmedRecipient, fontSize = 12.sp)
+                    if (savedContact != null) {
+                        Text("Matches saved contact: ${savedContact.label}", fontSize = 11.sp, color = Success, fontWeight = FontWeight.SemiBold)
+                    } else if (hasSavedContacts) {
+                        Text("This address is not in your saved contacts. Compare the whole address.", fontSize = 11.sp, color = Danger, fontWeight = FontWeight.SemiBold)
+                    }
                     if (label.isNotBlank()) Text(label, fontSize = 12.sp, color = Electric, fontWeight = FontWeight.SemiBold)
                     HorizontalDivider(color = Color(0xFF1D2F3E))
                     DetailRow("Amount", Amounts.formatFixed(confirmAmount) + " STOHN")
                     DetailRow("Network fee", estimate?.let { Amounts.formatFixed(it.feeSatoshis) + " STOHN" } ?: "Estimated above")
                     DetailRow("Wallet total", estimate?.let { Amounts.formatFixed(it.totalSatoshis) + " STOHN" } ?: "—")
                     DetailRow("Fee target", FeePreset.of(feePreset).name)
-                    Text("Check the first and last characters of the recipient address. Transactions cannot be reversed.", color = DarkMuted, fontSize = 10.sp)
+                    DetailRow("Replaceable", "Yes (RBF): an unconfirmed payment can be replaced with a higher fee")
+                    if (highFee) {
+                        Text(
+                            "This network fee is unusually high compared with the amount sent.",
+                            color = Danger,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = highFeeAck, onCheckedChange = { highFeeAck = it }, colors = CheckboxDefaults.colors(checkedColor = Blue))
+                            Text("I understand this fee is unusually high", color = Danger, fontSize = 11.sp)
+                        }
+                    }
+                    Text("Check the whole recipient address. Transactions cannot be reversed.", color = DarkMuted, fontSize = 10.sp)
                 }
             },
             confirmButton = {
-                Button(onClick = {
+                Button(enabled = !highFee || highFeeAck, onClick = {
                     // The quote the dialog showed is the transaction that gets signed: it is
                     // never rebuilt from the fields, so its fee and recipient cannot drift.
                     val confirmed = estimate ?: return@Button
@@ -653,7 +704,9 @@ fun AddressBookPage(onSend: (String) -> Unit) {
     val addressBookDir = remember { File(context.filesDir, "addressbook") }
     val addressBookKey = remember { AddressBookKey.get() }
     var query by rememberSaveable { mutableStateOf("") }
-    var entries by remember { mutableStateOf(AddressBook.load(addressBookDir, addressBookKey).labels) }
+    val initialBook = remember { AddressBook.loadState(addressBookDir, addressBookKey) }
+    var entries by remember { mutableStateOf((initialBook as? AddressBookLoadState.Loaded)?.book?.labels ?: emptyList()) }
+    var bookProblem by remember { mutableStateOf(addressBookStateProblem(initialBook)) }
     var draftAddress by rememberSaveable { mutableStateOf("") }
     var draftLabel by rememberSaveable { mutableStateOf("") }
     var editingRaw by rememberSaveable { mutableStateOf("") }
@@ -664,7 +717,9 @@ fun AddressBookPage(onSend: (String) -> Unit) {
         scope.launch {
             val saved = withContext(Dispatchers.IO) { runCatching { AddressBook.save(addressBookDir, next, addressBookKey) } }
             saved.onFailure { toast(context, "Could not save the address book", short = true) }
-            entries = withContext(Dispatchers.IO) { runCatching { AddressBook.load(addressBookDir, addressBookKey).labels }.getOrElse { emptyList() } }
+            val state = withContext(Dispatchers.IO) { runCatching { AddressBook.loadState(addressBookDir, addressBookKey) }.getOrNull() }
+            bookProblem = addressBookStateProblem(state)
+            entries = (state as? AddressBookLoadState.Loaded)?.book?.labels ?: entries
         }
     }
 
@@ -689,6 +744,16 @@ fun AddressBookPage(onSend: (String) -> Unit) {
                 if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, "Clear search", tint = DarkMuted) }
             }
         )
+        bookProblem?.let { problem ->
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF2A2410)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Electric),
+                modifier = Modifier.padding(top = 8.dp)
+            ) {
+                Text(problem, Modifier.padding(12.dp), color = Color(0xFFE9B455), fontSize = 11.sp)
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
             Text("${visible.size} saved", color = DarkMuted, fontSize = 11.sp, modifier = Modifier.weight(1f))
             TextButton(onClick = { editingRaw = ""; draftAddress = ""; draftLabel = ""; showEditor = true }) {
@@ -811,6 +876,23 @@ private fun AddressBookRow(entry: AddressBookLabel, onSend: () -> Unit, onRename
     }
 }
 
+
+/** Explains why saved labels are unavailable, or null when they loaded or none exist. */
+internal fun addressBookStateProblem(state: AddressBookLoadState?): String? = when (state) {
+    AddressBookLoadState.KeystoreUnavailable ->
+        "Saved address labels could not be read because the device key is unavailable. Saved-contact checks are off, and the existing book is not overwritten."
+    AddressBookLoadState.Corrupted ->
+        "Saved address labels are damaged and could not be read. Saved-contact checks are off, and the damaged book is not overwritten."
+    AddressBookLoadState.DecryptionFailed ->
+        "Saved address labels could not be decrypted. Saved-contact checks are off, and the existing book is not overwritten."
+    else -> null
+}
+
+/** Fee above this percent of the amount counts as unusually high and needs a second acknowledgement. */
+internal const val HIGH_FEE_PERCENT = 10L
+
+internal fun isHighFee(feeSatoshis: Long, recipientSatoshis: Long): Boolean =
+    feeSatoshis > 0L && recipientSatoshis > 0L && feeSatoshis * 100L > recipientSatoshis * HIGH_FEE_PERCENT
 
 /** Saves the label typed on the send screen; clearing the field removes the saved entry. */
 private fun persistLabel(dir: File, address: String, label: String, key: javax.crypto.SecretKey? = null) {

@@ -92,10 +92,11 @@ class LockGateTest {
     }
 
     @Test
-    fun backwardClockSkewDoesNotUnlock() {
-        // System clock moved backwards while backgrounded: treat it as "just left", never as expired.
-        assertFalse(
-            "clock skew must not open the gate",
+    fun aRebootResetsTheMonotonicClockAndRelocks() {
+        // The grace uses elapsedRealtime, which resets on reboot. A stored value larger than the
+        // current one means the process cannot measure the absence, so it locks instead.
+        assertTrue(
+            "a reset monotonic clock must lock, not grant grace",
             LockGate.mustRelockOnStart(
                 appLockEnabled = true,
                 backgroundedAtMillis = now + 60_000L,

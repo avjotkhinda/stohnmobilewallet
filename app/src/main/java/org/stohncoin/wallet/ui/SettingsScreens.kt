@@ -805,17 +805,20 @@ fun BackupPage(
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrect = false, capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None),
                         shape = RoundedCornerShape(14.dp)
                     )
-                    Text("Use letters and digits only. This password is separate from your wallet passkey. Keep it safe; it cannot be recovered.", color = DarkMuted, fontSize = 10.sp)
+                    Text("Use at least $MIN_BACKUP_PASSWORD_LENGTH characters. Spaces and symbols are allowed. A long random passphrase is stronger. This password is separate from your wallet passkey. Keep it safe; it cannot be recovered.", color = DarkMuted, fontSize = 10.sp)
+                    backupPasswordWarning(password)?.let { warning ->
+                        Text(warning, color = Color(0xFFE9B455), fontSize = 10.sp)
+                    }
                 }
             }
         }
         item {
-            Button(onClick = onExport, enabled = password.length >= 8, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(15.dp)) {
+            Button(onClick = onExport, enabled = isValidBackupPassword(password), modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(15.dp)) {
                 Icon(Icons.Default.FileDownload, null); Spacer(Modifier.width(8.dp)); Text("Export Encrypted Backup")
             }
         }
         item {
-            OutlinedButton(onClick = onRestore, enabled = password.length >= 8, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(15.dp)) {
+            OutlinedButton(onClick = onRestore, enabled = isValidBackupPassword(password), modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(15.dp)) {
                 Icon(Icons.Default.Restore, null); Spacer(Modifier.width(8.dp)); Text("Restore from Backup")
             }
         }
@@ -823,7 +826,7 @@ fun BackupPage(
             Text("Last successful backup \u00b7 $lastBackupSummary", color = DarkMuted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 4.dp))
         }
         item {
-            OutlinedButton(onClick = onVerify, enabled = password.length >= 8, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(15.dp)) {
+            OutlinedButton(onClick = onVerify, enabled = isValidBackupPassword(password), modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(15.dp)) {
                 Icon(Icons.Default.FactCheck, null); Spacer(Modifier.width(8.dp)); Text("Test Backup")
             }
         }
@@ -885,7 +888,7 @@ fun BackupPage(
                         if (v.needsUpgrade) {
                             OutlinedButton(
                                 onClick = onUpgrade,
-                                enabled = password.length >= 8,
+                                enabled = isValidBackupPassword(password),
                                 modifier = Modifier.fillMaxWidth().height(46.dp),
                                 shape = RoundedCornerShape(15.dp)
                             ) {
@@ -989,7 +992,7 @@ fun SecurityDialog(node: NodeController, info: WalletRpc.WalletInfoSnapshot?, on
                     capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None
                 )
             )
-            Text("Use letters and digits only. The passkey is sent only to the local Stohn Core RPC and is cleared from the UI state after the operation.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+            Text("Letters, digits, spaces and symbols are allowed. The passkey is sent only to the local Stohn Core RPC and is cleared from the UI state after the operation.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
         }
     })
 }

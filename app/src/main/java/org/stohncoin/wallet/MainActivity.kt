@@ -117,7 +117,7 @@ class MainActivity : FragmentActivity() {
         locked = LockGate.mustRelockOnStart(
             appLockEnabled = AppAuthManager.isAppLockEnabled(this),
             backgroundedAtMillis = backgroundedAtMillis,
-            now = System.currentTimeMillis(),
+            now = android.os.SystemClock.elapsedRealtime(),
             graceMillis = AppAuthManager.lockGraceMillis(this)
         )
     }
@@ -131,7 +131,7 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onStop() {
-        backgroundedAtMillis = System.currentTimeMillis()
+        backgroundedAtMillis = android.os.SystemClock.elapsedRealtime()
         super.onStop()
     }
 

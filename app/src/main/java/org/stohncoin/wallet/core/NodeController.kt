@@ -148,7 +148,7 @@ class NodeController private constructor(context: Context) : SendGateway {
         resolvePins: (Context) -> RuntimePins = { SignedRuntimeManifest.effective(it) },
         createBackend: (Context, Int, Network, String?, List<String>) -> RuntimeBackend =
             { context, pruneMiB, network, peer, peers ->
-                RuntimeBackendFactory.create(context, pruneMiB, network, peer, peers)
+                RuntimeBackendFactory.create(context, pruneMiB, network, peer, peers, allowInboundPeers())
             }
     ) {
         logDiagnostic("startCoreFromService", "enter; startJobActive=${startJob?.isActive == true} backendPresent=${backend != null}")
@@ -613,12 +613,28 @@ class NodeController private constructor(context: Context) : SendGateway {
     override suspend fun pendingSends(): List<PendingSend> {
         val live = pendingSendStore.live()
         if (live.isEmpty()) return live
-        val transactions = runCatching {
-            walletMutex.withLock { walletRpc().transactions() }
+        val stillPending = runCatching {
+            walletMutex.withLock { reconcilePending(live, walletRpc()) }
         }.getOrNull() ?: return live
-        val stillPending = PendingSendReconciler.resolve(live, transactions)
         if (stillPending.size != live.size) pendingSendStore.keep(stillPending)
         return stillPending
+    }
+
+    /**
+     * Drops the records whose exact transaction Core reports. A record with a txid is looked up
+     * by that txid, so a payment outside the latest 25 history entries still settles. Legacy
+     * records without a txid fall back to the recent list. A failed lookup keeps the record.
+     */
+    private suspend fun reconcilePending(live: List<PendingSend>, rpc: WalletRpc): List<PendingSend> {
+        val legacyTransactions = if (live.any { it.txid.isBlank() }) rpc.transactions() else null
+        return live.filter { intent ->
+            if (intent.txid.isNotBlank()) {
+                rpc.transaction(intent.txid) == null
+            } else {
+                legacyTransactions == null ||
+                    PendingSendReconciler.resolve(listOf(intent), legacyTransactions).isNotEmpty()
+            }
+        }
     }
 
     /**
@@ -633,19 +649,16 @@ class NodeController private constructor(context: Context) : SendGateway {
     override suspend fun resolvePendingSend(intent: PendingSend): List<PendingSend> {
         val live = pendingSendStore.live()
         if (live.isEmpty()) return emptyList()
-        val transactions = runCatching {
-            walletMutex.withLock { walletRpc().transactions() }
+        val resolved = runCatching {
+            walletMutex.withLock { reconcilePending(live, walletRpc()) }
         }.getOrNull() ?: run {
-            // The check did not answer, so nothing is dropped. live() has already retired any
-            // record past the window, so only live records reach here; clearing one on a guess
-            // is what this call must not do.
+            // The check did not answer, so nothing is dropped.
             return live
         }
-        // The check answered. Payments it now lists are settled, and the one the user confirmed
+        // The check answered. Payments it now reports are settled, and the one the user confirmed
         // is resolved here; everything else stays pending.
         // Drop only the one record the user named, even when several share the same fields:
         // filterNot would forget every identical twin, the way the settled-intent removal does not.
-        val resolved = PendingSendReconciler.resolve(live, transactions)
         val index = resolved.indexOf(intent)
         val remaining = if (index >= 0) resolved.filterIndexed { i, _ -> i != index } else resolved
         pendingSendStore.keep(remaining)
@@ -665,11 +678,25 @@ class NodeController private constructor(context: Context) : SendGateway {
      */
     override suspend fun discardCorruptPendingSends(): Boolean = sendMutex.withLock {
         if (!pendingSendStore.isCorrupt()) return@withLock false
+        // Ask the wallet once more before clearing. Any successful wallet answer counts; the
+        // exact list is not readable while the record is damaged, so only reachability is checked.
         runCatching { walletMutex.withLock { walletRpc().transactions() } }
             .getOrNull() ?: return@withLock false
         pendingSendStore.discardCorrupt()
         true
     }
+
+    /** True when the user has accepted that this wallet is not encrypted with a passkey. */
+    fun isUnencryptedWalletAcknowledged(): Boolean =
+        prefs.getBoolean(unencryptedAckKey(), false)
+
+    /** Records the user's explicit acknowledgement that the wallet stays unencrypted. */
+    fun acknowledgeUnencryptedWallet() {
+        prefs.edit(commit = true) { putBoolean(unencryptedAckKey(), true) }
+    }
+
+    private fun unencryptedAckKey(): String =
+        "unencrypted_ack:${activeNetwork.name}:${activeWalletName ?: DEFAULT_WALLET_NAME}"
 
     /** Payments the window retired, kept until the user dismisses the warning. */
     override fun retiredSends(): List<PendingSend> = pendingSendStore.retired()
@@ -909,6 +936,22 @@ class NodeController private constructor(context: Context) : SendGateway {
     /** Optional peer for mainnet, whose fixed peers or bundled seeds may be stale. */
     fun mainnetPeer(): String? = prefs.getString(KEY_MAINNET_PEER, null)
 
+    /**
+     * True when Core accepts inbound P2P connections. Off by default: outbound-only keeps the
+     * phone from listening for peers and from advertising its network address.
+     */
+    fun allowInboundPeers(): Boolean = prefs.getBoolean(KEY_ALLOW_INBOUND_PEERS, false)
+
+    /** Saves the inbound peer setting and restarts a running node so it takes effect. */
+    suspend fun setAllowInboundPeers(enabled: Boolean) = withContext(Dispatchers.IO) {
+        prefs.edit(commit = true) { putBoolean(KEY_ALLOW_INBOUND_PEERS, enabled) }
+        if (_state.value.isRunning || _state.value.status == Status.STOPPING) {
+            stopCoreInPlace("Applying peer setting…")
+            userStopped = false
+            startCoreFromService()
+        }
+    }
+
     /** The custom peer for the currently selected network, if any. */
     fun peer(): String? = if (activeNetwork == RuntimeBackend.Network.TESTNET) testnetPeer() else mainnetPeer()
 
@@ -1147,6 +1190,7 @@ class NodeController private constructor(context: Context) : SendGateway {
         private const val KEY_NETWORK = "network"
         private const val KEY_TESTNET_PEER = "testnet_peer"
         private const val KEY_MAINNET_PEER = "mainnet_peer"
+        private const val KEY_ALLOW_INBOUND_PEERS = "allow_inbound_peers"
         private const val DEFAULT_WALLET_NAME = "stohn-wallet"
         private const val DIAGNOSTICS_FILE = "node_diagnostics.log"
         // Long enough for a cold start that has to load and verify its chain index on a slow device.

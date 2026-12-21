@@ -610,6 +610,15 @@ class NodeControllerNetworkTest {
                 when (method) {
                     "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
                     "finalizepsbt" -> JSONObject().put("hex", "00").put("complete", true)
+                    "gettransaction" -> {
+                        val wanted = params.optString(0)
+                        var found: JSONObject? = null
+                        for (i in 0 until listed.length()) {
+                            val item = listed.optJSONObject(i)
+                            if (item?.optString("txid") == wanted) found = item
+                        }
+                        found ?: throw org.stohncoin.wallet.runtime.CoreRpcException("Invalid or non-wallet transaction id")
+                    }
                     else -> JSONObject()
                 }
             override suspend fun rpcString(method: String, params: JSONArray, walletName: String?): String {
@@ -973,16 +982,16 @@ class NodeControllerNetworkTest {
         try {
             val pending = kotlinx.coroutines.runBlocking { node.pendingSends() }
 
-            assertEquals(listOf(live), pending)
-            assertEquals("the expired record must be gone from disk", listOf(live), node.pendingSendIntents())
-            // The record stops blocking a send, but it is not forgotten: the payment may still reach
-            // the network, so the screen names it until the user dismisses the warning.
-            assertEquals(listOf(expired), node.retiredSends())
+            // An old record stays pending when the wallet cannot answer: time alone never proves
+            // the payment failed, so both records keep blocking.
+            assertEquals(listOf(expired, live), pending)
+            assertEquals("the old record must stay on disk", listOf(expired, live), node.pendingSendIntents())
+            assertEquals(emptyList<PendingSend>(), node.retiredSends())
 
             node.dismissRetiredSends()
 
             assertEquals(emptyList<PendingSend>(), node.retiredSends())
-            assertEquals(listOf(live), node.pendingSendIntents())
+            assertEquals(listOf(expired, live), node.pendingSendIntents())
         } finally {
             store.clear()
             store.dismissRetired()

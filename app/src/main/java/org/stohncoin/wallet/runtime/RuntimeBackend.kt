@@ -217,10 +217,10 @@ interface RuntimeBackend {
          * every testnet start. Each network's section carries the bind instead, so RPC stays
          * loopback-only on both chains.
          */
-        fun coreConfig() = """
+        fun coreConfig(inboundListen: Boolean = false) = """
             server=1
             daemon=0
-            listen=1
+            listen=${if (inboundListen) 1 else 0}
             # No dnsseed: Stohn mainnet's chain parameters name no DNS seeds and testnet ships
             # none at all, so the option has nothing to resolve. Dynamic discovery uses the DNS
             # seeder hostname passed as -addnode, which Core resolves on each connection attempt.
@@ -315,7 +315,8 @@ object RuntimeBackendFactory {
         pruneMiB: Int = 0,
         network: RuntimeBackend.Network = RuntimeBackend.Network.MAINNET,
         testnetPeer: String? = null,
-        pinnedPeers: List<String>? = null
+        pinnedPeers: List<String>? = null,
+        allowInboundPeers: Boolean = false
     ): RuntimeBackend {
         val nativeDir = File(context.applicationInfo.nativeLibraryDir)
         val pins = SignedRuntimeManifest.effective(context)
@@ -329,9 +330,9 @@ object RuntimeBackendFactory {
             walletToolPin = pins.nativeWalletToolSha256
         )
         return when (decision) {
-            is NativeLaunch.Ready -> NativeRuntime(context, pruneMiB, pins, network, testnetPeer, peers)
+            is NativeLaunch.Ready -> NativeRuntime(context, pruneMiB, pins, network, testnetPeer, peers, allowInboundPeers)
             NativeLaunch.NoNativeBuild ->
-                EmbeddedLinuxRuntime(context, pruneMiB, network, testnetPeer, peers)
+                EmbeddedLinuxRuntime(context, pruneMiB, network, testnetPeer, peers, allowInboundPeers)
             else -> error(decision.refusal)
         }
     }

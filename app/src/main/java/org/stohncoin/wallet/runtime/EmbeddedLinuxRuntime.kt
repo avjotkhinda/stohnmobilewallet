@@ -23,7 +23,8 @@ class EmbeddedLinuxRuntime(
     private val pruneMiB: Int = 0,
     private val network: RuntimeBackend.Network = RuntimeBackend.Network.MAINNET,
     private val testnetPeer: String? = null,
-    private val pinnedPeers: List<String> = emptyList()
+    private val pinnedPeers: List<String> = emptyList(),
+    private val allowInboundPeers: Boolean = false
 ) : RuntimeBackend {
     private val root = File(context.filesDir, "fullmode")
     private val runtime = File(root, "runtime")
@@ -62,7 +63,7 @@ class EmbeddedLinuxRuntime(
         check(coreBin.isFile) { "Stohn Core binary is missing" }
         coreBin.setExecutable(true)
         // The config is app-managed, so rewrite it each start to pick up network fixes.
-        conf.writeText(RuntimeBackend.coreConfig())
+        conf.writeText(RuntimeBackend.coreConfig(allowInboundPeers))
         writeDnsConfig()
         check(proot.isFile) { "Embedded Android PRoot is missing from nativeLibraryDir" }
         check(loader.isFile) { "Embedded PRoot loader is missing from nativeLibraryDir" }

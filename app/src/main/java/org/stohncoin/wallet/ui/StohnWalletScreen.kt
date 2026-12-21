@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -44,8 +45,10 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.MultiFormatWriter
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.stohncoin.wallet.R
 import org.stohncoin.wallet.core.NodeController
 import org.stohncoin.wallet.core.NodeStorage
@@ -60,6 +63,15 @@ import java.io.File
 /** A backup file that has been checked against its manifest and is waiting for confirmation. */
 private data class PendingRestore(val file: File, val verification: BackupVerification)
 
+/** Removes the empty document a save picker created when the save does not finish. */
+private suspend fun discardCreatedDocument(context: Context, uri: Uri) {
+    withContext(Dispatchers.IO) {
+        val deleted = runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
+            .getOrDefault(false)
+        if (!deleted) runCatching { context.contentResolver.delete(uri, null, null) }
+    }
+}
+
 @Composable
 fun StohnWalletScreen(
     node: NodeController,
@@ -73,6 +85,8 @@ fun StohnWalletScreen(
     var balance by remember { mutableLongStateOf(0L) }
     var transactions by remember { mutableStateOf(emptyList<WalletRpc.WalletTransaction>()) }
     var walletInfo by remember { mutableStateOf<WalletRpc.WalletInfoSnapshot?>(null) }
+    // False while an unencrypted wallet has not been explicitly acknowledged by the user.
+    var unencryptedAcked by remember { mutableStateOf(true) }
     var receiveAddresses by remember { mutableStateOf(emptyList<NodeController.ReceiveAddressSummary>()) }
     // A backup password must not be persisted into saved state, so it lives in a plain remember holder.
     var backupPassword by remember { mutableStateOf("") }
@@ -153,30 +167,21 @@ fun StohnWalletScreen(
     }
     BackHandler(enabled = route !in rootRoutes) { goBack() }
 
-    fun rejectBadDat(uri: Uri, kind: DatFileKind?, maxBytes: Long = 0L): Boolean {
-        val nameProblem = datNameProblem(documentDisplayName(context, uri))
-        if (nameProblem != null) {
-            toast(context, nameProblem)
-            return true
+    // Document name, size and header reads can wait on a cloud provider, so they run on IO.
+    suspend fun rejectBadDat(uri: Uri, kind: DatFileKind?, maxBytes: Long = 0L): Boolean {
+        val problem = withContext(Dispatchers.IO) {
+            val nameProblem = datNameProblem(documentDisplayName(context, uri))
+            if (nameProblem != null) return@withContext nameProblem
+            if (kind == null) return@withContext null
+            val size = documentSize(context, uri)
+            if (size != null && size == 0L) return@withContext "The file is empty"
+            if (size != null && size > maxBytes) return@withContext "The .dat file is too large"
+            val header = readDatHeader(context, uri)
+            if (header == null) return@withContext "Unable to read the .dat file"
+            datHeaderProblem(header, kind)
         }
-        if (kind == null) return false
-        val size = documentSize(context, uri)
-        if (size != null && size == 0L) {
-            toast(context, "The file is empty")
-            return true
-        }
-        if (size != null && size > maxBytes) {
-            toast(context, "The .dat file is too large")
-            return true
-        }
-        val header = readDatHeader(context, uri)
-        if (header == null) {
-            toast(context, "Unable to read the .dat file")
-            return true
-        }
-        val headerProblem = datHeaderProblem(header, kind)
-        if (headerProblem != null) {
-            toast(context, headerProblem)
+        if (problem != null) {
+            toast(context, problem)
             return true
         }
         return false
@@ -184,26 +189,28 @@ fun StohnWalletScreen(
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        if (rejectBadDat(uri, DatFileKind.WALLET, MAX_IMPORT_BYTES)) return@rememberLauncherForActivityResult
         scope.launch {
+            if (rejectBadDat(uri, DatFileKind.WALLET, MAX_IMPORT_BYTES)) return@launch
             busy = true
             val staged = File(context.cacheDir, "wallet-import-${System.currentTimeMillis()}.dat")
             try {
                 runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        staged.outputStream().use { output ->
-                            val buffer = ByteArray(128 * 1024)
-                            var total = 0L
-                            while (true) {
-                                val n = input.read(buffer)
-                                if (n < 0) break
-                                total += n
-                                require(total <= MAX_IMPORT_BYTES) { "wallet.dat is too large" }
-                                output.write(buffer, 0, n)
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            staged.outputStream().use { output ->
+                                val buffer = ByteArray(128 * 1024)
+                                var total = 0L
+                                while (true) {
+                                    val n = input.read(buffer)
+                                    if (n < 0) break
+                                    total += n
+                                    require(total <= MAX_IMPORT_BYTES) { "wallet.dat is too large" }
+                                    output.write(buffer, 0, n)
+                                }
+                                output.fd.sync()
                             }
-                            output.fd.sync()
-                        }
-                    } ?: error("Unable to read wallet.dat")
+                        } ?: error("Unable to read wallet.dat")
+                    }
                     val info = node.inspectWalletDat(staged)
                     val destination = File(context.filesDir, "fullmode/stohn-data/migrated-wallet")
                     require(!destination.exists()) { "A migrated wallet already exists" }
@@ -220,20 +227,28 @@ fun StohnWalletScreen(
         }
     }
 
+    // CreateDocument has already made the file when this callback runs, so a refused name or a
+    // failed save deletes that empty document instead of leaving it behind.
     val backupExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DAT_FILE_MIME)) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        if (rejectBadDat(uri, kind = null)) return@rememberLauncherForActivityResult
         scope.launch {
+            if (rejectBadDat(uri, kind = null)) {
+                discardCreatedDocument(context, uri)
+                return@launch
+            }
             val encryptedFile = File(context.cacheDir, "stohn-backup-${System.currentTimeMillis()}.dat")
             busy = true
             val passChars = backupPassword.toCharArray()
             try {
                 node.createWalletBackup(encryptedFile, passChars)
-                context.contentResolver.openOutputStream(uri)?.use { output -> encryptedFile.inputStream().use { it.copyTo(output) } }
-                    ?: error("Unable to write the backup file")
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { output -> encryptedFile.inputStream().use { it.copyTo(output) } }
+                        ?: error("Unable to write the backup file")
+                }
                 Toast.makeText(context, "Encrypted wallet backup saved", Toast.LENGTH_LONG).show()
                 backupPassword = ""
             } catch (t: Throwable) {
+                discardCreatedDocument(context, uri)
                 Toast.makeText(context, "Backup failed: ${t.message}", Toast.LENGTH_LONG).show()
             } finally {
                 passChars.fill('\u0000')
@@ -246,26 +261,28 @@ fun StohnWalletScreen(
 
     val backupImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        if (rejectBadDat(uri, DatFileKind.BACKUP, MAX_BACKUP_BYTES)) return@rememberLauncherForActivityResult
         scope.launch {
+            if (rejectBadDat(uri, DatFileKind.BACKUP, MAX_BACKUP_BYTES)) return@launch
             val staged = File(context.cacheDir, "stohn-backup-import-${System.currentTimeMillis()}.dat")
             val destination = File(context.filesDir, "fullmode/stohn-data/restored-wallet")
             busy = true
             try {
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    staged.outputStream().use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        var total = 0L
-                        while (true) {
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            total += n
-                            require(total <= MAX_BACKUP_BYTES) { "Backup file is too large" }
-                            output.write(buffer, 0, n)
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        staged.outputStream().use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            var total = 0L
+                            while (true) {
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                total += n
+                                require(total <= MAX_BACKUP_BYTES) { "Backup file is too large" }
+                                output.write(buffer, 0, n)
+                            }
+                            output.fd.sync()
                         }
-                        output.fd.sync()
-                    }
-                } ?: error("Unable to read the backup file")
+                    } ?: error("Unable to read the backup file")
+                }
                 require(backupPassword.isNotBlank()) { "Enter the backup password first" }
                 require(!destination.exists()) { "A restored wallet already exists" }
                 val verifyChars = backupPassword.toCharArray()
@@ -355,26 +372,28 @@ fun StohnWalletScreen(
 
     val backupVerifyLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        if (rejectBadDat(uri, DatFileKind.BACKUP, MAX_BACKUP_BYTES)) return@rememberLauncherForActivityResult
         scope.launch {
+            if (rejectBadDat(uri, DatFileKind.BACKUP, MAX_BACKUP_BYTES)) return@launch
             val staged = File(context.cacheDir, "stohn-backup-verify-${System.currentTimeMillis()}.dat")
             busy = true
             val verifyChars = backupPassword.toCharArray()
             try {
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    staged.outputStream().use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        var total = 0L
-                        while (true) {
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            total += n
-                            require(total <= MAX_BACKUP_BYTES) { "Backup file is too large" }
-                            output.write(buffer, 0, n)
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        staged.outputStream().use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            var total = 0L
+                            while (true) {
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                total += n
+                                require(total <= MAX_BACKUP_BYTES) { "Backup file is too large" }
+                                output.write(buffer, 0, n)
+                            }
+                            output.fd.sync()
                         }
-                        output.fd.sync()
-                    }
-                } ?: error("Unable to read the backup file")
+                    } ?: error("Unable to read the backup file")
+                }
                 require(backupPassword.isNotBlank()) { "Enter the backup password first" }
                 // Decrypts and unpacks in cache only; the live wallet is never opened or replaced.
                 backupVerification = node.verifyWalletBackup(staged, verifyChars)
@@ -398,19 +417,29 @@ fun StohnWalletScreen(
     // offered when the file really is older, so this never produces a second copy of a v3 backup.
     val backupUpgradeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DAT_FILE_MIME)) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        if (rejectBadDat(uri, kind = null)) return@rememberLauncherForActivityResult
-        val source = verifySource ?: return@rememberLauncherForActivityResult
+        val source = verifySource
+        if (source == null) {
+            scope.launch { discardCreatedDocument(context, uri) }
+            return@rememberLauncherForActivityResult
+        }
         scope.launch {
+            if (rejectBadDat(uri, kind = null)) {
+                discardCreatedDocument(context, uri)
+                return@launch
+            }
             val upgraded = File(context.cacheDir, "stohn-backup-upgraded-${System.currentTimeMillis()}.dat")
             busy = true
             val upgradeChars = backupPassword.toCharArray()
             try {
                 val version = node.upgradeWalletBackup(source, upgraded, upgradeChars)
-                context.contentResolver.openOutputStream(uri)?.use { output -> upgraded.inputStream().use { it.copyTo(output) } }
-                    ?: error("Unable to write the upgraded backup")
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { output -> upgraded.inputStream().use { it.copyTo(output) } }
+                        ?: error("Unable to write the upgraded backup")
+                }
                 backupVerification = backupVerification?.copy(containerVersion = version)
                 Toast.makeText(context, "Upgraded backup saved", Toast.LENGTH_LONG).show()
             } catch (t: Throwable) {
+                discardCreatedDocument(context, uri)
                 Toast.makeText(context, "Upgrade failed: ${t.message}", Toast.LENGTH_LONG).show()
             } finally {
                 upgradeChars.fill('\u0000')
@@ -420,6 +449,41 @@ fun StohnWalletScreen(
         }
     }
 
+    LaunchedEffect(walletInfo?.encrypted, state.status) {
+        unencryptedAcked = if (walletInfo?.encrypted == false) {
+            node.isUnencryptedWalletAcknowledged()
+        } else true
+    }
+    // New wallets are created without a passkey. The app-lock PIN does not encrypt the wallet
+    // database, so the user must either set a passkey or explicitly accept the risk first.
+    if (walletInfo?.encrypted == false && !unencryptedAcked) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Wallet is not encrypted", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "This wallet has no passkey. The app-lock PIN only gates this screen; it does not encrypt the wallet database.",
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        "Without a wallet passkey, anyone who gets the wallet file could recover its private keys. Set a passkey before you receive or send funds.",
+                        color = DarkMuted,
+                        fontSize = 11.sp
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = { route = "security" }) { Text("Set wallet passkey") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    node.acknowledgeUnencryptedWallet()
+                    unencryptedAcked = true
+                }) { Text("I understand, continue unencrypted") }
+            }
+        )
+    }
     LaunchedEffect(Unit) {
         // Auto-start on open, but a node the user stopped stays stopped across a rotation.
         node.startUnlessStopped()
@@ -598,6 +662,7 @@ fun StohnWalletScreen(
                             initialAmount = pendingSendAmount,
                             initialSubtractFee = pendingSendSubtractFee,
                             selectedInputs = pendingSendInputs,
+                            walletEncryptionAcknowledged = unencryptedAcked,
                             onAddressBook = { addressBookFrom = "send"; route = "addressbook" },
                             onBusy = { busy = it },
                             onTransactions = { route = "activity" },
@@ -666,7 +731,8 @@ fun StohnWalletScreen(
                                 testnetPeer = node.testnetPeer(),
                                 mainnetPeer = node.mainnetPeer(),
                                 skippedPeer = node.skippedPeer(),
-                                pinnedPeers = node.pinnedPeers()
+                                pinnedPeers = node.pinnedPeers(),
+                                allowInboundPeers = node.allowInboundPeers()
                             ),
                             storage = NodeStatusStorage(usage = chainUsage, freeBytes = freeSpace),
                             actions = NodeStatusActions(
@@ -714,6 +780,15 @@ fun StohnWalletScreen(
                                     }
                                 },
                                 onDiagnostics = { route = "diagnostics" },
+                                onAllowInboundPeers = { enabled ->
+                                    scope.launch {
+                                        busy = true
+                                        runCatching { node.setAllowInboundPeers(enabled) }
+                                            .onSuccess { Toast.makeText(context, if (enabled) "Inbound peers enabled" else "Outbound-only mode set", Toast.LENGTH_LONG).show() }
+                                            .onFailure { Toast.makeText(context, "Peer setting unchanged: ${it.message}", Toast.LENGTH_LONG).show() }
+                                        busy = false
+                                    }
+                                },
                                 loadPeers = { node.peers() }
                             )
                         )

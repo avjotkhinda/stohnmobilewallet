@@ -489,7 +489,7 @@ class SendPageTest {
         compose.onNodeWithText("Outcome unknown").assertIsDisplayed()
         compose.onNodeWithText("1.25000000 STOHN to $recipient").assertIsDisplayed()
         compose.onNodeWithText("Check Transactions before you send again", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("clears itself 24 hours", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("stays until the wallet reports the exact transaction", substring = true).assertIsDisplayed()
         assertTrue("an unknown outcome must not report a completed send", !completed)
 
         // The second payment is what the warning exists to stop, so the send stays blocked.

@@ -28,6 +28,9 @@ object LockGate {
     ): Boolean {
         if (!appLockEnabled) return false
         if (backgroundedAtMillis <= NEVER_BACKGROUNDED) return true
+        // A value from before a reboot is larger than the current monotonic clock, so a negative
+        // interval locks instead of granting a fresh grace period. Callers pass elapsedRealtime.
+        if (now < backgroundedAtMillis) return true
         return now - backgroundedAtMillis >= graceMillis
     }
 }

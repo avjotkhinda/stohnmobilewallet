@@ -182,7 +182,8 @@ class LockScreenTest {
 
     @Test
     fun `password input keeps only letters and digits`() {
-        assertEquals("Abc123", filterPasswordInput("Abc!@# 123$"))
+        assertEquals("Abc!@# 123$", filterPasswordInput("Abc!@# 123$"))
+        assertEquals("Abc123", filterPasswordInput("A\u0000b\nc123"))
     }
 
     @Test

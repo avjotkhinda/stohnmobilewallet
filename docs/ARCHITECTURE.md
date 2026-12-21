@@ -112,14 +112,14 @@ start would dial are visible before anything has been probed.
 
 - `NodeController` foreground service owns the `stohncoind` process.
 - UI `MainActivity` binds to the service and displays sync progress (`syncPercent`).
-- `LockGate` gates the app UI on cold start and on return from background after the configured grace; it does not check a PIN for Start/Stop. `NodeController.startUnlessStopped()` auto-starts the node on app open unless the user stopped it in this process.
+- `LockGate` gates the app UI on cold start and on return from background after the configured grace, measured with monotonic `elapsedRealtime` (a reset clock after reboot locks); it does not check a PIN for Start/Stop. `NodeController.startUnlessStopped()` auto-starts the node on app open unless the user stopped it in this process.
 - Normal node stop only stops Core. Changing prune mode calls `NodeController.applyPruneMode`, which stops the node, clears only `blocks`, `chainstate` and `indexes` through the tested `NodeStorage` allowlist (never `wallets` or config), and restarts.
 
 ## Core start-up and shutdown
 
 ### The config each start writes
 
-`RuntimeBackend.coreConfig()` rewrites `stohn.conf` on every start, so a config fix applies on the next run without the user clearing anything. RPC stays loopback-only, and `rpcbind` sits under each network's section:
+`RuntimeBackend.coreConfig(inboundListen)` rewrites `stohn.conf` on every start, so a config fix applies on the next run without the user clearing anything. RPC stays loopback-only, `rpcbind` sits under each network's section, and `listen=0` is the default so the node is outbound-only unless the user enables inbound peers in Node Status:
 
 ```ini
 [main]

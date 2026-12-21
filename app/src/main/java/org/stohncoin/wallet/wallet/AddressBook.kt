@@ -23,6 +23,16 @@ data class AddressBookLabel(
 )
 
 /** Round-trips `labels.json` without depending on any JSON library. */
+/** Why an address-book load ended the way it did. */
+sealed class AddressBookLoadState {
+    class Loaded(val book: AddressBook) : AddressBookLoadState()
+    object Empty : AddressBookLoadState()
+    object KeystoreUnavailable : AddressBookLoadState()
+    object Corrupted : AddressBookLoadState()
+    object DecryptionFailed : AddressBookLoadState()
+}
+
+
 data class AddressBook(val labels: List<AddressBookLabel>) {
     companion object {
         private const val FILENAME = "labels.json"
@@ -38,36 +48,49 @@ data class AddressBook(val labels: List<AddressBookLabel>) {
          * encrypted form when [key] is available. With no [key], a plaintext book is still read,
          * but [save] refuses to write plaintext unless [save]'s `plaintextOk` is set for backup
          * staging; a device whose keystore is unavailable keeps the existing encrypted file.
+         *
+         * Callers that must tell an empty book apart from an unreadable one use [loadState].
          */
-        fun load(dir: File, key: SecretKey? = null): AddressBook {
+        fun load(dir: File, key: SecretKey? = null): AddressBook =
+            when (val state = loadState(dir, key)) {
+                is AddressBookLoadState.Loaded -> state.book
+                else -> AddressBook(emptyList())
+            }
+
+        /** Reads the book and reports exactly which state it ended in. */
+        fun loadState(dir: File, key: SecretKey? = null, migratePlaintext: Boolean = true): AddressBookLoadState {
             val file = File(dir, FILENAME)
-            if (!file.isFile) return AddressBook(emptyList())
-            val bytes = file.readBytes()
+            if (!file.isFile) return AddressBookLoadState.Empty
+            val bytes = runCatching { file.readBytes() }.getOrNull() ?: return AddressBookLoadState.Corrupted
             if (bytes.isEmpty() || bytes.all { it.toInt() and 0xff in setOf(0x20, 0x09, 0x0a, 0x0d) }) {
-                return AddressBook(emptyList())
+                return AddressBookLoadState.Empty
             }
             // An encrypted file carries the marker, so its bytes cannot be mistaken for a book. A file
             // written before the marker existed has no such prefix, and its first byte is a plaintext
             // '{' or the first byte of a random IV - which is a '{' for one encrypted book in 256.
             // A plaintext read is therefore believed only when it parses; anything else is retried as
             // ciphertext. Sniffing alone returned an empty book for those, losing every label.
-            val marked = bytes.size >= MAGIC.size && bytes.copyOfRange(0, MAGIC.size).contentEquals(MAGIC)
+            val marked = isEncrypted(bytes)
             val body = if (marked) bytes.copyOfRange(MAGIC.size, bytes.size) else bytes
             val plainCandidate = !marked && body.isNotEmpty() && body[0] == '{'.code.toByte()
-            val plain = if (plainCandidate) {
-                runCatching { parse(String(body, Charsets.UTF_8)) }.getOrNull()
-            } else {
-                null
+            if (plainCandidate) {
+                val plain = runCatching { parse(String(body, Charsets.UTF_8)) }.getOrNull()
+                if (plain != null) {
+                    // Migrate a legacy plaintext book to encrypted storage on first read.
+                    if (key != null && migratePlaintext) runCatching { save(dir, plain.labels, key) }
+                    return AddressBookLoadState.Loaded(plain)
+                }
             }
-            if (plain != null) {
-                // Migrate a legacy plaintext book to encrypted storage on first read.
-                if (key != null) runCatching { save(dir, plain.labels, key) }
-                return plain
+            if (key == null) {
+                // An unmarked file that starts with '{' is damaged plaintext. Anything else may be
+                // an encrypted book written before the marker existed, which needs the key.
+                return if (plainCandidate) AddressBookLoadState.Corrupted else AddressBookLoadState.KeystoreUnavailable
             }
-            if (key == null) return AddressBook(emptyList())
-            val text = runCatching { decrypt(body, key) }.getOrNull() ?: return AddressBook(emptyList())
-            if (text.isBlank()) return AddressBook(emptyList())
-            return runCatching { parse(text) }.getOrNull() ?: AddressBook(emptyList())
+            val text = runCatching { decrypt(body, key) }.getOrNull()
+                ?: return if (marked || !plainCandidate) AddressBookLoadState.DecryptionFailed else AddressBookLoadState.Corrupted
+            if (text.isBlank()) return AddressBookLoadState.Corrupted
+            val parsed = runCatching { parse(text) }.getOrNull() ?: return AddressBookLoadState.Corrupted
+            return AddressBookLoadState.Loaded(parsed)
         }
 
         internal fun parse(text: String): AddressBook {
@@ -170,12 +193,16 @@ data class AddressBook(val labels: List<AddressBookLabel>) {
          * create a plaintext copy or overwrite the readable encrypted one; the caller reports the
          * save failure instead. The one plaintext caller is the backup staging directory, which
          * lives in cache and is packaged into the encrypted container.
+         *
+         * An existing encrypted book that cannot be read is never replaced by a normal save: it
+         * may hold every saved name, so it must be recovered or explicitly discarded first.
          */
         fun save(
             dir: File,
             labels: List<AddressBookLabel>,
             key: SecretKey? = null,
-            plaintextOk: Boolean = false
+            plaintextOk: Boolean = false,
+            replaceUnreadable: Boolean = false
         ): AddressBook {
             require(labels.all { it.raw.isNotBlank() && it.label.isNotBlank() }) { "Invalid address-book labels" }
             val existing = File(dir, FILENAME)
@@ -183,6 +210,11 @@ data class AddressBook(val labels: List<AddressBookLabel>) {
                 check(plaintextOk) { "Address-book encryption is unavailable; refusing to write plaintext" }
                 check(!existing.isFile || !isEncrypted(existing.readBytes())) {
                     "Address-book encryption is unavailable; refusing to replace the encrypted book"
+                }
+            } else if (existing.isFile && !replaceUnreadable) {
+                val state = loadState(dir, key, migratePlaintext = false)
+                check(state !is AddressBookLoadState.Corrupted && state !is AddressBookLoadState.DecryptionFailed) {
+                    "Address book is unreadable; refusing to replace it"
                 }
             }
             dir.mkdirs()

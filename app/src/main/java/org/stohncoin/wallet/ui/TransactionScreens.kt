@@ -120,6 +120,16 @@ fun TransactionDetailPage(tx: WalletRpc.WalletTransaction?) {
         item { DetailCard("Amount", Amounts.formatFixed(tx.amountSatoshis) + " STOHN") }
         item { DetailCard("Fee", if (tx.feeSatoshis == 0L) "Included in transaction" else Amounts.formatFixed(tx.feeSatoshis) + " STOHN") }
         if (tx.address.isNotBlank()) item { DetailCard("Address", tx.address) }
+        if (tx.category == "send" || tx.replaceable != null) item {
+            DetailCard(
+                "Replaceable (RBF)",
+                when (tx.replaceable) {
+                    true -> "Yes: an unconfirmed payment can be replaced with a higher fee"
+                    false -> "No"
+                    null -> "Not reported by Core"
+                }
+            )
+        }
         if (savedLabel != null) item { DetailCard("Label", savedLabel) }
         item { DetailCard("Type", tx.category) }
         item { DetailCard("Transaction ID", tx.txid) }

@@ -106,6 +106,15 @@ class PendingSendGateTest {
                     finalized++
                     JSONObject().put("hex", "00").put("complete", true)
                 }
+                "gettransaction" -> {
+                    val wanted = params.optString(0)
+                    var found: JSONObject? = null
+                    for (i in 0 until listed.length()) {
+                        val item = listed.optJSONObject(i)
+                        if (item?.optString("txid") == wanted) found = item
+                    }
+                    found ?: throw org.stohncoin.wallet.runtime.CoreRpcException("Invalid or non-wallet transaction id")
+                }
                 else -> JSONObject()
             }
 
