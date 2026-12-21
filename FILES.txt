@@ -31,6 +31,7 @@
 ./app/src/main/java/org/stohncoin/wallet/core/PendingSend.kt
 ./app/src/main/java/org/stohncoin/wallet/core/SeedConnectionSelfTest.kt
 ./app/src/main/java/org/stohncoin/wallet/core/SendGateway.kt
+./app/src/main/java/org/stohncoin/wallet/core/SendSettings.kt
 ./app/src/main/java/org/stohncoin/wallet/core/SyncProgress.kt
 ./app/src/main/java/org/stohncoin/wallet/runtime/CoreLog.kt
 ./app/src/main/java/org/stohncoin/wallet/runtime/CoreShutdown.kt
