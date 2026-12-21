@@ -144,6 +144,12 @@ object BackupCrypto {
         }
     }
 
+    /** True when [header] starts with a Stohn backup magic, so a picker can reject other files early. */
+    fun hasBackupMagic(header: ByteArray): Boolean =
+        listOf(MAGIC_V1, MAGIC_V2, MAGIC_V3).any { magic ->
+            header.size >= magic.size && magic.indices.all { header[it] == magic[it] }
+        }
+
     /**
      * The container format of [input]: 1, 2 or 3. Only the 14-byte magic is read, so this is cheap
      * and works without the passphrase. A file that is not a Stohn backup is refused.

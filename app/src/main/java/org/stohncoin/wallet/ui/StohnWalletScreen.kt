@@ -153,15 +153,38 @@ fun StohnWalletScreen(
     }
     BackHandler(enabled = route !in rootRoutes) { goBack() }
 
-    fun isAcceptedDat(uri: Uri, message: String): Boolean {
-        if (isDatFileName(documentDisplayName(context, uri))) return true
-        toast(context, message)
+    fun rejectBadDat(uri: Uri, kind: DatFileKind?, maxBytes: Long = 0L): Boolean {
+        val nameProblem = datNameProblem(documentDisplayName(context, uri))
+        if (nameProblem != null) {
+            toast(context, nameProblem)
+            return true
+        }
+        if (kind == null) return false
+        val size = documentSize(context, uri)
+        if (size != null && size == 0L) {
+            toast(context, "The file is empty")
+            return true
+        }
+        if (size != null && size > maxBytes) {
+            toast(context, "The .dat file is too large")
+            return true
+        }
+        val header = readDatHeader(context, uri)
+        if (header == null) {
+            toast(context, "Unable to read the .dat file")
+            return true
+        }
+        val headerProblem = datHeaderProblem(header, kind)
+        if (headerProblem != null) {
+            toast(context, headerProblem)
+            return true
+        }
         return false
     }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        if (!isAcceptedDat(uri, "Choose a .dat wallet file")) return@rememberLauncherForActivityResult
+        if (rejectBadDat(uri, DatFileKind.WALLET, MAX_IMPORT_BYTES)) return@rememberLauncherForActivityResult
         scope.launch {
             busy = true
             val staged = File(context.cacheDir, "wallet-import-${System.currentTimeMillis()}.dat")
@@ -199,7 +222,7 @@ fun StohnWalletScreen(
 
     val backupExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DAT_FILE_MIME)) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        if (!isAcceptedDat(uri, "Save the backup with a .dat file name")) return@rememberLauncherForActivityResult
+        if (rejectBadDat(uri, kind = null)) return@rememberLauncherForActivityResult
         scope.launch {
             val encryptedFile = File(context.cacheDir, "stohn-backup-${System.currentTimeMillis()}.dat")
             busy = true
@@ -223,7 +246,7 @@ fun StohnWalletScreen(
 
     val backupImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        if (!isAcceptedDat(uri, "Choose a .dat backup file")) return@rememberLauncherForActivityResult
+        if (rejectBadDat(uri, DatFileKind.BACKUP, MAX_BACKUP_BYTES)) return@rememberLauncherForActivityResult
         scope.launch {
             val staged = File(context.cacheDir, "stohn-backup-import-${System.currentTimeMillis()}.dat")
             val destination = File(context.filesDir, "fullmode/stohn-data/restored-wallet")
@@ -332,7 +355,7 @@ fun StohnWalletScreen(
 
     val backupVerifyLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        if (!isAcceptedDat(uri, "Choose a .dat backup file")) return@rememberLauncherForActivityResult
+        if (rejectBadDat(uri, DatFileKind.BACKUP, MAX_BACKUP_BYTES)) return@rememberLauncherForActivityResult
         scope.launch {
             val staged = File(context.cacheDir, "stohn-backup-verify-${System.currentTimeMillis()}.dat")
             busy = true
@@ -375,7 +398,7 @@ fun StohnWalletScreen(
     // offered when the file really is older, so this never produces a second copy of a v3 backup.
     val backupUpgradeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DAT_FILE_MIME)) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        if (!isAcceptedDat(uri, "Save the backup with a .dat file name")) return@rememberLauncherForActivityResult
+        if (rejectBadDat(uri, kind = null)) return@rememberLauncherForActivityResult
         val source = verifySource ?: return@rememberLauncherForActivityResult
         scope.launch {
             val upgraded = File(context.cacheDir, "stohn-backup-upgraded-${System.currentTimeMillis()}.dat")

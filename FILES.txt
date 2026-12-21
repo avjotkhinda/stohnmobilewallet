@@ -173,6 +173,8 @@
 ./app/src/test/java/org/stohncoin/wallet/wallet/WalletRpcTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/WalletToolArgsTest.kt
 ./app/src/test/resources/robolectric.properties
+./app/src/test/resources/wallets/wallet-bdb.dat
+./app/src/test/resources/wallets/wallet-sqlite.dat
 ./build.gradle.kts
 ./config/detekt/detekt.yml
 ./docs/ALERTS.md

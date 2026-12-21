@@ -13,6 +13,9 @@ import android.provider.OpenableColumns
 import android.content.Intent
 import android.util.Log
 import android.widget.Toast
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -516,6 +519,138 @@ const val DAT_FILE_MIME = "application/octet-stream"
 /** True for a file name that ends in `.dat`, ignoring case. */
 fun isDatFileName(name: String?): Boolean =
     name != null && name.length > 4 && name.endsWith(".dat", ignoreCase = true)
+
+/** What the selected `.dat` file must contain. */
+enum class DatFileKind { WALLET, BACKUP }
+
+private val WINDOWS_RESERVED_NAMES = setOf("CON", "PRN", "AUX", "NUL")
+
+private val EXECUTABLE_SIGNATURES = listOf(
+    byteArrayOf(0x7F, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte()),
+    byteArrayOf('M'.code.toByte(), 'Z'.code.toByte()),
+    byteArrayOf(0xFE.toByte(), 0xED.toByte(), 0xFA.toByte(), 0xCE.toByte()),
+    byteArrayOf(0xCE.toByte(), 0xFA.toByte(), 0xED.toByte(), 0xFE.toByte()),
+    byteArrayOf(0xCA.toByte(), 0xFE.toByte(), 0xBA.toByte(), 0xBE.toByte()),
+    byteArrayOf(0xBE.toByte(), 0xBA.toByte(), 0xFE.toByte(), 0xCA.toByte())
+)
+
+private val ARCHIVE_SIGNATURES = listOf(
+    byteArrayOf(0x50, 0x4B, 0x03, 0x04),
+    byteArrayOf(0x50, 0x4B, 0x05, 0x06),
+    byteArrayOf(0x50, 0x4B, 0x07, 0x08),
+    byteArrayOf(0x1F, 0x8B.toByte()),
+    byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07),
+    byteArrayOf(0x37, 0x7A, 0xBC.toByte(), 0xAF.toByte(), 0x27, 0x1C)
+)
+
+/**
+ * Why a `.dat` name is suspicious, or null when it is acceptable.
+ *
+ * The extension alone is not enough: a provider can return a name with a path, a hidden file, a
+ * control or bidirectional character that spoofs the extension, or a Windows device name. The
+ * user sees a specific reason instead of a file that later fails in a confusing way.
+ */
+fun datNameProblem(name: String?): String? {
+    if (!isDatFileName(name)) return "The file name must end in .dat"
+    val fileName = name!!
+    if (fileName != fileName.trim()) return "The file name has spaces at the ends"
+    val stem = fileName.dropLast(4)
+    if (stem.startsWith(".")) return "Hidden .dat files are not accepted"
+    if (fileName.any { it == '/' || it == '\\' }) return "The file name must not contain a path"
+    if (fileName.any { Character.isISOControl(it) || Character.getType(it) == Character.FORMAT.toInt() }) {
+        return "The file name contains hidden or control characters"
+    }
+    if (fileName.any { it in "<>:\"|?*" }) return "The file name contains characters that are not allowed"
+    if (".." in fileName) return "The file name is not valid"
+    if (fileName.toByteArray(Charsets.UTF_8).size > 255) return "The file name is too long"
+    val reserved = stem.uppercase(Locale.US)
+    if (reserved in WINDOWS_RESERVED_NAMES || reserved.matches(Regex("(COM|LPT)[1-9]"))) {
+        return "The file name is reserved by Windows"
+    }
+    return null
+}
+
+/**
+ * Why the first bytes of a `.dat` file are suspicious, or null when the header looks acceptable.
+ *
+ * A wallet import must be a binary database, so executables, archives and text are refused before
+ * Core is asked. A backup must start with a Stohn backup magic, so a renamed executable or document
+ * is refused before it is copied. Core and [org.stohncoin.wallet.wallet.BackupCrypto] still make the
+ * final decision; this check only stops obvious wrong files early.
+ */
+fun datHeaderProblem(header: ByteArray, kind: DatFileKind): String? {
+    if (header.isEmpty()) return "The file is empty"
+    if (kind == DatFileKind.BACKUP) {
+        return if (org.stohncoin.wallet.wallet.BackupCrypto.hasBackupMagic(header)) null
+        else "That file is not a Stohn backup"
+    }
+    if (org.stohncoin.wallet.wallet.BackupCrypto.hasBackupMagic(header)) {
+        return "That is an encrypted backup, not a wallet.dat file"
+    }
+    if (EXECUTABLE_SIGNATURES.any { header.startsWith(it) }) {
+        return "That file looks like an executable, not a wallet.dat file"
+    }
+    if (ARCHIVE_SIGNATURES.any { header.startsWith(it) }) {
+        return "That file looks like an archive, not a wallet.dat file"
+    }
+    if (looksLikeText(header)) return "That file looks like text, not a wallet database"
+    return null
+}
+
+private fun ByteArray.startsWith(prefix: ByteArray): Boolean =
+    size >= prefix.size && prefix.indices.all { this[it] == prefix[it] }
+
+private fun looksLikeText(header: ByteArray): Boolean {
+    if (header.isEmpty()) return false
+    if (header.size >= 3 && header[0] == 0xEF.toByte() && header[1] == 0xBB.toByte() && header[2] == 0xBF.toByte()) return true
+    if (header.size >= 2 && ((header[0] == 0xFF.toByte() && header[1] == 0xFE.toByte()) ||
+            (header[0] == 0xFE.toByte() && header[1] == 0xFF.toByte()))) return true
+    return isPrintableUtf8Text(header)
+}
+
+/**
+ * True only when the whole header is valid UTF-8 and every character is printable text. A stray
+ * byte above 0x7E in a binary header is not valid UTF-8 text, so it does not make a valid wallet
+ * database look like text and does not cause the import to refuse it.
+ */
+private fun isPrintableUtf8Text(header: ByteArray): Boolean {
+    val decoder = Charsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+    val text = try {
+        decoder.decode(ByteBuffer.wrap(header)).toString()
+    } catch (_: CharacterCodingException) {
+        return false
+    }
+    if (text.isEmpty()) return false
+    return text.all { ch ->
+        val type = Character.getType(ch)
+        ch == '\t' || ch == '\n' || ch == '\r' ||
+            (!Character.isISOControl(ch) && type != Character.UNASSIGNED.toInt() &&
+                type != Character.SURROGATE.toInt() && type != Character.PRIVATE_USE.toInt())
+    }
+}
+
+/** Size of a picked document, or null when the provider does not report one. */
+fun documentSize(context: Context, uri: Uri): Long? = runCatching {
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
+    }
+}.getOrNull()
+
+/** First [maxBytes] of a picked document, or null when it cannot be read. */
+fun readDatHeader(context: Context, uri: Uri, maxBytes: Int = 64): ByteArray? = runCatching {
+    context.contentResolver.openInputStream(uri)?.use { input ->
+        val buffer = ByteArray(maxBytes)
+        var total = 0
+        while (total < buffer.size) {
+            val read = input.read(buffer, total, buffer.size - total)
+            if (read < 0) break
+            total += read
+        }
+        buffer.copyOf(total)
+    }
+}.getOrNull()
 
 /** Display name of a document URI, or null when the provider does not report one. */
 fun documentDisplayName(context: Context, uri: Uri): String? = runCatching {

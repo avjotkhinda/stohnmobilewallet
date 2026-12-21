@@ -69,7 +69,7 @@ migrates.
 3. Tap **Export Encrypted Backup** and pick where to save the file. The suggested file name is
    `stohn-wallet-backup.dat`. The backup uses the `.dat` extension because the desktop Stohn wallet
    accepts `.dat` files only. The app refuses to save a backup whose file name does not end in
-   `.dat`.
+   `.dat`, or whose name hides a path, a control character or a Windows device name.
 4. On success, the app records the backup time and resets the sends-since-backup counter. The
    `BackupReminder` prompts again after the configured interval (default 30 days or 20 sends).
 
@@ -84,8 +84,10 @@ see `WalletBackupManagerTest`, `WalletBackupVerifierTest` and `BackupRestoreRoun
 ### From the UI
 
 1. Open **Settings → Backup**, enter the backup password and tap **Test Backup**.
-2. Pick a `.dat` backup file in the document picker. Only `.dat` file names are accepted; the app
-   refuses any other name. It then checks the container magic, so a damaged file still fails.
+2. Pick a `.dat` backup file in the document picker. Only safe `.dat` file names are accepted. The
+   app reads the first bytes before it copies the file and refuses one that does not start with the
+   Stohn backup magic, so a renamed executable, archive or text file fails early. It then checks the
+   rest of the container, so a damaged file still fails.
 3. `BackupVerifier` decrypts and unpacks into the app cache and verifies the container, archive
    entries and manifest checksum. It never touches the live wallet directory.
 4. If the node is running, `CoreWalletMigration.inspect` asks Core itself to open the unpacked
@@ -104,9 +106,9 @@ JVM.
 
 1. Open **Settings → Backup**, enter the backup password for that file, and tap
    **Restore from Backup**.
-2. Pick a `.dat` backup file in the document picker. Only `.dat` file names are accepted. The app
-   copies the file into app cache and verifies it with the backup password; the container magic
-   decides the format, not the extension.
+2. Pick a `.dat` backup file in the document picker. Only safe `.dat` file names are accepted, and
+   the file must start with the Stohn backup magic. The app copies the file into app cache and
+   verifies it with the backup password; the container magic decides the format, not the extension.
 3. On success, a confirmation dialog shows the wallet details recorded in the manifest and any
    notes. Nothing is installed until the user taps **Restore**.
 4. The app decrypts into app-private cache, checks the archive entry allowlist and size limits,
