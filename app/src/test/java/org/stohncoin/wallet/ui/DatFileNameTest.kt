@@ -135,6 +135,26 @@ class DatFileNameTest {
     }
 
     @Test
+    fun `UTF-16 text without a byte-order mark is refused as text`() {
+        assertEquals(
+            "That file looks like text, not a wallet database",
+            datHeaderProblem("secret seed phrase\n".toByteArray(Charsets.UTF_16LE), DatFileKind.WALLET)
+        )
+        assertEquals(
+            "That file looks like text, not a wallet database",
+            datHeaderProblem("secret seed phrase\n".toByteArray(Charsets.UTF_16BE), DatFileKind.WALLET)
+        )
+    }
+
+    @Test
+    fun `UTF-8 text that starts with an emoji is refused as text`() {
+        assertEquals(
+            "That file looks like text, not a wallet database",
+            datHeaderProblem("\uD83D\uDE00 hello".toByteArray(Charsets.UTF_8), DatFileKind.WALLET)
+        )
+    }
+
+    @Test
     fun `real BDB and SQLite wallet files pass the wallet header check`() {
         val bdb = readHeader("wallets/wallet-bdb.dat")
         assertEquals(64, bdb.size)
@@ -146,6 +166,24 @@ class DatFileNameTest {
         assertEquals("That file is not a Stohn backup", datHeaderProblem(bdb, DatFileKind.BACKUP))
 
         val sqlite = readHeader("wallets/wallet-sqlite.dat")
+        assertTrue(sqlite.size >= 16)
+        assertEquals("SQLite format 3\u0000", String(sqlite, 0, 16, Charsets.US_ASCII))
+        assertNull(datHeaderProblem(sqlite, DatFileKind.WALLET))
+        assertEquals("That file is not a Stohn backup", datHeaderProblem(sqlite, DatFileKind.BACKUP))
+    }
+
+    @Test
+    fun `real full wallets with encrypted keys and an active keypool pass the wallet header check`() {
+        val bdb = readHeader("wallets/wallet-bdb-encrypted.dat")
+        assertEquals(64, bdb.size)
+        assertEquals(0x62.toByte(), bdb[12])
+        assertEquals(0x31.toByte(), bdb[13])
+        assertEquals(0x05.toByte(), bdb[14])
+        assertEquals(0x00.toByte(), bdb[15])
+        assertNull(datHeaderProblem(bdb, DatFileKind.WALLET))
+        assertEquals("That file is not a Stohn backup", datHeaderProblem(bdb, DatFileKind.BACKUP))
+
+        val sqlite = readHeader("wallets/wallet-sqlite-encrypted.dat")
         assertTrue(sqlite.size >= 16)
         assertEquals("SQLite format 3\u0000", String(sqlite, 0, 16, Charsets.US_ASCII))
         assertNull(datHeaderProblem(sqlite, DatFileKind.WALLET))

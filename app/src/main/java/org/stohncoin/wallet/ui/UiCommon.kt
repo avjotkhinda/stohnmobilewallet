@@ -605,7 +605,31 @@ private fun looksLikeText(header: ByteArray): Boolean {
     if (header.size >= 3 && header[0] == 0xEF.toByte() && header[1] == 0xBB.toByte() && header[2] == 0xBF.toByte()) return true
     if (header.size >= 2 && ((header[0] == 0xFF.toByte() && header[1] == 0xFE.toByte()) ||
             (header[0] == 0xFE.toByte() && header[1] == 0xFF.toByte()))) return true
+    if (looksLikeUtf16TextWithoutBom(header)) return true
     return isPrintableUtf8Text(header)
+}
+
+/**
+ * True only when the whole header is printable ASCII text stored as UTF-16 without a byte-order
+ * mark. Every code unit must have a zero high byte and a printable low byte, so a binary header
+ * with stray high bytes does not match.
+ */
+private fun looksLikeUtf16TextWithoutBom(header: ByteArray): Boolean {
+    if (header.size < 4 || header.size % 2 != 0) return false
+    return isPrintableAsciiUtf16(header, littleEndian = true) ||
+        isPrintableAsciiUtf16(header, littleEndian = false)
+}
+
+private fun isPrintableAsciiUtf16(header: ByteArray, littleEndian: Boolean): Boolean {
+    var i = 0
+    while (i < header.size) {
+        val low = header[if (littleEndian) i else i + 1].toInt() and 0xFF
+        val high = header[if (littleEndian) i + 1 else i].toInt() and 0xFF
+        if (high != 0) return false
+        if (low != '\t'.code && low != '\n'.code && low != '\r'.code && low !in 0x20..0x7E) return false
+        i += 2
+    }
+    return true
 }
 
 /**
@@ -623,12 +647,17 @@ private fun isPrintableUtf8Text(header: ByteArray): Boolean {
         return false
     }
     if (text.isEmpty()) return false
-    return text.all { ch ->
-        val type = Character.getType(ch)
-        ch == '\t' || ch == '\n' || ch == '\r' ||
-            (!Character.isISOControl(ch) && type != Character.UNASSIGNED.toInt() &&
+    var i = 0
+    while (i < text.length) {
+        val codePoint = text.codePointAt(i)
+        val type = Character.getType(codePoint)
+        val printable = codePoint == '\t'.code || codePoint == '\n'.code || codePoint == '\r'.code ||
+            (!Character.isISOControl(codePoint) && type != Character.UNASSIGNED.toInt() &&
                 type != Character.SURROGATE.toInt() && type != Character.PRIVATE_USE.toInt())
+        if (!printable) return false
+        i += Character.charCount(codePoint)
     }
+    return true
 }
 
 /** Size of a picked document, or null when the provider does not report one. */
