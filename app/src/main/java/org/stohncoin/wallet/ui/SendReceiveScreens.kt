@@ -421,7 +421,10 @@ fun SendPage(
                     // be reached without the user seeing which saved contact it copies.
                     if (lookalike != null) showLookalike = true else showConfirm = true
                 },
-                enabled = !busy && pending.isEmpty() && !corrupt && estimate != null && address.isNotBlank() && (Amounts.parse(amountText) ?: 0L) > 0L && (info?.encrypted != true || passphrase.isNotEmpty()) && (info?.encrypted == true || walletEncryptionAcknowledged),
+                enabled = !busy && pending.isEmpty() && !corrupt && estimate != null &&
+                    address.isNotBlank() && (Amounts.parse(amountText) ?: 0L) > 0L &&
+                    (info?.encrypted != true || passphrase.isNotEmpty()) &&
+                    (info?.encrypted == true || walletEncryptionAcknowledged),
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 shape = RoundedCornerShape(16.dp)
             ) { Text("Review & Send", fontWeight = FontWeight.Bold) }

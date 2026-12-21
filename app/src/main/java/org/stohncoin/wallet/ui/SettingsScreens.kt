@@ -805,7 +805,12 @@ fun BackupPage(
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrect = false, capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None),
                         shape = RoundedCornerShape(14.dp)
                     )
-                    Text("Use at least $MIN_BACKUP_PASSWORD_LENGTH characters. Spaces and symbols are allowed. A long random passphrase is stronger. This password is separate from your wallet passkey. Keep it safe; it cannot be recovered.", color = DarkMuted, fontSize = 10.sp)
+                    Text(
+                        "Use at least $MIN_BACKUP_PASSWORD_LENGTH characters. Spaces and symbols are allowed. " +
+                            "A long random passphrase is stronger. This password is separate from your wallet passkey. " +
+                            "Keep it safe; it cannot be recovered.",
+                        color = DarkMuted, fontSize = 10.sp
+                    )
                     backupPasswordWarning(password)?.let { warning ->
                         Text(warning, color = Color(0xFFE9B455), fontSize = 10.sp)
                     }
@@ -992,7 +997,11 @@ fun SecurityDialog(node: NodeController, info: WalletRpc.WalletInfoSnapshot?, on
                     capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None
                 )
             )
-            Text("Letters, digits, spaces and symbols are allowed. The passkey is sent only to the local Stohn Core RPC and is cleared from the UI state after the operation.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+            Text(
+                "Letters, digits, spaces and symbols are allowed. The passkey is sent only to the local " +
+                    "Stohn Core RPC and is cleared from the UI state after the operation.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp
+            )
         }
     })
 }

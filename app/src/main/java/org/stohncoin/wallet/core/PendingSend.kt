@@ -64,8 +64,10 @@ class PendingSendStore(
     private val prefs: SharedPreferences,
     // One clock for the whole store, so the expiry window is measured the same way no matter
     // who asks: the screen and the controller both end up here.
+    @Suppress("UnusedPrivateProperty")
     private val clock: () -> Long = System::currentTimeMillis,
     // Monotonic clock the user cannot move. Used when the record carries one.
+    @Suppress("UnusedPrivateProperty")
     private val elapsedClock: () -> Long = SystemClock::elapsedRealtime
 ) {
     fun all(): List<PendingSend> = decode(prefs.getString(KEY, null))
