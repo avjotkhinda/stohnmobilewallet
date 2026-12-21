@@ -24,10 +24,10 @@ object AddressPoisoning {
 
     /** Confusable characters are canonicalized before comparison. */
     private val CONFUSABLES = mapOf(
-        '0' to 'o', 'o' to '0',
-        '1' to 'l', 'l' to '1', 'i' to '1',
-        '5' to 's', 's' to '5',
-        '8' to 'b', 'b' to '8'
+        '0' to '0', 'o' to '0',
+        '1' to '1', 'l' to '1', 'i' to '1',
+        '5' to '5', 's' to '5',
+        '8' to '8', 'b' to '8'
     )
 
     private fun canon(c: Char): Char {

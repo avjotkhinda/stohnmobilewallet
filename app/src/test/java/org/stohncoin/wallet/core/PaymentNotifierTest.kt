@@ -135,6 +135,49 @@ class PaymentNotifierTest {
     }
 
     @Test
+    fun notificationPrivacyCanBeTurnedOffAndOn() {
+        assertFalse("notification privacy defaults to off", PaymentNotifier.isPrivacyEnabled(context))
+
+        PaymentNotifier.setPrivacyEnabled(context, true)
+        assertTrue(PaymentNotifier.isPrivacyEnabled(context))
+
+        PaymentNotifier.setPrivacyEnabled(context, false)
+        assertFalse(PaymentNotifier.isPrivacyEnabled(context))
+    }
+
+    @Test
+    fun noticeForHidesAmountsAndAddressesWhenPrivacyEnabled() {
+        val received = tx("r1", "receive", 250L)
+        val sent = tx("s1", "send", -125_000_000L, address = "SRecipientAddressForTests0000000000000000")
+
+        val privateReceived = PaymentNotifier.noticeFor(received, hideDetails = true)
+        assertEquals("💰 Payment received", privateReceived?.title)
+        assertEquals("From a sender", privateReceived?.body)
+
+        val privateSent = PaymentNotifier.noticeFor(sent, hideDetails = true)
+        assertEquals("✅ Payment sent", privateSent?.title)
+        assertEquals("To a recipient", privateSent?.body)
+
+        val publicReceived = PaymentNotifier.noticeFor(received, hideDetails = false)
+        assertEquals("💰 Received: 0.0000025 STOHN", publicReceived?.title)
+    }
+
+    @Test
+    fun planRedactsWhenPrivacyPreferenceIsCached() {
+        PaymentNotifier.setPrivacyEnabled(context, true)
+        // Cache appContext so the fallback in plan() applies even without hideDetails.
+        PaymentNotifier.isPrivacyEnabled(context)
+
+        val received = tx("r1", "receive", 250L)
+        val plan = PaymentNotifier.plan(listOf(received), emptySet(), baselineReady = true, hideDetails = false)
+
+        assertEquals("💰 Payment received", plan.notices.single().title)
+        assertEquals("From a sender", plan.notices.single().body)
+
+        PaymentNotifier.setPrivacyEnabled(context, false)
+    }
+
+    @Test
     fun paymentNotificationsCanBeTurnedOffAndOn() {
         assertTrue("payment notifications default to on", PaymentNotifier.isEnabled(context))
 

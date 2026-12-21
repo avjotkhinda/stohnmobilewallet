@@ -70,4 +70,37 @@ class AddressPoisoningTest {
         assertFalse(AddressPoisoning.looksLike("StohWxyz", "StohWxyz"))
         assertFalse(AddressPoisoning.looksLike("Stohxxxx", "Stohyyyy"))
     }
+
+    @Test
+    fun `confusable characters in the visible ends are treated as the same`() {
+        val saved = AddressBookLabel("St0h" + "n".repeat(20) + "Wxyz", "Alice")
+        val poison = "Stoh" + "m".repeat(20) + "Wxyz"
+
+        assertTrue(AddressPoisoning.looksLike(poison, saved.raw))
+        assertEquals(saved, AddressPoisoning.nearest(poison, listOf(saved)))
+    }
+
+    @Test
+    fun `a long common prefix alone is flagged`() {
+        val saved = AddressBookLabel("Stohnxx" + "n".repeat(20) + "Wxyz", "Alice")
+        val poison = "Stohnxx" + "m".repeat(20) + "Abcd"
+
+        assertTrue(AddressPoisoning.looksLike(poison, saved.raw))
+    }
+
+    @Test
+    fun `a long common suffix alone is flagged`() {
+        val saved = AddressBookLabel("Stohn" + "n".repeat(20) + "Wxyzxx", "Alice")
+        val poison = "Abcde" + "m".repeat(20) + "Wxyzxx"
+
+        assertTrue(AddressPoisoning.looksLike(poison, saved.raw))
+    }
+
+    @Test
+    fun `case differences alone are treated as the same at a glance`() {
+        val saved = AddressBookLabel("STOHN" + "n".repeat(20) + "WXYZ", "Alice")
+        val poison = "stohn" + "m".repeat(20) + "wxyz"
+
+        assertTrue(AddressPoisoning.looksLike(poison, saved.raw))
+    }
 }
