@@ -603,11 +603,18 @@ class NodeControllerNetworkTest {
             override suspend fun stop() = Unit
             override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
                 RuntimeBackend.ToolResult(0, "", "")
-            override suspend fun rpcVoid(method: String, params: JSONArray, walletName: String?) {
-                if (method == "walletpassphrase") unlocked += params.getString(0)
+            override suspend fun rpcVoid(method: String, params: JSONArray, walletName: String?) = Unit
+            override suspend fun rpcPassphraseVoid(
+                method: String,
+                passphrases: List<CharArray>,
+                trailing: List<Any?>,
+                walletName: String?
+            ) {
+                if (method == "walletpassphrase") unlocked += passphrases[0].concatToString()
             }
             override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject =
                 when (method) {
+                    "getwalletinfo" -> JSONObject().put("balance", 0.0).put("unlocked_until", 1L)
                     "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
                     "finalizepsbt" -> JSONObject().put("hex", "00").put("complete", true)
                     "gettransaction" -> {
@@ -705,8 +712,15 @@ class NodeControllerNetworkTest {
                 RuntimeBackend.ToolResult(0, "", "")
             // The unlock and lock calls go through here; without this the fake would dial a real node.
             override suspend fun rpcVoid(method: String, params: JSONArray, walletName: String?) = Unit
+            override suspend fun rpcPassphraseVoid(
+                method: String,
+                passphrases: List<CharArray>,
+                trailing: List<Any?>,
+                walletName: String?
+            ) = Unit
             override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject =
                 when (method) {
+                    "getwalletinfo" -> JSONObject().put("balance", 0.0).put("unlocked_until", 1L)
                     "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
                     "finalizepsbt" -> JSONObject().put("hex", "00").put("complete", true)
                     else -> JSONObject()
@@ -791,8 +805,15 @@ class NodeControllerNetworkTest {
                 override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
                     RuntimeBackend.ToolResult(0, "", "")
                 override suspend fun rpcVoid(method: String, params: JSONArray, walletName: String?) = Unit
+                override suspend fun rpcPassphraseVoid(
+                    method: String,
+                    passphrases: List<CharArray>,
+                    trailing: List<Any?>,
+                    walletName: String?
+                ) = Unit
                 override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject =
                     when (method) {
+                        "getwalletinfo" -> JSONObject().put("balance", 0.0).put("unlocked_until", 1L)
                         "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
                         "finalizepsbt" -> JSONObject().put("hex", "00").put("complete", true)
                         else -> JSONObject()
@@ -938,9 +959,10 @@ class NodeControllerNetworkTest {
         }
     }
 
-    fun aPendingRecordExpiresAfterTheStatedWindow() {
-        // A payment the wallet never lists must not block the send screen forever. The window is
-        // clock-based, so the old record goes even while the node cannot answer.
+    @Test
+    fun anOldPendingRecordKeepsBlockingWhenTheWalletCannotAnswer() {
+        // There is no time-based expiry: a silent wallet is not proof that a payment failed, so an
+        // old record keeps blocking until the wallet answers or the user resolves it.
         val node = node()
         val now = System.currentTimeMillis()
         // The controller holds its own store over its own preferences instance, so write through
@@ -952,7 +974,7 @@ class NodeControllerNetworkTest {
             recipient = "SExpiredAddressForTests000000000000000",
             recipientSatoshis = 10_000L,
             feeSatoshis = 1_000L,
-            createdAtMillis = now - PendingSendExpiry.WINDOW_MILLIS - 1_000L
+            createdAtMillis = now - 5L * 24L * 60L * 60_000L
         )
         val live = PendingSend(
             recipient = "SLiveAddressForTests0000000000000000",

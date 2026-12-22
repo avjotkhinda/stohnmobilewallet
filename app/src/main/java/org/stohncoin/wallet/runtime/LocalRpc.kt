@@ -12,7 +12,24 @@ import java.net.URL
  * exactly one client — one place to audit, one place to fix.
  */
 internal class LocalRpc(private val dataDir: File, private val rpcPort: Int, private val walletName: String? = null) {
-    private fun request(method: String, params: org.json.JSONArray): org.json.JSONObject {
+    private fun request(method: String, params: org.json.JSONArray): org.json.JSONObject = request(method) { guarded ->
+        org.json.JSONObject().apply {
+            put("jsonrpc", "1.0")
+            put("id", "stohn-wallet")
+            put("method", guarded)
+            put("params", params)
+        }.toString().toByteArray(Charsets.UTF_8)
+    }
+
+    private fun requestWithPassphrases(
+        method: String,
+        passphrases: List<CharArray>,
+        trailing: List<Any?> = emptyList()
+    ): org.json.JSONObject = request(method) { guarded ->
+        passphraseBody(guarded, passphrases, trailing)
+    }
+
+    private fun request(method: String, buildBody: (String) -> ByteArray): org.json.JSONObject {
         val guardedMethod = KeyExportGuard.requireRpcMethod(method)
         val cookie = File(dataDir, ".cookie")
         check(cookie.isFile && cookie.length() > 0L) { "Core RPC cookie not available yet" }
@@ -33,13 +50,13 @@ internal class LocalRpc(private val dataDir: File, private val rpcPort: Int, pri
             val auth = android.util.Base64.encodeToString(cookie.readBytes(), android.util.Base64.NO_WRAP)
             connection.setRequestProperty("Authorization", "Basic $auth")
             connection.setRequestProperty("Content-Type", "application/json")
-            val body = org.json.JSONObject().apply {
-                put("jsonrpc", "1.0")
-                put("id", "stohn-wallet")
-                put("method", guardedMethod)
-                put("params", params)
-            }.toString()
-            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val body = buildBody(guardedMethod)
+            try {
+                connection.outputStream.use { it.write(body) }
+            } finally {
+                // The body may hold a passphrase; wipe it as soon as the bytes are written.
+                body.fill(0)
+            }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             // Bounded: a wedged or hostile node on loopback cannot make this read until the heap
@@ -56,6 +73,43 @@ internal class LocalRpc(private val dataDir: File, private val rpcPort: Int, pri
         }
     }
 
+    /**
+     * Builds a JSON-RPC body with passphrases written straight from their CharArrays as UTF-8
+     * bytes. No immutable String copy of a passphrase is made, and the temporary buffer is wiped
+     * after the body is copied out.
+     */
+    internal fun passphraseBody(
+        method: String,
+        passphrases: List<CharArray>,
+        trailing: List<Any?> = emptyList()
+    ): ByteArray {
+        val body = WipeableBody()
+        try {
+            body.ascii("{\"jsonrpc\":\"1.0\",\"id\":\"stohn-wallet\",\"method\":")
+            body.jsonString(method.toCharArray())
+            body.ascii(",\"params\":[")
+            var first = true
+            for (passphrase in passphrases) {
+                if (!first) body.byte(','.code)
+                body.jsonString(passphrase)
+                first = false
+            }
+            if (trailing.isNotEmpty()) {
+                val trailingArray = org.json.JSONArray()
+                trailing.forEach { trailingArray.put(it) }
+                val inner = trailingArray.toString().removePrefix("[").removeSuffix("]")
+                if (inner.isNotEmpty()) {
+                    if (!first) body.byte(','.code)
+                    body.ascii(inner)
+                }
+            }
+            body.ascii("]}")
+            return body.toByteArray()
+        } finally {
+            body.wipe()
+        }
+    }
+
     fun objectResult(method: String, params: org.json.JSONArray = org.json.JSONArray()): org.json.JSONObject =
         request(method, params).optJSONObject("result") ?: error("RPC result for $method is not an object")
 
@@ -67,6 +121,22 @@ internal class LocalRpc(private val dataDir: File, private val rpcPort: Int, pri
 
     fun voidResult(method: String, params: org.json.JSONArray = org.json.JSONArray()) {
         val response = request(method, params)
+        require(response.has("result")) { "RPC response for $method has no result field" }
+        require(response.isNull("result")) { "RPC result for $method was expected to be null" }
+    }
+
+    fun stringResultWithPassphrases(
+        method: String,
+        passphrases: List<CharArray>,
+        trailing: List<Any?> = emptyList()
+    ): String = requestWithPassphrases(method, passphrases, trailing).optString("result")
+
+    fun voidResultWithPassphrases(
+        method: String,
+        passphrases: List<CharArray>,
+        trailing: List<Any?> = emptyList()
+    ) {
+        val response = requestWithPassphrases(method, passphrases, trailing)
         require(response.has("result")) { "RPC response for $method has no result field" }
         require(response.isNull("result")) { "RPC result for $method was expected to be null" }
     }
@@ -88,6 +158,87 @@ internal class LocalRpc(private val dataDir: File, private val rpcPort: Int, pri
             total += n
         }
         return String(text.toByteArray(), Charsets.UTF_8)
+    }
+
+    /** Growable byte buffer whose backing array can be wiped after a secret has been written. */
+    private class WipeableBody(initialSize: Int = 256) {
+        private var buf = ByteArray(initialSize)
+        private var size = 0
+
+        private fun ensure(extra: Int) {
+            if (size + extra <= buf.size) return
+            val old = buf
+            buf = old.copyOf(maxOf(old.size * 2, size + extra))
+            old.fill(0)
+        }
+
+        fun byte(b: Int) {
+            ensure(1)
+            buf[size++] = b.toByte()
+        }
+
+        fun ascii(text: String) {
+            ensure(text.length)
+            for (ch in text) buf[size++] = ch.code.toByte()
+        }
+
+        fun jsonString(chars: CharArray) {
+            byte('"'.code)
+            var i = 0
+            while (i < chars.size) {
+                val c = chars[i]
+                when {
+                    c == '"' -> ascii("\\\"")
+                    c == '\\' -> ascii("\\\\")
+                    c == '\b' -> ascii("\\b")
+                    c == '\u000C' -> ascii("\\f")
+                    c == '\n' -> ascii("\\n")
+                    c == '\r' -> ascii("\\r")
+                    c == '\t' -> ascii("\\t")
+                    c.code < 0x20 -> ascii("\\u%04x".format(java.util.Locale.ROOT, c.code))
+                    c.code < 0x80 -> byte(c.code)
+                    else -> {
+                        val cp: Int
+                        if (Character.isHighSurrogate(c) && i + 1 < chars.size &&
+                            Character.isLowSurrogate(chars[i + 1])
+                        ) {
+                            cp = Character.toCodePoint(c, chars[i + 1])
+                            i++
+                        } else if (Character.isSurrogate(c)) {
+                            cp = 0xFFFD
+                        } else {
+                            cp = c.code
+                        }
+                        when {
+                            cp < 0x800 -> {
+                                byte(0xC0 or (cp shr 6))
+                                byte(0x80 or (cp and 0x3F))
+                            }
+                            cp < 0x10000 -> {
+                                byte(0xE0 or (cp shr 12))
+                                byte(0x80 or ((cp shr 6) and 0x3F))
+                                byte(0x80 or (cp and 0x3F))
+                            }
+                            else -> {
+                                byte(0xF0 or (cp shr 18))
+                                byte(0x80 or ((cp shr 12) and 0x3F))
+                                byte(0x80 or ((cp shr 6) and 0x3F))
+                                byte(0x80 or (cp and 0x3F))
+                            }
+                        }
+                    }
+                }
+                i++
+            }
+            byte('"'.code)
+        }
+
+        fun toByteArray(): ByteArray = buf.copyOf(size)
+
+        fun wipe() {
+            buf.fill(0)
+            size = 0
+        }
     }
 
     private companion object {

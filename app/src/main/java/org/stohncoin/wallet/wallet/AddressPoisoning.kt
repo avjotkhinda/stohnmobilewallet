@@ -13,9 +13,9 @@ package org.stohncoin.wallet.wallet
  *
  * This is a warning, not a block. A user who really does mean the new address can continue.
  *
- * Heuristics are deliberately wider than an exact character match: confusable characters (for
- * example 0/O and 1/l) and case differences also count as "the same at a glance", because that is
- * how an attacker makes two addresses read as one.
+ * Confusable characters (for example 0/O and 1/l) and case differences count as "the same at a
+ * glance", because that is how an attacker makes two addresses read as one. A match still needs
+ * both visible ends to agree, so an address with only a shared prefix or suffix is not flagged.
  */
 object AddressPoisoning {
 
@@ -48,12 +48,7 @@ object AddressPoisoning {
         if (candidate.trim() == saved.trim()) return false
         val prefixMatch = c.take(VISIBLE_CHARS) == s.take(VISIBLE_CHARS)
         val suffixMatch = c.takeLast(VISIBLE_CHARS) == s.takeLast(VISIBLE_CHARS)
-        if (prefixMatch && suffixMatch) return true
-        // Wider heuristics: a long common prefix or suffix alone can also imitate a trusted
-        // address at a glance, so flag those as well.
-        val commonPrefix = c.zip(s).takeWhile { (a, b) -> a == b }.size
-        val commonSuffix = c.reversed().zip(s.reversed()).takeWhile { (a, b) -> a == b }.size
-        return commonPrefix >= VISIBLE_CHARS + 2 || commonSuffix >= VISIBLE_CHARS + 2
+        return prefixMatch && suffixMatch
     }
 
     fun nearest(candidate: String, saved: List<AddressBookLabel>): AddressBookLabel? {

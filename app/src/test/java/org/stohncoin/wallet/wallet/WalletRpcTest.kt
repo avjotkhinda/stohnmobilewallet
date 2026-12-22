@@ -69,6 +69,32 @@ class WalletRpcTest {
         override suspend fun rpcVoid(method: String, params: JSONArray, walletName: String?) {
             record(method, params, walletName)
         }
+
+        private fun passphraseParams(passphrases: List<CharArray>, trailing: List<Any?>): JSONArray =
+            JSONArray().also { params ->
+                passphrases.forEach { params.put(it.concatToString()) }
+                trailing.forEach { params.put(it) }
+            }
+
+        override suspend fun rpcPassphraseString(
+            method: String,
+            passphrases: List<CharArray>,
+            trailing: List<Any?>,
+            walletName: String?
+        ): String {
+            record(method, passphraseParams(passphrases, trailing), walletName)
+            stringFailure?.let { throw it }
+            return stringReply
+        }
+
+        override suspend fun rpcPassphraseVoid(
+            method: String,
+            passphrases: List<CharArray>,
+            trailing: List<Any?>,
+            walletName: String?
+        ) {
+            record(method, passphraseParams(passphrases, trailing), walletName)
+        }
     }
 
     private val runtime = FakeRuntime()

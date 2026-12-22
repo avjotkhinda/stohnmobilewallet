@@ -49,7 +49,6 @@ import kotlinx.coroutines.withContext
 import org.stohncoin.wallet.R
 import org.stohncoin.wallet.core.NodeController
 import org.stohncoin.wallet.core.PendingSend
-import org.stohncoin.wallet.core.PendingSendExpiry
 import org.stohncoin.wallet.core.PendingSendStateCorruptException
 import org.stohncoin.wallet.core.PendingSendUnresolvedException
 import org.stohncoin.wallet.core.SendGateway
@@ -126,8 +125,8 @@ fun SendPage(
     var showConfirm by remember { mutableStateOf(false) }
     // Payments Core may have accepted without a reply. Loaded once per visit; a send refreshes it.
     var pending by remember { mutableStateOf<List<PendingSend>>(emptyList()) }
-    // Payments the 24-hour window retired. They no longer block a send, so they are shown until
-    // the user dismisses them: the payment may still be on its way.
+    // Payments retired by older builds. They do not block a send, so they are shown until the
+    // user dismisses them: the payment may still be on its way.
     var retired by remember { mutableStateOf<List<PendingSend>>(emptyList()) }
     // The one payment the user is about to resolve. Held so the confirmation can name it exactly.
     var resolveTarget by remember { mutableStateOf<PendingSend?>(null) }
@@ -281,8 +280,7 @@ fun SendPage(
                                     scope.launch {
                                         onBusy(true)
                                         pending = runCatching { node.pendingSends() }.getOrDefault(pending)
-                                        // A record can expire while the screen is open; refresh the
-                                        // retired list too, so it shows up without reopening.
+                                        // Refresh the retired list too, so it stays current.
                                         retired = runCatching { node.retiredSends() }.getOrDefault(retired)
                                         onBusy(false)
                                     }
@@ -403,7 +401,7 @@ fun SendPage(
                     if (amount == null || amount <= 0L || address.isBlank()) return@OutlinedButton
                     scope.launch {
                         onBusy(true)
-                        runCatching { estimate = node.estimateFee(address, amount, subtractFee, confTarget, selectedInputs, org.stohncoin.wallet.core.SendSettings.isRbfEnabled(context)) }
+                        runCatching { estimate = node.estimateFee(address, amount, subtractFee, confTarget, selectedInputs) }
                             .onFailure { toast(context, "Fee estimate failed: ${it.message}") }
                         onBusy(false)
                     }
@@ -506,7 +504,7 @@ fun SendPage(
                     DetailRow("Network fee", estimate?.let { Amounts.formatFixed(it.feeSatoshis) + " STOHN" } ?: "Estimated above")
                     DetailRow("Wallet total", estimate?.let { Amounts.formatFixed(it.totalSatoshis) + " STOHN" } ?: "—")
                     DetailRow("Fee target", FeePreset.of(feePreset).name)
-                    DetailRow("Replaceable", if (org.stohncoin.wallet.core.SendSettings.isRbfEnabled(context)) "Yes (RBF): an unconfirmed payment can be replaced with a higher fee" else "No (RBF off): the payment cannot be replaced")
+                    DetailRow("Replaceable", "Yes (RBF): an unconfirmed payment can be replaced with a higher fee")
                     if (highFee) {
                         Text(
                             "This network fee is unusually high compared with the amount sent.",
@@ -901,7 +899,13 @@ internal fun isHighFee(feeSatoshis: Long, recipientSatoshis: Long): Boolean =
 private fun persistLabel(dir: File, address: String, label: String, key: javax.crypto.SecretKey? = null) {
     if (address.isBlank()) return
     val trimmed = label.trim()
-    val others = AddressBook.load(dir, key).labels.filter { it.raw != address }
+    // Only a readable or empty book may be edited. An unreadable book is preserved as it is, so a
+    // save never replaces labels that could not be loaded.
+    val others = when (val state = AddressBook.loadState(dir, key)) {
+        is AddressBookLoadState.Loaded -> state.book.labels
+        AddressBookLoadState.Empty -> emptyList()
+        else -> return
+    }.filter { it.raw != address }
     val updated = if (trimmed.isEmpty()) others else others + AddressBookLabel(address, trimmed)
     AddressBook.save(dir, updated, key)
 }

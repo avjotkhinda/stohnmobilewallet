@@ -15,8 +15,7 @@ interface SendGateway {
         amountSatoshis: Long,
         subtractFeeFromAmount: Boolean,
         confTarget: Int? = null,
-        inputs: List<WalletRpc.Utxo> = emptyList(),
-        replaceable: Boolean = true
+        inputs: List<WalletRpc.Utxo> = emptyList()
     ): WalletRpc.FeeEstimate
 
     /** Signs and broadcasts the exact funded transaction [estimate] quoted. */
@@ -46,7 +45,7 @@ interface SendGateway {
     suspend fun resolvePendingSend(intent: PendingSend): List<PendingSend> = pendingSends()
 
     /**
-     * Payments whose window ran out and that the user has not dismissed yet, newest last.
+     * Payments retired by older builds and not dismissed yet, newest last.
      *
      * They no longer block a send, but they may still exist on the network, so the send screen
      * names them until the user reads the warning and dismisses it. Empty by default.
@@ -73,3 +72,8 @@ interface SendGateway {
      */
     suspend fun discardCorruptPendingSends(): Boolean = false
 }
+
+/** A send was refused because the wallet has no passkey, so its file is not encrypted. */
+class WalletEncryptionRequiredException : IllegalStateException(
+    "Set a wallet passkey before sending"
+)

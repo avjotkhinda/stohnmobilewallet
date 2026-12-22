@@ -85,7 +85,8 @@ fun StohnWalletScreen(
     var balance by remember { mutableLongStateOf(0L) }
     var transactions by remember { mutableStateOf(emptyList<WalletRpc.WalletTransaction>()) }
     var walletInfo by remember { mutableStateOf<WalletRpc.WalletInfoSnapshot?>(null) }
-    // False while an unencrypted wallet has not been explicitly acknowledged by the user.
+    // False while the wallet has no passkey. The dialog below cannot be dismissed without
+    // setting a passkey, and the controller also refuses every send from an unencrypted wallet.
     var unencryptedAcked by remember { mutableStateOf(true) }
     var receiveAddresses by remember { mutableStateOf(emptyList<NodeController.ReceiveAddressSummary>()) }
     // A backup password must not be persisted into saved state, so it lives in a plain remember holder.
@@ -450,13 +451,12 @@ fun StohnWalletScreen(
     }
 
     LaunchedEffect(walletInfo?.encrypted, state.status) {
-        unencryptedAcked = if (walletInfo?.encrypted == false) {
-            node.isUnencryptedWalletAcknowledged()
-        } else true
+        unencryptedAcked = walletInfo?.encrypted == true
     }
     // New wallets are created without a passkey. The app-lock PIN does not encrypt the wallet
-    // database, so the user must either set a passkey or explicitly accept the risk first.
-    if (walletInfo?.encrypted == false && !unencryptedAcked) {
+    // database, so normal use is blocked until the user sets a wallet passkey. There is no
+    // bypass: the dialog has no dismiss button and the controller refuses sends without one.
+    if (walletInfo?.encrypted == false) {
         AlertDialog(
             onDismissRequest = {},
             title = { Text("Wallet is not encrypted", fontWeight = FontWeight.Bold) },
@@ -467,7 +467,7 @@ fun StohnWalletScreen(
                         fontSize = 12.sp
                     )
                     Text(
-                        "Without a wallet passkey, anyone who gets the wallet file could recover its private keys. Set a passkey before you receive or send funds.",
+                        "Without a wallet passkey, anyone who gets the wallet file could recover its private keys. Set a passkey now to continue.",
                         color = DarkMuted,
                         fontSize = 11.sp
                     )
@@ -475,12 +475,6 @@ fun StohnWalletScreen(
             },
             confirmButton = {
                 Button(onClick = { route = "security" }) { Text("Set wallet passkey") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    node.acknowledgeUnencryptedWallet()
-                    unencryptedAcked = true
-                }) { Text("I understand, continue unencrypted") }
             }
         )
     }

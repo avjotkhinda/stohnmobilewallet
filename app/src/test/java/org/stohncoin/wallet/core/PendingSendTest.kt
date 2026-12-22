@@ -68,32 +68,11 @@ class PendingSendTest {
     }
 
     @Test
-    fun `a record is retired once the stated window has passed`() {
-        val fresh = intent(at = now)
-        val justInside = intent(amount = 2_000L, at = now - PendingSendExpiry.WINDOW_MILLIS + 1L)
-        val atTheEdge = intent(amount = 3_000L, at = now - PendingSendExpiry.WINDOW_MILLIS)
-
-        assertFalse("a fresh record must stay pending", PendingSendExpiry.isExpired(fresh, now, now))
-        assertFalse(
-            "a record one millisecond inside the window must stay",
-            PendingSendExpiry.isExpired(justInside, now, now)
-        )
-        assertTrue(
-            "a record at the window must be retired",
-            PendingSendExpiry.isExpired(atTheEdge, now, now)
-        )
-        assertEquals(
-            listOf(fresh, justInside),
-            PendingSendExpiry.keepUnexpired(listOf(fresh, justInside, atTheEdge), now, now)
-        )
-    }
-
-    @Test
     fun `reading the live list never retires a record by time alone`() {
         // An unresolved payment stays blocking until Core reports its exact transaction or the
         // user resolves it. A silent wallet is not proof that the payment failed.
         val clockStore = PendingSendStore(prefs, { now })
-        val old = intent(at = now - PendingSendExpiry.WINDOW_MILLIS * 5)
+        val old = intent(at = now - 5L * 24L * 60L * 60_000L)
         val fresh = intent(amount = 2_000L, at = now)
         clockStore.record(old)
         clockStore.record(fresh)
@@ -237,11 +216,59 @@ class PendingSendTest {
         assertEquals(listOf(intent()), left)
     }
 
-    @Test
-    fun `an entry that is not an object is skipped`() {
-        prefs.edit().putString(PendingSendStore.KEY, "[42,{\"recipient\":\"$recipient\"}]").commit()
+    private fun validJson(at: Long = now): String =
+        "{\"recipient\":\"$recipient\",\"recipientSatoshis\":125000000,\"feeSatoshis\":1000,\"createdAtMillis\":$at}"
 
-        assertEquals(listOf(PendingSend(recipient, 0L, 0L, 0L)), store.all())
+    @Test
+    fun `a valid array with one malformed entry is corrupt and preserved`() {
+        // A partial list can hide a payment with an uncertain broadcast, so the whole record set
+        // must be treated as damaged: no healthy entry is read and nothing is rewritten.
+        val raw = "[${validJson()},{\"recipient\":\"$recipient\"}]"
+        prefs.edit().putString(PendingSendStore.KEY, raw).commit()
+
+        assertTrue("one bad entry makes the whole list corrupt", store.isCorrupt())
+        assertTrue("no partial list may be used for reconciliation", store.all().isEmpty())
+        assertEquals("the raw text is untouched", raw, prefs.getString(PendingSendStore.KEY, null))
+    }
+
+    @Test
+    fun `a non-object entry and a bad field type are corrupt`() {
+        val nonObject = "[42,${validJson()}]"
+        prefs.edit().putString(PendingSendStore.KEY, nonObject).commit()
+        assertTrue(store.isCorrupt())
+
+        val badType = "[{\"recipient\":\"$recipient\",\"recipientSatoshis\":\"lots\",\"feeSatoshis\":1000,\"createdAtMillis\":$now}]"
+        prefs.edit().putString(PendingSendStore.KEY, badType).commit()
+        assertTrue("a string amount is not a valid record", store.isCorrupt())
+        assertTrue(store.all().isEmpty())
+    }
+
+    @Test
+    fun `a corrupt mixed list survives a restart and refuses new records`() {
+        val raw = "[${validJson()},{\"recipient\":\"$recipient\"}]"
+        prefs.edit().putString(PendingSendStore.KEY, raw).commit()
+
+        val restarted = PendingSendStore(prefs)
+        assertTrue("a restart must keep reporting the damage", restarted.isCorrupt())
+
+        val failure = runCatching { restarted.record(intent()) }.exceptionOrNull()
+        assertTrue(
+            "a new record must not overwrite the damaged list",
+            failure is PendingSendStateCorruptException
+        )
+        assertEquals("the raw text is still there", raw, prefs.getString(PendingSendStore.KEY, null))
+    }
+
+    @Test
+    fun `discarding a mixed corrupt list keeps the raw text and clears the block`() {
+        val raw = "[${validJson()},{\"recipient\":\"$recipient\"}]"
+        prefs.edit().putString(PendingSendStore.KEY, raw).commit()
+
+        store.discardCorrupt()
+
+        assertFalse(store.isCorrupt())
+        assertTrue(store.all().isEmpty())
+        assertEquals(raw, prefs.getString(PendingSendStore.DAMAGED_KEY, null))
     }
 
     @Test

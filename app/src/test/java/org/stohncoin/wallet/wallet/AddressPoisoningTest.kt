@@ -81,19 +81,21 @@ class AddressPoisoningTest {
     }
 
     @Test
-    fun `a long common prefix alone is flagged`() {
+    fun `a long common prefix alone is not flagged`() {
         val saved = AddressBookLabel("Stohnxx" + "n".repeat(20) + "Wxyz", "Alice")
-        val poison = "Stohnxx" + "m".repeat(20) + "Abcd"
+        val other = "Stohnxx" + "m".repeat(20) + "Abcd"
 
-        assertTrue(AddressPoisoning.looksLike(poison, saved.raw))
+        assertFalse(AddressPoisoning.looksLike(other, saved.raw))
+        assertNull(AddressPoisoning.nearest(other, listOf(saved)))
     }
 
     @Test
-    fun `a long common suffix alone is flagged`() {
+    fun `a long common suffix alone is not flagged`() {
         val saved = AddressBookLabel("Stohn" + "n".repeat(20) + "Wxyzxx", "Alice")
-        val poison = "Abcde" + "m".repeat(20) + "Wxyzxx"
+        val other = "Abcde" + "m".repeat(20) + "Wxyzxx"
 
-        assertTrue(AddressPoisoning.looksLike(poison, saved.raw))
+        assertFalse(AddressPoisoning.looksLike(other, saved.raw))
+        assertNull(AddressPoisoning.nearest(other, listOf(saved)))
     }
 
     @Test

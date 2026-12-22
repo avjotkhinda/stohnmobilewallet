@@ -2,6 +2,7 @@ package org.stohncoin.wallet.core
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import org.robolectric.Shadows.shadowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -18,6 +19,8 @@ class PaymentNotifierTest {
     @Before
     fun setUp() {
         context.getSharedPreferences(PaymentNotifier.PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+        // Most tests check the detailed text; privacy tests turn it back on explicitly.
+        PaymentNotifier.setPrivacyEnabled(context, false)
     }
 
     private fun tx(
@@ -135,14 +138,15 @@ class PaymentNotifierTest {
     }
 
     @Test
-    fun notificationPrivacyCanBeTurnedOffAndOn() {
-        assertFalse("notification privacy defaults to off", PaymentNotifier.isPrivacyEnabled(context))
-
-        PaymentNotifier.setPrivacyEnabled(context, true)
-        assertTrue(PaymentNotifier.isPrivacyEnabled(context))
+    fun notificationPrivacyDefaultsToOnAndCanBeTurnedOffAndOn() {
+        context.getSharedPreferences(PaymentNotifier.PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+        assertTrue("notification privacy defaults to on", PaymentNotifier.isPrivacyEnabled(context))
 
         PaymentNotifier.setPrivacyEnabled(context, false)
         assertFalse(PaymentNotifier.isPrivacyEnabled(context))
+
+        PaymentNotifier.setPrivacyEnabled(context, true)
+        assertTrue(PaymentNotifier.isPrivacyEnabled(context))
     }
 
     @Test
@@ -150,6 +154,7 @@ class PaymentNotifierTest {
         val received = tx("r1", "receive", 250L)
         val sent = tx("s1", "send", -125_000_000L, address = "SRecipientAddressForTests0000000000000000")
 
+        PaymentNotifier.setPrivacyEnabled(context, false)
         val privateReceived = PaymentNotifier.noticeFor(received, hideDetails = true)
         assertEquals("💰 Payment received", privateReceived?.title)
         assertEquals("From a sender", privateReceived?.body)
@@ -163,16 +168,38 @@ class PaymentNotifierTest {
     }
 
     @Test
-    fun planRedactsWhenPrivacyPreferenceIsCached() {
+    fun planUsesOnlyTheExplicitHideDetailsParameter() {
+        // The pure planning function has no Context: redaction comes only from hideDetails, not
+        // from hidden process state or an earlier context call.
         PaymentNotifier.setPrivacyEnabled(context, true)
-        // Cache appContext so the fallback in plan() applies even without hideDetails.
-        PaymentNotifier.isPrivacyEnabled(context)
-
         val received = tx("r1", "receive", 250L)
-        val plan = PaymentNotifier.plan(listOf(received), emptySet(), baselineReady = true, hideDetails = false)
 
-        assertEquals("💰 Payment received", plan.notices.single().title)
-        assertEquals("From a sender", plan.notices.single().body)
+        val publicPlan = PaymentNotifier.plan(listOf(received), emptySet(), baselineReady = true, hideDetails = false)
+        assertEquals("💰 Received: 0.0000025 STOHN", publicPlan.notices.single().title)
+        assertEquals("From GAFAUH…WRBD", publicPlan.notices.single().body)
+
+        val privatePlan = PaymentNotifier.plan(listOf(received), emptySet(), baselineReady = true, hideDetails = true)
+        assertEquals("💰 Payment received", privatePlan.notices.single().title)
+        assertEquals("From a sender", privatePlan.notices.single().body)
+
+        PaymentNotifier.setPrivacyEnabled(context, false)
+    }
+
+    @Test
+    fun observeReadsPrivacyPreferenceWithoutAnyPriorContextCall() {
+        PaymentNotifier.setPrivacyEnabled(context, true)
+        shadowOf(context as android.app.Application).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val received = tx("r1", "receive", 250L)
+
+        // No isPrivacyEnabled() call before observe: the preference must be read fresh here.
+        PaymentNotifier.observe(context, emptyList(), "MAINNET:privacy-test")
+        PaymentNotifier.observe(context, listOf(received), "MAINNET:privacy-test")
+
+        val manager = context.getSystemService(android.app.NotificationManager::class.java)
+        val posted = shadowOf(manager).allNotifications
+        assertTrue("a new payment must post a notification", posted.isNotEmpty())
+        val title = posted.last().extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString()
+        assertEquals("💰 Payment received", title)
 
         PaymentNotifier.setPrivacyEnabled(context, false)
     }

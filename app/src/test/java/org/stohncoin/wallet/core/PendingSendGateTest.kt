@@ -99,8 +99,19 @@ class PendingSendGateTest {
             if (method == "walletpassphrase" && unlockDelayMillis > 0L) delay(unlockDelayMillis)
         }
 
+        override suspend fun rpcPassphraseVoid(
+            method: String,
+            passphrases: List<CharArray>,
+            trailing: List<Any?>,
+            walletName: String?
+        ) {
+            // Holds the first send inside its RPC long enough for a second caller to reach the gate.
+            if (method == "walletpassphrase" && unlockDelayMillis > 0L) delay(unlockDelayMillis)
+        }
+
         override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject =
             when (method) {
+                "getwalletinfo" -> JSONObject().put("balance", 0.0).put("unlocked_until", 1L)
                 "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
                 "finalizepsbt" -> {
                     finalized++
@@ -163,6 +174,75 @@ class PendingSendGateTest {
             failures.count { it.isAmbiguousBroadcast() }
         )
         assertEquals("one ambiguous payment is recorded", 1, node.pendingSendIntents().size)
+    }
+
+    @Test
+    fun `a mixed corrupt pending store blocks every send and preserves the raw text`() = runBlocking {
+        val fake = FakeNode()
+        backendField.set(node, fake)
+        val raw = "[{\"recipient\":\"$recipient\",\"recipientSatoshis\":10000,\"feeSatoshis\":1000,\"createdAtMillis\":1},{\"recipient\":\"$recipient\"}]"
+        prefs.edit().putString(PendingSendStore.KEY, raw).commit()
+
+        val outcome = runCatching { node.send(estimate(), null) }
+
+        assertTrue(
+            "a single malformed entry must block the send as corrupt",
+            outcome.exceptionOrNull() is PendingSendStateCorruptException
+        )
+        assertEquals("nothing may reach Core", 0, fake.broadcasts)
+        assertEquals("nothing may be finalized", 0, fake.finalized)
+        assertEquals("the original text must be preserved", raw, prefs.getString(PendingSendStore.KEY, null))
+        assertTrue("the store still reports itself damaged after a restart", PendingSendStore(prefs).isCorrupt())
+
+        // The user resolves the damaged list by hand; the copy is kept for the record.
+        assertTrue(node.discardCorruptPendingSends())
+        assertEquals(raw, prefs.getString(PendingSendStore.DAMAGED_KEY, null))
+        assertFalse(node.isPendingSendsCorrupt())
+    }
+
+    @Test
+    fun `an unencrypted wallet cannot send`() = runBlocking {
+        val fake = object : RuntimeBackend {
+            var finalized = 0
+            var broadcasts = 0
+            override val dataDir: File = File("/tmp/fake-unencrypted")
+            override val rpcPort: Int = 10810
+            override fun corePath(file: File): String = file.absolutePath
+            override suspend fun start() = Unit
+            override suspend fun stop() = Unit
+            override fun runWalletTool(
+                workspace: File,
+                walletName: String,
+                command: String,
+                dumpFile: File?,
+                walletFormat: String?
+            ): RuntimeBackend.ToolResult = RuntimeBackend.ToolResult(0, "", "")
+            override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject =
+                when (method) {
+                    "getwalletinfo" -> JSONObject().put("balance", 0.0)
+                    "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
+                    "finalizepsbt" -> {
+                        finalized++
+                        JSONObject().put("hex", "00").put("complete", true)
+                    }
+                    else -> JSONObject()
+                }
+            override suspend fun rpcString(method: String, params: JSONArray, walletName: String?): String {
+                if (method == "sendrawtransaction") broadcasts++
+                return "sent"
+            }
+            override suspend fun rpcArray(method: String, params: JSONArray, walletName: String?): JSONArray = JSONArray()
+        }
+        backendField.set(node, fake)
+
+        val outcome = runCatching { node.send(estimate(), null) }
+
+        assertTrue(
+            "an unencrypted wallet must be refused before signing",
+            outcome.exceptionOrNull() is WalletEncryptionRequiredException
+        )
+        assertEquals("nothing may be finalized", 0, fake.finalized)
+        assertEquals("nothing may be broadcast", 0, fake.broadcasts)
     }
 
     @Test

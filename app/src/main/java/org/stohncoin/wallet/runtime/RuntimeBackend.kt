@@ -92,6 +92,31 @@ interface RuntimeBackend {
         withContext(Dispatchers.IO) { LocalRpc(dataDir, rpcPort, walletName).voidResult(method, params) }
     }
 
+    /**
+     * A wallet RPC that carries a passphrase. The passphrase is serialised straight from its
+     * CharArray into the request bytes, so no immutable String copy is created.
+     */
+    suspend fun rpcPassphraseString(
+        method: String,
+        passphrases: List<CharArray>,
+        trailing: List<Any?> = emptyList(),
+        walletName: String? = null
+    ): String = withContext(Dispatchers.IO) {
+        LocalRpc(dataDir, rpcPort, walletName).stringResultWithPassphrases(method, passphrases, trailing)
+    }
+
+    /** A void wallet RPC that carries one or more passphrases without String copies. */
+    suspend fun rpcPassphraseVoid(
+        method: String,
+        passphrases: List<CharArray>,
+        trailing: List<Any?> = emptyList(),
+        walletName: String? = null
+    ) {
+        withContext(Dispatchers.IO) {
+            LocalRpc(dataDir, rpcPort, walletName).voidResultWithPassphrases(method, passphrases, trailing)
+        }
+    }
+
     /** A fresh workspace for the official wallet tool: one per migration, never the live wallet. */
     fun createWalletToolWorkspace(prefix: String): File {
         val dir = File(dataDir, "migration-$prefix-${UUID.randomUUID()}")

@@ -20,10 +20,9 @@ data class PendingSend(
     val recipientSatoshis: Long,
     val feeSatoshis: Long,
     val createdAtMillis: Long,
-    // Monotonic time since boot when the record was written. The device clock can be moved by the
-    // user, so the expiry is measured against this when it is present; a record written before a
-    // reboot has a larger value than the current one and is therefore never treated as expired by
-    // that reboot. Missing on records written by older builds, which then fall back to the wall clock.
+    // Monotonic time since boot when the record was written. Kept for older builds and future
+    // policy changes; records do not expire by time alone. Missing on records written by older
+    // builds.
     val createdAtElapsedRealtime: Long = 0L,
     // The txid of the transaction this record is about. Written before the broadcast, so a lost
     // reply can be matched against the exact transaction instead of a lookalike payment. Empty on
@@ -42,16 +41,45 @@ data class PendingSend(
     companion object {
         fun decode(raw: String): PendingSend? {
             val json = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-            val recipient = json.optString("recipient")
+            return decode(json)
+        }
+
+        /** Strict decode: every required field must exist with the right type and range. */
+        internal fun decode(json: JSONObject): PendingSend? {
+            val recipient = json.opt("recipient") as? String ?: return null
             if (recipient.isBlank()) return null
+            val recipientSatoshis = strictLong(json, "recipientSatoshis") ?: return null
+            val feeSatoshis = strictLong(json, "feeSatoshis") ?: return null
+            val createdAtMillis = strictLong(json, "createdAtMillis") ?: return null
+            val elapsed = if (json.has("createdAtElapsedRealtime")) {
+                strictLong(json, "createdAtElapsedRealtime") ?: return null
+            } else {
+                0L
+            }
+            val txid = if (json.has("txid")) {
+                (json.opt("txid") as? String ?: return null).trim()
+            } else {
+                ""
+            }
+            if (recipientSatoshis < 0L || feeSatoshis < 0L || createdAtMillis < 0L || elapsed < 0L) return null
             return PendingSend(
                 recipient = recipient,
-                recipientSatoshis = json.optLong("recipientSatoshis"),
-                feeSatoshis = json.optLong("feeSatoshis"),
-                createdAtMillis = json.optLong("createdAtMillis"),
-                createdAtElapsedRealtime = json.optLong("createdAtElapsedRealtime"),
-                txid = json.optString("txid").trim()
+                recipientSatoshis = recipientSatoshis,
+                feeSatoshis = feeSatoshis,
+                createdAtMillis = createdAtMillis,
+                createdAtElapsedRealtime = elapsed,
+                txid = txid
             )
+        }
+
+        private fun strictLong(json: JSONObject, key: String): Long? {
+            val value = json.opt(key) ?: return null
+            if (value == JSONObject.NULL || value !is Number) return null
+            val asDouble = value.toDouble()
+            if (!asDouble.isFinite()) return null
+            val asLong = value.toLong()
+            if (asLong.toDouble() != asDouble) return null
+            return asLong
         }
     }
 }
@@ -70,19 +98,19 @@ class PendingSendStore(
     @Suppress("UnusedPrivateProperty")
     private val elapsedClock: () -> Long = SystemClock::elapsedRealtime
 ) {
-    fun all(): List<PendingSend> = decode(prefs.getString(KEY, null))
+    fun all(): List<PendingSend> = decode(prefs.getString(KEY, null)) ?: emptyList()
 
     /**
-     * True when the stored list cannot be read at all.
+     * True when any part of the stored list is unreadable or invalid.
      *
-     * An unreadable list may hide a payment with an unknown outcome, so it must not be treated as
-     * an empty one: the send gate refuses to send until it is repaired. A list that parses but
-     * holds one bad entry is not corrupt in this sense; the healthy entries are still read.
+     * A list that parses but holds one malformed entry is corrupt: that entry may describe a
+     * payment with an unknown outcome. The original text is left untouched, and the send gate
+     * refuses every send until the record is safely cleared.
      */
     fun isCorrupt(): Boolean {
         val raw = prefs.getString(KEY, null) ?: return false
         if (raw.isBlank()) return false
-        return runCatching { JSONArray(raw) }.isFailure
+        return decode(raw) == null
     }
 
     /**
@@ -102,7 +130,11 @@ class PendingSendStore(
         }
     }
 
-    fun record(intent: PendingSend) = write(all() + intent)
+    fun record(intent: PendingSend) {
+        // Never overwrite a damaged list: its raw text may hold the only evidence of a payment.
+        if (isCorrupt()) throw PendingSendStateCorruptException()
+        write(all() + intent)
+    }
 
     /** Drops one settled intent: the first exact match, so identical twins are not all forgotten. */
     fun remove(intent: PendingSend) {
@@ -113,27 +145,34 @@ class PendingSendStore(
 
     fun keep(intents: List<PendingSend>) = write(intents)
 
-    fun clear() = write(emptyList())
+    /** Explicit reset for tests and recovery; a damaged list is preserved under [DAMAGED_KEY]. */
+    fun clear() {
+        val raw = prefs.getString(KEY, null)
+        prefs.edit(commit = true) {
+            if (raw != null && decode(raw) == null) putString(DAMAGED_KEY, raw)
+            putString(KEY, "[]")
+        }
+    }
 
     /**
-     * Records the app stopped blocking on because their window ran out.
+     * Records retired by older builds, kept apart from [all].
      *
      * They are kept apart from [all] so they no longer stop a send, while the send screen can
      * still name them until the user dismisses the warning. Dropping them outright would forget
      * a payment that may still reach the network.
      */
-    fun retired(): List<PendingSend> = decode(prefs.getString(RETIRED_KEY, null))
+    fun retired(): List<PendingSend> = decode(prefs.getString(RETIRED_KEY, null)) ?: emptyList()
 
     /**
-     * The records still inside the window, with any that passed it moved to the retired list.
+     * The records that still block sending.
      *
-     * This is the one place that applies the expiry window: every caller that needs the live
-     * list reads it through here, so the window cannot drift between the send screen and the
-     * send gate.
+     * Every caller that needs the live list reads it through here, so the send screen and the
+     * send gate always apply the same rule: no time-based expiry.
      */
     fun live(): List<PendingSend> {
         // An unresolved payment stays blocking until Core reports its exact transaction or the
-        // user resolves it by hand. Time alone never proves that a payment failed.
+        // user resolves it by hand. Time alone never proves that a payment failed, so there is no
+        // time-based expiry.
         return all()
     }
 
@@ -148,6 +187,7 @@ class PendingSendStore(
     fun dismissRetired() = prefs.edit(commit = true) { putString(RETIRED_KEY, "[]") }
 
     private fun write(intents: List<PendingSend>) {
+        if (isCorrupt()) throw PendingSendStateCorruptException()
         // A pending record is the only proof that money may have moved, so it must reach disk
         // before anything else happens. apply() is asynchronous and could lose it on a crash.
         prefs.edit(commit = true) { putString(KEY, encode(intents)) }
@@ -172,17 +212,17 @@ class PendingSendStore(
          */
         const val DAMAGED_KEY = "damaged_send_intents"
 
-        private fun decode(raw: String?): List<PendingSend> {
+        /** Returns null when the array or any single entry in it is invalid. */
+        private fun decode(raw: String?): List<PendingSend>? {
             if (raw.isNullOrBlank()) return emptyList()
-            val array = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
-            return buildList {
-                for (i in 0 until array.length()) {
-                    array.optString(i)
-                        .takeIf { it.isNotBlank() }
-                        ?.let(PendingSend::decode)
-                        ?.let(::add)
-                }
+            val array = runCatching { JSONArray(raw) }.getOrNull() ?: return null
+            val decoded = ArrayList<PendingSend>(array.length())
+            for (i in 0 until array.length()) {
+                val item = array.opt(i) as? JSONObject ?: return null
+                val intent = PendingSend.decode(item) ?: return null
+                decoded += intent
             }
+            return decoded
         }
     }
 }
@@ -196,40 +236,6 @@ class PendingSendStore(
  * lookalike payment leaves it pending: the point of the record is to stop hiding a payment, not to
  * guess one away.
  */
-/**
- * The rule that retires a record the wallet never reports.
- *
- * A record exists to stop a second payment while the first one may still show up. After
- * [WINDOW_MILLIS] the wallet has had long enough: a broadcast that reached the network is listed
- * within minutes, so a record this old is stale and must not block the send screen forever. The
- * window is stated on the screen and in `SECURITY.md`, so the user knows when the warning ends.
- */
-object PendingSendExpiry {
-    /** How long a record waits for the wallet to list its payment, stated to the user in hours. */
-    const val WINDOW_HOURS = 24L
-
-    /** How long a record waits for the wallet to list its payment, stated to the user as 24 hours. */
-    const val WINDOW_MILLIS = WINDOW_HOURS * 60L * 60_000L
-
-    /**
-     * True once the record is older than the window.
-     *
-     * A record that carries a monotonic stamp is measured against the monotonic clock, which the
-     * user cannot move; otherwise it falls back to the wall clock of older builds.
-     */
-    fun isExpired(intent: PendingSend, nowWall: Long, nowElapsed: Long = nowWall): Boolean {
-        return if (intent.createdAtElapsedRealtime > 0L) {
-            nowElapsed - intent.createdAtElapsedRealtime >= WINDOW_MILLIS
-        } else {
-            nowWall - intent.createdAtMillis >= WINDOW_MILLIS
-        }
-    }
-
-    /** The records still inside the window, in their original order. */
-    fun keepUnexpired(intents: List<PendingSend>, nowWall: Long, nowElapsed: Long = nowWall): List<PendingSend> =
-        intents.filterNot { isExpired(it, nowWall, nowElapsed) }
-}
-
 /**
  * A send the controller refused because an earlier payment's outcome is still unknown.
  *

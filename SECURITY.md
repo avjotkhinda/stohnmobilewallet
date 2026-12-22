@@ -69,9 +69,11 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   timestamp larger than the current clock locks the app instead of granting grace. The grace keeps
   a short trip into the biometric prompt, scanner or file picker from bouncing the user back to the
   lock.
-- New wallets are created without a passkey. The app shows a blocking warning that the app-lock PIN
-  does not encrypt the wallet database, and requires either setting a wallet passkey or an explicit
-  acknowledgement before sending. The acknowledgement is stored per network and wallet.
+- New wallets are created unencrypted by Core so setup needs no secret before the user has chosen
+  one. Normal use is blocked until a wallet passkey is set: the wallet screen shows a dialog that
+  cannot be dismissed and offers only "Set wallet passkey", and the node controller refuses every
+  send from an unencrypted wallet before signing anything. The app-lock PIN does not encrypt the
+  wallet database.
 - Inbound P2P listening is off by default (`listen=0`, outbound-only). Node Status can turn it on
   and explains that inbound peers may reach the phone and learn its network address.
   `FLAG_SECURE` is set on the activity, and the node-service notification is `VISIBILITY_SECRET`
@@ -122,21 +124,23 @@ rediscovered:
   be avoided while the user is typing. The send screen drops its `String` as soon as the writable
   copy exists, before the RPC starts; the backup password stays in composition until a restore is
   confirmed, because the confirmation dialog re-uses it without asking again.
-- **JSON-RPC parameters.** `org.json` accepts only `String`, so `WalletRpc.unlock`,
-  `encrypt` and `changePassphrase` each pass `String(passphrase)` into the request. Core's RPC
-  protocol has no binary-safe alternative, so this copy is required for the operation to happen.
-- **The request body.** `LocalRpc` serialises the request to JSON text and then to UTF-8 bytes, so
-  the passkey also exists inside that body `String` and its byte array for the duration of the
-  call.
+- **Passphrase RPCs.** `WalletRpc.unlock`, `encrypt` and `changePassphrase` hand the
+  `CharArray` to the backend instead of converting it to a `String`. `LocalRpc` writes the
+  passphrase directly from the array into the JSON request as UTF-8 bytes, with JSON escaping
+  applied in place, and wipes the temporary byte buffer and request body after the write. Core's
+  RPC protocol still receives the passphrase as JSON text, so the bytes exist in the HTTP output
+  stream for the duration of the call; the `org.json`-based `String` copy is gone.
 
 What the client reads back is bounded: an RPC cookie over 4 KiB is refused before it is read, and a
 response over 8 MiB is refused rather than buffered, so a wedged or replaced node on loopback cannot
 set how much memory the app spends per call.
 
-None of those copies can be wiped: a `String` is immutable and survives until the garbage
-collector reclaims it, and the request body is owned by the HTTP client. The mitigation is to keep
-them short-lived and few - no call site derives a passkey by keeping its own `String` around, and
-repeated operations re-use the caller's mutable array rather than re-reading the UI `String`. A
+The remaining `String` copies cannot be wiped: a `String` is immutable and survives until the
+garbage collector reclaims it, and the HTTP client keeps the serialized request while it is being
+sent. The mitigation is to keep them short-lived and few - no call site derives a passkey by
+keeping its own `String` around, and repeated operations re-use the caller's mutable array rather
+than re-reading the UI `String`. The RPC request body bytes the app builds are wiped right after
+the socket write. A
 process that is already compromised, or a memory dump taken before collection, defeats this; it is
 depth in front of a local attacker with code execution, not a guarantee against one.
 
@@ -284,6 +288,29 @@ The app never asks Stohn Core for an unencrypted key, seed, or `dumpwallet` file
 
 The rule is exercised by `KeyExportGuardTest`: a backup or migration copies only the encrypted
 `wallet.dat`, so no code path can write plaintext key material into app storage.
+
+## Release provenance and reproducible-build checks
+
+The release path is documented in `docs/BUILD.md` and enforced by the `android-build` workflow:
+
+- The `release` job builds an APK only from the pushed commit on `main`. It verifies the APK payload
+  against the runtime pins with `scripts/verify-apk-artifact.sh`, checks the installed APK over the
+  previous release, writes an SBOM and `SHA256SUMS`, signs the checksums with
+  `scripts/sign-release-checksums.sh`, and records the release in `runtime/release-baseline.json`
+  and `runtime/release-history.json`.
+- The `reproducibility` job rebuilds the same commit on a second clean runner, and
+  `reproducibility-compare` runs `scripts/verify-reproducible-build.sh` to compare the APK entry
+  contents and SBOM component list. APK signatures differ by construction because `apksigner`
+  randomises its nonce; the unsigned entry contents must match.
+- Dependency resolution is pinned by `gradle/verification-metadata.xml`; the `metadata-minimal` job
+  fails on an unpinned or unresolved component.
+- The offline release-signing key and checksum key are checked with
+  `scripts/verify-identity-archive.sh` and `scripts/verify-identity-archive-prompt.sh` against the
+  committed signer baseline before the archive is relied on.
+
+These checks make a release traceable to reviewed source and build inputs. They do not replace
+independent verification of repository branch protection, reviewer policy or the offline signing
+key; those controls must be configured and checked by the maintainers.
 
 ## Release blockers
 

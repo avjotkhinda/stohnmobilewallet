@@ -27,8 +27,6 @@ import kotlin.math.abs
  * as new notifications.
  */
 object PaymentNotifier {
-    @Volatile
-    private var appContext: Context? = null
     const val CHANNEL_ID = "stohn_payments"
     const val EXTRA_OPEN_TXID = "org.stohncoin.wallet.OPEN_TXID"
     internal const val PREFS = "stohn_payment_notifications"
@@ -56,31 +54,24 @@ object PaymentNotifier {
     )
 
     /** True unless the user turned payment notifications off in Settings. */
-    fun isEnabled(context: Context): Boolean {
-        appContext = context.applicationContext
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, true)
-    }
+    fun isEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, true)
 
     /** Saves the Settings switch and prepares the channel when notifications are turned on. */
     fun setEnabled(context: Context, enabled: Boolean) {
         val ac = context.applicationContext
-        appContext = ac
         ac.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit(commit = true) { putBoolean(KEY_ENABLED, enabled) }
         if (enabled) ensureChannel(ac)
     }
 
-    /** True unless the user asked to hide amounts and addresses in notification text. */
-    fun isPrivacyEnabled(context: Context): Boolean {
-        appContext = context.applicationContext
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_PRIVACY, false)
-    }
+    /** True by default so notification text does not reveal amounts or addresses. */
+    fun isPrivacyEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_PRIVACY, true)
 
     /** Saves the privacy switch. */
     fun setPrivacyEnabled(context: Context, enabled: Boolean) {
-        val ac = context.applicationContext
-        appContext = ac
-        ac.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit(commit = true) { putBoolean(KEY_PRIVACY, enabled) }
     }
 
@@ -113,7 +104,6 @@ object PaymentNotifier {
     /** Announces a payment Core accepted, and marks its transaction as already seen. */
     fun notifySent(context: Context, txid: String, amountSatoshis: Long, address: String) {
         val appContext = context.applicationContext
-        this.appContext = appContext
         val hide = isPrivacyEnabled(appContext)
         val notice = Notice(
             txid = txid,
@@ -131,7 +121,6 @@ object PaymentNotifier {
      */
     fun observe(context: Context, transactions: List<WalletRpc.WalletTransaction>, scopeKey: String) {
         val appContext = context.applicationContext
-        this.appContext = appContext
         val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val seen = prefs.getStringSet(KEY_SEEN, emptySet())?.toSet() ?: emptySet()
         val confirmed = prefs.getStringSet(KEY_CONFIRMED, emptySet())?.toSet() ?: emptySet()
@@ -158,7 +147,6 @@ object PaymentNotifier {
         confirmedBaselineReady: Boolean = true,
         hideDetails: Boolean = false
     ): Plan {
-        val effectiveHide = hideDetails || (appContext?.let { isPrivacyEnabled(it) } == true)
         val nextSeen = LinkedHashSet(seen)
         val nextConfirmed = LinkedHashSet(confirmed)
         if (!baselineReady) {
@@ -178,14 +166,14 @@ object PaymentNotifier {
                 if (isNew) {
                     // A new payment already confirmed gets its initial notice; it must not also
                     // produce a separate confirmation notice in the same scan.
-                    noticeFor(tx, effectiveHide)?.let(notices::add)
+                    noticeFor(tx, hideDetails)?.let(notices::add)
                     nextSeen += tx.txid
                     if (tx.confirmations >= 1) nextConfirmed += tx.txid
                 } else if (tx.confirmations >= 1 && tx.txid !in nextConfirmed) {
                     // Existing installs have confirmed history from before this feature. Seed it
                     // silently on the first scan instead of notifying about old payments.
                     if (confirmedBaselineReady) {
-                        confirmedNoticeFor(tx, effectiveHide)?.let(notices::add)
+                        confirmedNoticeFor(tx, hideDetails)?.let(notices::add)
                     }
                     nextConfirmed += tx.txid
                 }
@@ -195,7 +183,7 @@ object PaymentNotifier {
 
     internal fun noticeFor(tx: WalletRpc.WalletTransaction, hideDetails: Boolean = false): Notice? {
         if (tx.txid.isBlank()) return null
-        val hide = hideDetails || (appContext?.let { isPrivacyEnabled(it) } == true)
+        val hide = hideDetails
         return when (tx.category.lowercase()) {
             "receive" -> Notice(
                 txid = tx.txid,
@@ -215,7 +203,7 @@ object PaymentNotifier {
         if (tx.txid.isBlank() || tx.confirmations < 1) return null
         val count = tx.confirmations
         val label = if (count == 1) "1 confirmation" else "$count confirmations"
-        val hide = hideDetails || (appContext?.let { isPrivacyEnabled(it) } == true)
+        val hide = hideDetails
         return when (tx.category.lowercase()) {
             "receive" -> Notice(
                 txid = tx.txid,

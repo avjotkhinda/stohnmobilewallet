@@ -85,6 +85,35 @@ class LocalRpcTest {
     }
 
     @Test
+    fun `passphrase body encodes quotes, backslashes and unicode without a String copy`() {
+        val passphrase = "p\"a\\s\u00e9\ud83d\ude00\n".toCharArray()
+        val body = LocalRpc(dataDir(), 18777).passphraseBody(
+            "walletpassphrase",
+            listOf(passphrase),
+            trailing = listOf(600)
+        )
+        val json = org.json.JSONObject(String(body, Charsets.UTF_8))
+
+        org.junit.Assert.assertEquals("walletpassphrase", json.getString("method"))
+        val params = json.getJSONArray("params")
+        org.junit.Assert.assertEquals("p\"a\\s\u00e9\ud83d\ude00\n", params.getString(0))
+        org.junit.Assert.assertEquals(600, params.getInt(1))
+    }
+
+    @Test
+    fun `passphrase body encodes two passphrases in order`() {
+        val body = LocalRpc(dataDir(), 18777).passphraseBody(
+            "walletpassphrasechange",
+            listOf("old".toCharArray(), "new\"one".toCharArray())
+        )
+        val params = org.json.JSONObject(String(body, Charsets.UTF_8)).getJSONArray("params")
+
+        org.junit.Assert.assertEquals(2, params.length())
+        org.junit.Assert.assertEquals("old", params.getString(0))
+        org.junit.Assert.assertEquals("new\"one", params.getString(1))
+    }
+
+    @Test
     fun `refuses a response past the size cap instead of buffering it`() {
         val chunk = ByteArray(8192) { ' '.code.toByte() }
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)

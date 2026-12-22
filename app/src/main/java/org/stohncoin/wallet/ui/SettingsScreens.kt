@@ -33,7 +33,6 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import org.stohncoin.wallet.core.NodeController
 import org.stohncoin.wallet.core.PaymentNotifier
-import org.stohncoin.wallet.core.SendSettings
 import org.stohncoin.wallet.core.SendGateway
 import org.stohncoin.wallet.core.SeedConnectionSelfTest
 import org.stohncoin.wallet.runtime.RuntimeBackend
@@ -206,7 +205,6 @@ fun SettingsPage(
     val context = LocalContext.current
     var paymentNotificationsEnabled by remember { mutableStateOf(PaymentNotifier.isEnabled(context)) }
     var notificationPrivacy by remember { mutableStateOf(PaymentNotifier.isPrivacyEnabled(context)) }
-    var rbfEnabled by remember { mutableStateOf(SendSettings.isRbfEnabled(context)) }
     var notificationPermissionOn by remember { mutableStateOf(PaymentNotifier.notificationsAvailable(context)) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -289,18 +287,6 @@ fun SettingsPage(
                 onCheckedChange = { enabled ->
                     PaymentNotifier.setPrivacyEnabled(context, enabled)
                     notificationPrivacy = enabled
-                }
-            )
-        }
-        item {
-            SettingToggleCard(
-                title = "Replaceable transactions (RBF)",
-                subtitle = if (rbfEnabled) "On · Unconfirmed payments can be replaced" else "Off · Payments are final once broadcast",
-                icon = Icons.Default.SwapHoriz,
-                checked = rbfEnabled,
-                onCheckedChange = { enabled ->
-                    SendSettings.setRbfEnabled(context, enabled)
-                    rbfEnabled = enabled
                 }
             )
         }

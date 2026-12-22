@@ -13,11 +13,11 @@ import org.stohncoin.wallet.runtime.RuntimeBackend
  * converted once on the way in and once on the way out, never through `Double` arithmetic.
  *
  * Passphrases arrive as a caller-owned [CharArray] and are wiped here once Core has the request, so
- * the mutable copy never outlives the call. One immutable copy is unavoidable: `org.json` takes a
- * [String], so [encrypt], [changePassphrase] and [unlock] each build `String(passphrase)`, which the
- * JSON body then embeds as text and hands to the socket as bytes. Those copies cannot be wiped and
- * live until the collector reclaims them. `SECURITY.md` records that boundary; no call site should
- * add another one by holding a passkey in a String of its own.
+ * the mutable copy never outlives the call. [encrypt], [changePassphrase] and [unlock] pass the
+ * array to the backend, which writes the passphrase straight into the JSON request bytes without
+ * building an immutable [String] copy. The request bytes are wiped after the socket write. The
+ * remaining boundary is the text-field [String] the user typed, described in `SECURITY.md`; no
+ * call site should add another copy by holding a passkey in a [String] of its own.
  */
 class WalletRpc(private val runtime: RuntimeBackend, private val walletName: String? = null) {
     suspend fun walletInfo(): WalletInfoSnapshot = runtime.rpcCall("getwalletinfo", walletName = walletName).let { r ->
@@ -91,8 +91,7 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
         amountSatoshis: Long,
         subtractFeeFromAmount: Boolean,
         confTarget: Int? = null,
-        inputs: List<Utxo> = emptyList(),
-        replaceable: Boolean = true
+        inputs: List<Utxo> = emptyList()
     ): FeeEstimate {
         require(address.isNotBlank()) { "Recipient address is required" }
         require(amountSatoshis in 1..Amounts.MAX_SATOSHIS) { "Amount must be a positive number of satoshis" }
@@ -102,7 +101,8 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
         }
         val inputsArr = JSONArray()
         for (u in inputs) inputsArr.put(JSONObject().put("txid", u.txid).put("vout", u.vout))
-        val options = JSONObject().put("replaceable", replaceable).put("lockUnspents", false)
+        // Every funding request asks Core for a replaceable (RBF) transaction.
+        val options = JSONObject().put("replaceable", true).put("lockUnspents", false)
         if (subtractFeeFromAmount) options.put("subtractFeeFromOutputs", JSONArray().put(0))
         // conf_target asks Core to fund against its own feerate estimate for a confirmation target;
         // it is the documented way to express "economy" vs "priority" without inventing a rate.
@@ -338,7 +338,7 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
     suspend fun encrypt(passphrase: CharArray): String {
         require(passphrase.isNotEmpty()) { "Passphrase is required" }
         try {
-            return runtime.rpcString("encryptwallet", JSONArray().put(String(passphrase)), walletName)
+            return runtime.rpcPassphraseString("encryptwallet", listOf(passphrase), walletName = walletName)
         } finally {
             passphrase.fill('\u0000')
         }
@@ -348,7 +348,11 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
         try {
             require(oldPassphrase.isNotEmpty() && newPassphrase.isNotEmpty()) { "Passphrase is required" }
             require(!oldPassphrase.contentEquals(newPassphrase)) { "New passphrase must be different from the old passphrase" }
-            runtime.rpcVoid("walletpassphrasechange", JSONArray().put(String(oldPassphrase)).put(String(newPassphrase)), walletName)
+            runtime.rpcPassphraseVoid(
+                "walletpassphrasechange",
+                listOf(oldPassphrase, newPassphrase),
+                walletName = walletName
+            )
         } finally {
             oldPassphrase.fill('\u0000')
             newPassphrase.fill('\u0000')
@@ -358,7 +362,12 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
     suspend fun unlock(passphrase: CharArray, seconds: Int = 120) {
         require(passphrase.isNotEmpty()) { "Passphrase is required" }
         try {
-            runtime.rpcVoid("walletpassphrase", JSONArray().put(String(passphrase)).put(seconds), walletName)
+            runtime.rpcPassphraseVoid(
+                "walletpassphrase",
+                listOf(passphrase),
+                trailing = listOf(seconds),
+                walletName = walletName
+            )
         } finally {
             passphrase.fill('\u0000')
         }

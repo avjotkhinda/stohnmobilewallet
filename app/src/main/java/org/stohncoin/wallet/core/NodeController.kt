@@ -504,8 +504,8 @@ class NodeController private constructor(context: Context) : SendGateway {
             prefs,
             ReceiveAddressBook.key(activeNetwork.name, activeWalletName ?: error("Wallet is still loading"))
         )
-    override suspend fun estimateFee(address: String, amountSatoshis: Long, subtractFeeFromAmount: Boolean, confTarget: Int?, inputs: List<WalletRpc.Utxo>, replaceable: Boolean): WalletRpc.FeeEstimate =
-        walletMutex.withLock { walletRpc().estimateFee(address, amountSatoshis, subtractFeeFromAmount, confTarget, inputs, replaceable) }
+    override suspend fun estimateFee(address: String, amountSatoshis: Long, subtractFeeFromAmount: Boolean, confTarget: Int?, inputs: List<WalletRpc.Utxo>): WalletRpc.FeeEstimate =
+        walletMutex.withLock { walletRpc().estimateFee(address, amountSatoshis, subtractFeeFromAmount, confTarget, inputs) }
 
     /**
      * Unlocks, then signs and broadcasts the exact funded transaction the user confirmed.
@@ -523,6 +523,9 @@ class NodeController private constructor(context: Context) : SendGateway {
      * success or a refusal settles the record; an unknown outcome and a cancellation leave it in
      * place. A payment the wallet now lists is dropped by [pendingSends] before this check, so the
      * block lifts by itself once the earlier payment shows up. Nothing is retried here.
+     *
+     * An unencrypted wallet is refused here, not only in the UI: normal use requires a wallet
+     * passkey, and a stale screen state cannot bypass that rule.
      */
     override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String =
         sendMutex.withLock {
@@ -539,6 +542,7 @@ class NodeController private constructor(context: Context) : SendGateway {
             try {
                 val txid = walletMutex.withLock {
                     val rpc = walletRpc()
+                    if (!rpc.walletInfo().encrypted) throw WalletEncryptionRequiredException()
                     // WalletRpc.unlock wipes the array it is given, so it gets its own copy.
                     val attemptSecret = secret?.copyOf()
                     try {
@@ -604,11 +608,11 @@ class NodeController private constructor(context: Context) : SendGateway {
         }
 
     /**
-     * Pending payments, after dropping the ones the wallet reports or the window has retired.
+     * Pending payments, after dropping the ones the wallet reports.
      *
      * A node that cannot answer leaves the live list untouched: nothing is cleared on a guess.
-     * Expiry is not a guess: a record older than [PendingSendExpiry.WINDOW_MILLIS] is dropped even
-     * when the wallet stays silent, so one payment cannot block the send screen forever.
+     * A record is never dropped by time alone, because a silent wallet does not prove that a
+     * payment failed. The user can resolve a record by hand after checking Transactions.
      */
     override suspend fun pendingSends(): List<PendingSend> {
         val live = pendingSendStore.live()
@@ -686,19 +690,7 @@ class NodeController private constructor(context: Context) : SendGateway {
         true
     }
 
-    /** True when the user has accepted that this wallet is not encrypted with a passkey. */
-    fun isUnencryptedWalletAcknowledged(): Boolean =
-        prefs.getBoolean(unencryptedAckKey(), false)
-
-    /** Records the user's explicit acknowledgement that the wallet stays unencrypted. */
-    fun acknowledgeUnencryptedWallet() {
-        prefs.edit(commit = true) { putBoolean(unencryptedAckKey(), true) }
-    }
-
-    private fun unencryptedAckKey(): String =
-        "unencrypted_ack:${activeNetwork.name}:${activeWalletName ?: DEFAULT_WALLET_NAME}"
-
-    /** Payments the window retired, kept until the user dismisses the warning. */
+    /** Payments retired by older builds, kept until the user dismisses the warning. */
     override fun retiredSends(): List<PendingSend> = pendingSendStore.retired()
 
     override fun dismissRetiredSends() = pendingSendStore.dismissRetired()

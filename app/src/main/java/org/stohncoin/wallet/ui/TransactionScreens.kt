@@ -46,6 +46,7 @@ import kotlinx.coroutines.launch
 import org.stohncoin.wallet.R
 import org.stohncoin.wallet.core.NodeController
 import org.stohncoin.wallet.wallet.AddressBook
+import org.stohncoin.wallet.wallet.AddressBookLoadState
 import org.stohncoin.wallet.wallet.Amounts
 import org.stohncoin.wallet.wallet.WalletRpc
 import org.stohncoin.wallet.security.AppAuthManager
@@ -105,7 +106,12 @@ fun TransactionDetailPage(tx: WalletRpc.WalletTransaction?) {
         }.getOrDefault("Unknown")
     }
     // Labels live in the app's address book, outside the wallet, so look them up by address.
-    val savedLabel = remember(tx.address) { AddressBook.load(File(context.filesDir, "addressbook"), org.stohncoin.wallet.security.AddressBookKey.get()).labelFor(tx.address) }
+    val savedLabel = remember(tx.address) {
+        val state = runCatching {
+            AddressBook.loadState(File(context.filesDir, "addressbook"), org.stohncoin.wallet.security.AddressBookKey.get())
+        }.getOrNull()
+        (state as? AddressBookLoadState.Loaded)?.book?.labelFor(tx.address)
+    }
     LazyColumn(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1824)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF203548))) {
