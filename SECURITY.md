@@ -246,7 +246,9 @@ The controls above describe what the source does, not what has been proven. The 
   on-device matrix has run; they are pinned by `PinThrottle` tests.
 - Backup scrypt uses N=2^16 (64 MiB) in v3, and a v2 container keeps its 32 MiB cost until it is migrated. The 64 MiB derivation is the largest allocation the app makes, and its cost on a low-memory phone has not been measured, because no device is available here.
 - No instrumented or device tests, so unlock, send and restore are exercised only by unit tests
-  against fakes.
+  against fakes. The remaining device-level checks for RPC/P2P isolation, lock-screen behaviour and
+  real-node recovery are listed in `docs/DEVICE_SECURITY_CHECKLIST.md`; none have been run on a
+  physical device yet.
 - The runtime update path (`RuntimeManifestTransport` plus `SignedRuntimeManifest`) is live:
   `RELEASE_PUBLIC_KEY` is published and `MANIFEST_URL` points at the signed v2 manifest
   (`runtime/manifest.txt`). At app start the app fetches it over HTTPS, verifies its ECDSA P-256
