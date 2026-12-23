@@ -58,7 +58,6 @@
 ./app/src/main/java/org/stohncoin/wallet/security/PinHasher.kt
 ./app/src/main/java/org/stohncoin/wallet/security/PinThrottle.kt
 ./app/src/main/java/org/stohncoin/wallet/security/Utf8Chars.kt
-./app/src/main/java/org/stohncoin/wallet/security/WalletKeystore.kt
 ./app/src/main/java/org/stohncoin/wallet/ui/CoinsScreen.kt
 ./app/src/main/java/org/stohncoin/wallet/ui/LockScreen.kt
 ./app/src/main/java/org/stohncoin/wallet/ui/NodeStatusScreen.kt
@@ -79,7 +78,6 @@
 ./app/src/main/java/org/stohncoin/wallet/wallet/ReceiveAddressBook.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/Scrypt.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/WalletBackupManager.kt
-./app/src/main/java/org/stohncoin/wallet/wallet/WalletManager.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/WalletMigration.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/WalletRpc.kt
 ./app/src/main/jniLibs/arm64-v8a/libandroid-shmem.so
