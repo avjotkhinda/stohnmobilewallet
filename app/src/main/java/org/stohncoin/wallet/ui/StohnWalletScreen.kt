@@ -169,6 +169,11 @@ fun StohnWalletScreen(
     var pendingSendInputs by remember { mutableStateOf<List<WalletRpc.Utxo>>(emptyList()) }
     var pendingSendAmount by remember { mutableStateOf("") }
     var pendingSendSubtractFee by remember { mutableStateOf(false) }
+    // A PIN shorter than the current six-digit floor was set by an older release: offer an
+    // upgrade after unlock. The old PIN keeps working, so this never locks the user out. The flag
+    // is re-read each composition, so setting a six-digit PIN clears it automatically.
+    var legacyPinPromptDismissed by remember { mutableStateOf(false) }
+    val showLegacyPinPrompt = AppAuthManager.hasLegacyPin(context) && !legacyPinPromptDismissed
     val homeScanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
         val raw = result.contents?.trim().orEmpty()
         if (raw.isEmpty()) return@rememberLauncherForActivityResult
@@ -493,6 +498,31 @@ fun StohnWalletScreen(
     // bypass: the dialog has no dismiss button and the controller refuses sends without one.
     if (walletInfo?.encrypted == false) {
         UnencryptedWalletDialog(onSetPasskey = { route = "security" })
+    }
+    // A PIN shorter than the current six-digit floor was set by an older release: offer an
+    // upgrade after unlock. The old PIN keeps working, so this never locks the user out.
+    if (showLegacyPinPrompt) {
+        AlertDialog(
+            onDismissRequest = { legacyPinPromptDismissed = true },
+            title = { Text("Upgrade your PIN") },
+            text = {
+                Text(
+                    "Your app-lock PIN was set by an older version and is shorter than six digits. " +
+                        "Upgrade to a six-digit PIN to keep your wallet safe. Your current PIN still " +
+                        "works until you change it, so you will not be locked out.",
+                    fontSize = 12.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    legacyPinPromptDismissed = true
+                    route = "security"
+                }) { Text("Upgrade now") }
+            },
+            dismissButton = {
+                TextButton(onClick = { legacyPinPromptDismissed = true }) { Text("Later") }
+            }
+        )
     }
     LaunchedEffect(Unit) {
         // Auto-start on open, but a node the user stopped stays stopped across a rotation.

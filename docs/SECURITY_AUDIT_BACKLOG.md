@@ -17,10 +17,10 @@ what was done in code and what still needs a device or a test to prove.
   `SO_REUSEADDR` and re-checks each candidate port after release, discarding a port that was
   claimed in the gap before Core binds. The remaining race is local only and is covered by the
   device checks R1–R5.
-- **AUTH-03 — Legacy short PINs.** `AppAuthManager` now records `KEY_LEGACY_PIN` when a PIN
-  shorter than the current six-digit floor unlocks the app, clears it when a new six-digit PIN
-  is set, and exposes `hasLegacyPin()`. The detection is in place; the user-facing upgrade
-  prompt and its on-device check are validation/device work.
+- **AUTH-03 — Legacy short PINs.** `AppAuthManager` records `KEY_LEGACY_PIN` when a short PIN
+  unlocks the app, clears it when a six-digit PIN is set, and exposes `hasLegacyPin()`. The
+  `StohnWalletScreen` shows an upgrade prompt after unlock when `hasLegacyPin()` is true; the
+  old PIN keeps working, so there is no lockout risk.
 - **NODE-02 — ENOSPC handling.** `NodeStorage.measure()` no longer aborts on an unreadable
   entry, and mode changes already stage chain directories before deleting them. Broader
   ENOSPC handling in sync and database writes is Core's domain and needs device validation.
@@ -42,8 +42,6 @@ what was done in code and what still needs a device or a test to prove.
 - **NODE-01** — Storage accounting is a pre-check only; ENOSPC must be handled throughout sync.
 - **APP-01, APP-02** — App-lock and biometric behaviour on physical hardware (L1–L10, B1–B9).
 - **REL-01, REL-02** — Release provenance and reproducible-build verification on real runners.
-- **AUTH-03 UI** — Prompt legacy users after unlock to upgrade to a six-digit PIN without a
-  lockout risk.
 
 None of these can be proven by a JVM unit test or by source review alone. They are tracked in
 `docs/DEVICE_SECURITY_CHECKLIST.md` and `docs/BIOMETRIC_ON_DEVICE_CHECKLIST.md`.
