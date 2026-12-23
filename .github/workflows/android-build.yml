@@ -235,13 +235,11 @@ jobs:
     # the token needs actions: read; without this it inherits the repository default and the check
     # fails on scope instead of on a missing commit. Artifact upload uses the runner's own runtime
     # token, so it does not need actions: write here.
-    # The record commit is not pushed with the runner's own token: a branch pushed with
-    # GITHUB_TOKEN, and a pull request opened with it, start no workflow run, so the required
-    # checks would never report on the pull request and it could never merge. The last step
-    # authenticates as STOHN_RELEASE_RECORD_TOKEN instead, so this job needs no write scope.
-    # pull-requests: write is the fallback alone: when STOHN_RELEASE_RECORD_TOKEN is not set, the
-    # record pull request is opened with the runner's own token, which needs this scope to exist at
-    # all. A token that starts the required checks is still the supported path.
+    # The record is pushed with STOHN_RELEASE_RECORD_TOKEN, not the runner's own token: a push
+    # made with GITHUB_TOKEN starts no workflow run, so the commit could not trigger the
+    # required checks. When STOHN_RELEASE_RECORD_TOKEN is unset the last step prints a warning
+    # and exits cleanly, leaving the emitted baseline uncommitted. pull-requests: write stays
+    # declared for the fallback path that opens a record pull request with the runner's token.
     permissions:
       contents: read
       actions: read
