@@ -67,7 +67,9 @@ object Scrypt {
     private fun romix(block: ByteArray, n: Int, r: Int): ByteArray {
         val blockLength = 128 * r
         val scratch = ByteArray(n * blockLength)
-        val x = block.copyOf()
+        // The caller hands over a private copy of the input block, so it becomes the first
+        // working buffer without another copy.
+        val x = block
         val y = ByteArray(blockLength)
         val chain = ByteArray(BLOCK_BYTES)
         val state = IntArray(16)

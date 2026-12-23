@@ -87,34 +87,39 @@ object BackupCrypto {
         val salt = ByteArray(SALT_BYTES).also(SecureRandom()::nextBytes)
         val noncePrefix = ByteArray(NONCE_PREFIX_BYTES).also(SecureRandom()::nextBytes)
         val header = headerChunked(MAGIC_V3, VERSION_V3, LOG_N_V3, salt, noncePrefix, CHUNK_BYTES, length)
-        val key = Scrypt.derive(password, salt, 1 shl LOG_N_V3, SCRYPT_R, SCRYPT_P, KEY_BYTES)
         val temp = File(output.parentFile ?: File("."), ".${output.name}.${java.util.UUID.randomUUID()}.part")
-        val plainBuffer = ByteArray(CHUNK_BYTES)
-        val cipherBuffer = ByteArray(CHUNK_BYTES + TAG_BYTES)
+        val key = Scrypt.derive(password, salt, 1 shl LOG_N_V3, SCRYPT_R, SCRYPT_P, KEY_BYTES)
+        // Allocated inside the try so a failed allocation still reaches the wipe of the key.
+        var plainBuffer: ByteArray? = null
+        var cipherBuffer: ByteArray? = null
         try {
+            plainBuffer = ByteArray(CHUNK_BYTES)
+            cipherBuffer = ByteArray(CHUNK_BYTES + TAG_BYTES)
+            val plain = plainBuffer
+            val cipher = cipherBuffer
             temp.parentFile?.mkdirs()
             DataOutputStream(FileOutputStream(temp)).use { out ->
                 out.write(header)
-                DataInputStream(FileInputStream(input)).use { plain ->
+                DataInputStream(FileInputStream(input)).use { inputStream ->
                     var index = 0
                     var remaining = length
                     while (remaining > 0L) {
                         val take = minOf(remaining, CHUNK_BYTES.toLong()).toInt()
-                        plain.readFully(plainBuffer, 0, take)
-                        val sealed = sealInto(key, noncePrefix, index, header, plainBuffer, take, isLast = false, cipherBuffer)
-                        out.write(cipherBuffer, 0, sealed)
+                        inputStream.readFully(plain, 0, take)
+                        val sealed = sealInto(key, noncePrefix, index, header, plain, take, isLast = false, cipher)
+                        out.write(cipher, 0, sealed)
                         remaining -= take
                         index++
                     }
-                    val sealed = sealInto(key, noncePrefix, index, header, plainBuffer, 0, isLast = true, cipherBuffer)
-                    out.write(cipherBuffer, 0, sealed)
+                    val sealed = sealInto(key, noncePrefix, index, header, plain, 0, isLast = true, cipher)
+                    out.write(cipher, 0, sealed)
                 }
             }
             if (!temp.renameTo(output)) error("Unable to atomically install encrypted backup")
         } finally {
             key.fill(0)
-            plainBuffer.fill(0)
-            cipherBuffer.fill(0)
+            plainBuffer?.fill(0)
+            cipherBuffer?.fill(0)
             if (temp.exists()) temp.delete()
         }
     }
@@ -241,30 +246,35 @@ object BackupCrypto {
         require(length in 0L..maxOutputBytes) { "Decrypted backup exceeds safety limit" }
 
         val key = Scrypt.derive(password, salt, 1 shl logN, r, p, KEY_BYTES)
-        val cipherBuffer = ByteArray(chunkBytes + TAG_BYTES)
-        val plainBuffer = ByteArray(chunkBytes)
+        // Allocated inside the try so a failed allocation still reaches the wipe of the key.
+        var cipherBuffer: ByteArray? = null
+        var plainBuffer: ByteArray? = null
         try {
+            cipherBuffer = ByteArray(chunkBytes + TAG_BYTES)
+            plainBuffer = ByteArray(chunkBytes)
+            val cipher = cipherBuffer
+            val plain = plainBuffer
             target.parentFile?.mkdirs()
             FileOutputStream(target).use { out ->
                 var index = 0
                 var remaining = length
                 while (remaining > 0L) {
                     val take = minOf(remaining, chunkBytes.toLong()).toInt()
-                    raw.readFully(cipherBuffer, 0, take + TAG_BYTES)
-                    val opened = openInto(key, noncePrefix, index, header, cipherBuffer, take + TAG_BYTES, take, isLast = false, plainBuffer)
-                    out.write(plainBuffer, 0, opened)
+                    raw.readFully(cipher, 0, take + TAG_BYTES)
+                    val opened = openInto(key, noncePrefix, index, header, cipher, take + TAG_BYTES, take, isLast = false, plain)
+                    out.write(plain, 0, opened)
                     remaining -= take
                     index++
                 }
-                raw.readFully(cipherBuffer, 0, TAG_BYTES)
-                openInto(key, noncePrefix, index, header, cipherBuffer, TAG_BYTES, 0, isLast = true, plainBuffer)
+                raw.readFully(cipher, 0, TAG_BYTES)
+                openInto(key, noncePrefix, index, header, cipher, TAG_BYTES, 0, isLast = true, plain)
                 require(raw.read() == -1) { "Backup contains unexpected trailing data" }
                 out.fd.sync()
             }
         } finally {
             key.fill(0)
-            cipherBuffer.fill(0)
-            plainBuffer.fill(0)
+            cipherBuffer?.fill(0)
+            plainBuffer?.fill(0)
         }
     }
 
@@ -283,15 +293,19 @@ object BackupCrypto {
         CipherInputStream(raw, cipher).use { decrypted ->
             FileOutputStream(target).use { out ->
                 val buffer = ByteArray(64 * 1024)
-                var total = 0L
-                while (true) {
-                    val n = decrypted.read(buffer)
-                    if (n < 0) break
-                    total += n
-                    require(total <= maxOutputBytes) { "Decrypted backup exceeds safety limit" }
-                    out.write(buffer, 0, n)
+                try {
+                    var total = 0L
+                    while (true) {
+                        val n = decrypted.read(buffer)
+                        if (n < 0) break
+                        total += n
+                        require(total <= maxOutputBytes) { "Decrypted backup exceeds safety limit" }
+                        out.write(buffer, 0, n)
+                    }
+                    out.fd.sync()
+                } finally {
+                    buffer.fill(0)
                 }
-                out.fd.sync()
             }
         }
     }

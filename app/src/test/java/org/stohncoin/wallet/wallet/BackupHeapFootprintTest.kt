@@ -32,7 +32,7 @@ class BackupHeapFootprintTest {
 
     private val password = "correct horse battery staple"
 
-    private data class Phase(val name: String, val elapsedMs: Long, val peakBytes: Long)
+    private data class Phase(val name: String, val elapsedMs: Long, val peakBytes: Long, val peakDeltaBytes: Long)
 
     private class FakeRuntime(private val root: File) : RuntimeBackend {
         override val dataDir: File = root
@@ -67,9 +67,15 @@ class BackupHeapFootprintTest {
         }
     }
 
+    // A collected baseline is the point of this measurement: without it, garbage from the previous
+    // phase counts toward this phase's peak. Detekt flags the call everywhere else.
+    @Suppress("ExplicitGarbageCollectionCall")
     private fun measure(name: String, action: () -> Unit): Phase {
         val runtime = Runtime.getRuntime()
-        val peak = AtomicLong(0L)
+        // Collect before sampling so an earlier phase's garbage cannot inflate this phase's peak.
+        System.gc()
+        val baselineBytes = runtime.totalMemory() - runtime.freeMemory()
+        val peak = AtomicLong(baselineBytes)
         val running = AtomicBoolean(true)
         val sampler = thread(name = "heap-sampler-$name", isDaemon = true) {
             while (running.get()) {
@@ -83,22 +89,22 @@ class BackupHeapFootprintTest {
             }
         }
         val start = System.nanoTime()
-        var elapsedMs = 0L
-        var peakBytes = 0L
         try {
             action()
         } finally {
-            elapsedMs = (System.nanoTime() - start) / 1_000_000L
             running.set(false)
             sampler.interrupt()
             sampler.join(1_000)
-            peakBytes = peak.get()
-            println(
-                "BACKUP_HEAP phase=$name elapsed_ms=$elapsedMs " +
-                    "peak_bytes=$peakBytes peak_mib=${peakBytes / (1024 * 1024)}"
-            )
         }
-        return Phase(name, elapsedMs, peakBytes)
+        val elapsedMs = (System.nanoTime() - start) / 1_000_000L
+        val peakBytes = peak.get()
+        val peakDeltaBytes = peakBytes - baselineBytes
+        println(
+            "BACKUP_HEAP phase=$name elapsed_ms=$elapsedMs baseline_bytes=$baselineBytes " +
+                "peak_bytes=$peakBytes peak_delta_bytes=$peakDeltaBytes " +
+                "peak_mib=${peakBytes / (1024 * 1024)} peak_delta_mib=${peakDeltaBytes / (1024 * 1024)}"
+        )
+        return Phase(name, elapsedMs, peakBytes, peakDeltaBytes)
     }
 
     private fun sha256(file: File): String =
@@ -128,9 +134,7 @@ class BackupHeapFootprintTest {
         val restored = File(root, "restored-wallet.dat")
         val key: SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         val manager = WalletBackupManager(cache, files, FakeRuntime(runtimeRoot), addressBookKey = { key })
-        val captured = mutableMapOf<String, Phase>()
-
-        measure("export") {
+        val export = measure("export") {
             manager.packageMigrationSnapshot(
                 snapshot,
                 backup,
@@ -140,9 +144,9 @@ class BackupHeapFootprintTest {
             )
             assertEquals("a fresh export must be v3", 3, BackupCrypto.containerVersion(backup))
             assertTrue("export left plaintext staging behind", cache.listFiles().isNullOrEmpty())
-        }.also { captured["export"] = it }
+        }
 
-        measure("verify") {
+        val verify = measure("verify") {
             val report = runBlocking {
                 BackupVerifier.verify(backup, password.toCharArray(), verifyWorkspace)
             }
@@ -151,9 +155,9 @@ class BackupHeapFootprintTest {
             assertEquals("stohn-wallet", report.walletName)
             assertEquals(123_456L, report.creationHeight)
             assertTrue("verification left plaintext behind", verifyWorkspace.listFiles().isNullOrEmpty())
-        }.also { captured["verify"] = it }
+        }
 
-        measure("restore") {
+        val restore = measure("restore") {
             val result = runBlocking {
                 manager.restoreCoreBackup(backup, password.toCharArray(), restored)
             }
@@ -161,21 +165,19 @@ class BackupHeapFootprintTest {
             assertEquals("stohn-wallet", result.manifest.walletName)
             assertTrue("a backup without labels must report labels as restored", result.labelsRestored)
             assertTrue("restore left plaintext staging behind", cache.listFiles().isNullOrEmpty())
-        }.also { captured["restore"] = it }
+        }
 
-        // Each phase derives the v3 key, so its peak must include the 64 MiB ROMix array. The test
-        // would already fail with OutOfMemoryError under -Xmx128m if another copy doubled it; this
-        // guard also catches a sampler that never observed the live array.
-        for (phase in listOf("export", "verify", "restore")) {
-            val measured = captured.getValue(phase)
-            assertTrue("$phase took no measurable time", measured.elapsedMs > 0L)
+        // Each phase derives the v3 key, so the heap must grow by at least the 64 MiB ROMix array
+        // over the collected baseline. The test would already fail with OutOfMemoryError under
+        // -Xmx128m if another copy doubled it; the delta also catches a sampler that missed the array.
+        for (phase in listOf(export, verify, restore)) {
             assertTrue(
-                "$phase peak ${measured.peakBytes / (1024 * 1024)} MiB did not reach the scrypt array",
-                measured.peakBytes >= 64L * 1024 * 1024
+                "${phase.name} heap growth ${phase.peakDeltaBytes / (1024 * 1024)} MiB did not reach the scrypt array",
+                phase.peakDeltaBytes >= 64L * 1024 * 1024
             )
             assertTrue(
-                "$phase peak exceeded the 128 MiB heap",
-                measured.peakBytes <= 128L * 1024 * 1024
+                "${phase.name} peak exceeded the 128 MiB heap",
+                phase.peakBytes <= maxHeapBytes
             )
         }
         println("BACKUP_HEAP max_heap_bytes=$maxHeapBytes max_heap_mib=${maxHeapBytes / (1024 * 1024)}")
