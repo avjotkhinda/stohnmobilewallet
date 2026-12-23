@@ -57,6 +57,7 @@ android {
         targetSdk = 36
         versionCode = gitVersionCode
         versionName = "0.33"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -233,6 +234,36 @@ tasks.withType<Test>().configureEach {
     // No runtime download: the jar is already unpacked under the name Robolectric asks for.
     systemProperty("robolectric.offline", "true")
     systemProperty("robolectric.dependency.dir", robolectricRuntimeDir.get().asFile.absolutePath)
+    // The backup heap footprint test only makes sense in its own 128 MiB JVM below; the ordinary
+    // unit-test tasks must not run it with the full test-worker heap.
+    if (name != "backupHeapFootprintTest") {
+        exclude("**/BackupHeapFootprintTest.class")
+    }
+}
+
+val backupHeapFootprintTest = tasks.register<Test>("backupHeapFootprintTest") {
+    group = "verification"
+    description = "Runs v3 backup export, verification and restore in a 128 MiB JVM and records peak heap and time."
+    maxHeapSize = "128m"
+    filter { includeTestsMatching("org.stohncoin.wallet.wallet.BackupHeapFootprintTest") }
+    testLogging {
+        events("passed", "failed", "skipped")
+        showStandardStreams = true
+    }
+}
+
+afterEvaluate {
+    val unitTests = tasks.named<Test>("testDebugUnitTest").get()
+    backupHeapFootprintTest.configure {
+        dependsOn(
+            "compileDebugUnitTestKotlin",
+            "generateDebugUnitTestConfig",
+            "packageDebugUnitTestForUnitTest",
+            "bundleDebugClassesToRuntimeJar"
+        )
+        testClassesDirs = unitTests.testClassesDirs
+        classpath = unitTests.classpath
+    }
 }
 
 val coveragePackages = listOf("wallet", "security")
@@ -345,4 +376,11 @@ dependencies {
     testImplementation(platform("androidx.compose:compose-bom:2026.11.01"))
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+    androidTestImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:core:1.7.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.1.5")
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
+    androidTestImplementation(platform("androidx.compose:compose-bom:2026.11.01"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
 }

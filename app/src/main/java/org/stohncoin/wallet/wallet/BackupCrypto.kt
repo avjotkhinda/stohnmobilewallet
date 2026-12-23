@@ -89,27 +89,32 @@ object BackupCrypto {
         val header = headerChunked(MAGIC_V3, VERSION_V3, LOG_N_V3, salt, noncePrefix, CHUNK_BYTES, length)
         val key = Scrypt.derive(password, salt, 1 shl LOG_N_V3, SCRYPT_R, SCRYPT_P, KEY_BYTES)
         val temp = File(output.parentFile ?: File("."), ".${output.name}.${java.util.UUID.randomUUID()}.part")
+        val plainBuffer = ByteArray(CHUNK_BYTES)
+        val cipherBuffer = ByteArray(CHUNK_BYTES + TAG_BYTES)
         try {
             temp.parentFile?.mkdirs()
             DataOutputStream(FileOutputStream(temp)).use { out ->
                 out.write(header)
                 DataInputStream(FileInputStream(input)).use { plain ->
-                    val buffer = ByteArray(CHUNK_BYTES)
                     var index = 0
                     var remaining = length
                     while (remaining > 0L) {
                         val take = minOf(remaining, CHUNK_BYTES.toLong()).toInt()
-                        plain.readFully(buffer, 0, take)
-                        out.write(seal(key, noncePrefix, index, header, buffer, take, isLast = false))
+                        plain.readFully(plainBuffer, 0, take)
+                        val sealed = sealInto(key, noncePrefix, index, header, plainBuffer, take, isLast = false, cipherBuffer)
+                        out.write(cipherBuffer, 0, sealed)
                         remaining -= take
                         index++
                     }
-                    out.write(seal(key, noncePrefix, index, header, ByteArray(0), 0, isLast = true))
+                    val sealed = sealInto(key, noncePrefix, index, header, plainBuffer, 0, isLast = true, cipherBuffer)
+                    out.write(cipherBuffer, 0, sealed)
                 }
             }
             if (!temp.renameTo(output)) error("Unable to atomically install encrypted backup")
         } finally {
             key.fill(0)
+            plainBuffer.fill(0)
+            cipherBuffer.fill(0)
             if (temp.exists()) temp.delete()
         }
     }
@@ -236,26 +241,30 @@ object BackupCrypto {
         require(length in 0L..maxOutputBytes) { "Decrypted backup exceeds safety limit" }
 
         val key = Scrypt.derive(password, salt, 1 shl logN, r, p, KEY_BYTES)
+        val cipherBuffer = ByteArray(chunkBytes + TAG_BYTES)
+        val plainBuffer = ByteArray(chunkBytes)
         try {
             target.parentFile?.mkdirs()
             FileOutputStream(target).use { out ->
-                val buffer = ByteArray(chunkBytes + TAG_BYTES)
                 var index = 0
                 var remaining = length
                 while (remaining > 0L) {
                     val take = minOf(remaining, chunkBytes.toLong()).toInt()
-                    raw.readFully(buffer, 0, take + TAG_BYTES)
-                    out.write(open(key, noncePrefix, index, header, buffer, take + TAG_BYTES, take, isLast = false))
+                    raw.readFully(cipherBuffer, 0, take + TAG_BYTES)
+                    val opened = openInto(key, noncePrefix, index, header, cipherBuffer, take + TAG_BYTES, take, isLast = false, plainBuffer)
+                    out.write(plainBuffer, 0, opened)
                     remaining -= take
                     index++
                 }
-                val terminal = ByteArray(TAG_BYTES).also(raw::readFully)
-                open(key, noncePrefix, index, header, terminal, TAG_BYTES, 0, isLast = true)
+                raw.readFully(cipherBuffer, 0, TAG_BYTES)
+                openInto(key, noncePrefix, index, header, cipherBuffer, TAG_BYTES, 0, isLast = true, plainBuffer)
                 require(raw.read() == -1) { "Backup contains unexpected trailing data" }
                 out.fd.sync()
             }
         } finally {
             key.fill(0)
+            cipherBuffer.fill(0)
+            plainBuffer.fill(0)
         }
     }
 
@@ -310,22 +319,29 @@ object BackupCrypto {
             .putLong(length)
             .array()
 
-    private fun seal(
+    /**
+     * Encrypts one chunk into [destination] and returns the number of bytes written. The caller
+     * reuses one ciphertext buffer for the whole stream, so a v3 export or restore holds only one
+     * chunk copy beside the scrypt array instead of allocating a new array per chunk.
+     */
+    private fun sealInto(
         key: ByteArray,
         noncePrefix: ByteArray,
         index: Int,
         header: ByteArray,
         data: ByteArray,
         length: Int,
-        isLast: Boolean
-    ): ByteArray {
+        isLast: Boolean,
+        destination: ByteArray
+    ): Int {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, nonce(noncePrefix, index)))
         cipher.updateAAD(aad(header, index, isLast, length))
-        return cipher.doFinal(data, 0, length)
+        return cipher.doFinal(data, 0, length, destination, 0)
     }
 
-    private fun open(
+    /** Decrypts one chunk into [destination] and returns the number of plaintext bytes written. */
+    private fun openInto(
         key: ByteArray,
         noncePrefix: ByteArray,
         index: Int,
@@ -333,13 +349,14 @@ object BackupCrypto {
         cipherText: ByteArray,
         cipherLength: Int,
         plainLength: Int,
-        isLast: Boolean
-    ): ByteArray {
+        isLast: Boolean,
+        destination: ByteArray
+    ): Int {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, nonce(noncePrefix, index)))
         cipher.updateAAD(aad(header, index, isLast, plainLength))
         return try {
-            cipher.doFinal(cipherText, 0, cipherLength)
+            cipher.doFinal(cipherText, 0, cipherLength, destination, 0)
         } catch (t: GeneralSecurityException) {
             throw SecurityException("Backup could not be authenticated: wrong password or damaged file", t)
         }

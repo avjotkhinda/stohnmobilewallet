@@ -67,55 +67,73 @@ object Scrypt {
     private fun romix(block: ByteArray, n: Int, r: Int): ByteArray {
         val blockLength = 128 * r
         val scratch = ByteArray(n * blockLength)
-        var x = block.copyOf()
+        val x = block.copyOf()
+        val y = ByteArray(blockLength)
+        val chain = ByteArray(BLOCK_BYTES)
+        val state = IntArray(16)
+        val original = IntArray(16)
+        var current = x
+        var next = y
         try {
             for (i in 0 until n) {
-                System.arraycopy(x, 0, scratch, i * blockLength, blockLength)
-                // Each intermediate block is wiped as soon as the next one replaces it; otherwise
-                // every generation of the key schedule would stay readable in the heap.
-                val next = blockMix(x, r)
-                x.fill(0)
-                x = next
+                System.arraycopy(current, 0, scratch, i * blockLength, blockLength)
+                blockMix(current, next, chain, state, original, r)
+                val swap = current
+                current = next
+                next = swap
             }
             for (i in 0 until n) {
-                val j = (readLongLe(x, (2 * r - 1) * BLOCK_BYTES) and (n - 1).toLong()).toInt()
+                val j = (readLongLe(current, (2 * r - 1) * BLOCK_BYTES) and (n - 1).toLong()).toInt()
                 val offset = j * blockLength
-                for (k in 0 until blockLength) x[k] = (x[k].toInt() xor scratch[offset + k].toInt()).toByte()
-                val next = blockMix(x, r)
-                x.fill(0)
-                x = next
+                for (k in 0 until blockLength) current[k] = (current[k].toInt() xor scratch[offset + k].toInt()).toByte()
+                blockMix(current, next, chain, state, original, r)
+                val swap = current
+                current = next
+                next = swap
             }
-            return x
+            return current
         } finally {
             scratch.fill(0)
+            chain.fill(0)
+            state.fill(0)
+            original.fill(0)
+            // Wipe the working buffer that is not returned; the caller wipes the result.
+            if (current === x) y.fill(0) else x.fill(0)
         }
     }
 
-    private fun blockMix(input: ByteArray, r: Int): ByteArray {
-        val output = ByteArray(128 * r)
-        var x = input.copyOfRange((2 * r - 1) * BLOCK_BYTES, 2 * r * BLOCK_BYTES)
-        val mixed = ByteArray(BLOCK_BYTES)
-        try {
-            for (i in 0 until 2 * r) {
-                for (k in 0 until BLOCK_BYTES) {
-                    mixed[k] = (x[k].toInt() xor input[i * BLOCK_BYTES + k].toInt()).toByte()
-                }
-                salsa208(mixed)
-                System.arraycopy(mixed, 0, x, 0, BLOCK_BYTES)
-                val target = if (i % 2 == 0) (i / 2) * BLOCK_BYTES else (r + i / 2) * BLOCK_BYTES
-                System.arraycopy(x, 0, output, target, BLOCK_BYTES)
+    /**
+     * BlockMix into a reusable output buffer. The two 1 KiB scratch buffers and the Salsa state
+     * arrays are allocated once per derivation, not once per iteration, so the 64 MiB array is the
+     * only large allocation and the hot loop does not churn the heap.
+     */
+    private fun blockMix(
+        input: ByteArray,
+        output: ByteArray,
+        chain: ByteArray,
+        state: IntArray,
+        original: IntArray,
+        r: Int
+    ) {
+        System.arraycopy(input, (2 * r - 1) * BLOCK_BYTES, chain, 0, BLOCK_BYTES)
+        for (i in 0 until 2 * r) {
+            val inputOffset = i * BLOCK_BYTES
+            for (k in 0 until BLOCK_BYTES) {
+                chain[k] = (chain[k].toInt() xor input[inputOffset + k].toInt()).toByte()
             }
-            return output
-        } finally {
-            mixed.fill(0)
-            x.fill(0)
+            salsa208(chain, state, original)
+            val target = if (i % 2 == 0) (i / 2) * BLOCK_BYTES else (r + i / 2) * BLOCK_BYTES
+            System.arraycopy(chain, 0, output, target, BLOCK_BYTES)
         }
     }
 
     /** Salsa20/8 core over one 64-byte block, in place. */
-    private fun salsa208(block: ByteArray) {
-        val x = IntArray(16) { readIntLe(block, it * 4) }
-        val original = x.copyOf()
+    private fun salsa208(block: ByteArray, x: IntArray, original: IntArray) {
+        for (i in 0 until 16) {
+            val value = readIntLe(block, i * 4)
+            x[i] = value
+            original[i] = value
+        }
         repeat(4) {
             x[4] = x[4] xor rotl(x[0] + x[12], 7)
             x[8] = x[8] xor rotl(x[4] + x[0], 9)
@@ -151,9 +169,6 @@ object Scrypt {
             x[15] = x[15] xor rotl(x[14] + x[13], 18)
         }
         for (i in 0 until 16) writeIntLe(block, i * 4, x[i] + original[i])
-        // The Salsa state is key material in Int form; clear it like the byte buffers.
-        x.fill(0)
-        original.fill(0)
     }
 
     /**

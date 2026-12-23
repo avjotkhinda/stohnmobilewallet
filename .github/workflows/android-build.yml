@@ -91,6 +91,8 @@ jobs:
         run: bash tools/verify-apk-sidecars.sh
       - name: Unit tests
         run: ./gradlew test
+      - name: Backup heap footprint (v3 export, verify, restore)
+        run: ./gradlew :app:backupHeapFootprintTest
       - name: Unit-test coverage
         # Fails when wallet/ or security/ coverage drops below its floor (see jacocoDebugUnitTestCoverage).
         run: ./gradlew :app:jacocoDebugUnitTestCoverage
