@@ -173,6 +173,43 @@ class AmountsTest {
     }
 
     @Test
+    fun `parseUri strict validation cases from the audit`() {
+        // Unknown scheme prefix that is not all letters is kept as part of the address.
+        assertEquals("1:a:b", Amounts.parseUri("1:a:b")?.address)
+        assertEquals("1:a:b", Amounts.parseUri("1:a:b?amount=1")?.address)
+        // Duplicate amount parameters are rejected outright.
+        assertNull(Amounts.parseUri("stohn:Sabc123?amount=1&amount=2"))
+        // Invalid amounts drop only the amount, keeping the address.
+        val invalidAmount = Amounts.parseUri("stohn:Sabc123?amount=not-a-number")
+        assertEquals("Sabc123", invalidAmount?.address)
+        assertNull(invalidAmount?.satoshis)
+        // Encoded separators in a label are dropped, not the address.
+        val encodedSep = Amounts.parseUri("stohn:Sabc123?label=a%3Fb")
+        assertEquals("Sabc123", encodedSep?.address)
+        assertNull(encodedSep?.label)
+        // Empty address is rejected.
+        assertNull(Amounts.parseUri("stohn:?amount=1"))
+        assertNull(Amounts.parseUri(""))
+        // Long labels are dropped, not the address.
+        val longLabel = Amounts.parseUri("stohn:Sabc123?label=" + "a".repeat(257))
+        assertEquals("Sabc123", longLabel?.address)
+        assertNull(longLabel?.label)
+        // Unsupported parameters are rejected outright.
+        assertNull(Amounts.parseUri("stohn:Sabc123?foo=bar"))
+        assertNull(Amounts.parseUri("stohn:Sabc123?amount=1&foo=bar"))
+        // More than eight decimals is rejected as an amount.
+        val tooManyDecimals = Amounts.parseUri("stohn:Sabc123?amount=1.123456789")
+        assertEquals("Sabc123", tooManyDecimals?.address)
+        assertNull(tooManyDecimals?.satoshis)
+        assertNull(Amounts.parse("1.123456789"))
+        // Null amount: a request with no amount has a null satoshis (the send gate).
+        val noAmount = Amounts.parseUri("stohn:Sabc123")
+        assertEquals("Sabc123", noAmount?.address)
+        assertNull(noAmount?.satoshis)
+        assertNull(Amounts.parse(""))
+    }
+
+    @Test
     fun `a colon in the address is not mistaken for a scheme`() {
         // Only a run of letters before the colon counts as a scheme, so a value that merely contains
         // one keeps its text.

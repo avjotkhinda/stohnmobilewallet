@@ -11,7 +11,8 @@ what was done in code and what still needs a device or a test to prove.
   no key may repeat, unknown parameters are refused, and decoded labels may not contain URI
   separators or control characters. Field-level failures (bad amount, bad label) still drop only
   that field, so a bad field costs the field and not the address. Callers already treat a null
-  amount as "no amount", so an invalid amount cannot enable a send.
+  amount as "no amount", so an invalid amount cannot enable a send. Covered by `AmountsTest`
+  (strict validation cases and the null-amount send gate).
 - **NS-01 — RPC port hand-off.** `RuntimeBackend.reserveRpcPort()` now binds with
   `SO_REUSEADDR` and re-checks each candidate port after release, discarding a port that was
   claimed in the gap before Core binds. The remaining race is local only and is covered by the
@@ -38,9 +39,6 @@ what was done in code and what still needs a device or a test to prove.
 - **TX-01** — Real-node recovery scenarios N1–N12, including kill-around-broadcast timing.
 - **MIG-02** — Ordered, idempotent migrations on a real device.
 - **ADDR-02** — Address-book corruption and migration on a real device.
-- **PAY-01 tests** — Unit tests for the strict URI cases (unknown schemes, duplicate amount
-  params, invalid amounts, encoded separators, empty addresses, long labels, unsupported params,
-  more than eight decimals) and the null-amount send gate.
 - **NODE-01** — Storage accounting is a pre-check only; ENOSPC must be handled throughout sync.
 - **APP-01, APP-02** — App-lock and biometric behaviour on physical hardware (L1–L10, B1–B9).
 - **REL-01, REL-02** — Release provenance and reproducible-build verification on real runners.
