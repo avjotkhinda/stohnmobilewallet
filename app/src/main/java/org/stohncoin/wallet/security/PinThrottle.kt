@@ -7,9 +7,11 @@ package org.stohncoin.wallet.security
  * attempts for a doubling backoff starting at [BASE_BACKOFF_MILLIS] and capped at
  * [MAX_BACKOFF_MILLIS]. A single success clears the counter.
  *
- * The three values are a security decision and are pinned by `PinThrottleTest`. They sit at the
- * conservative pre-matrix values; `docs/APP_LOCK_DEVICE_MATRIX.md` is the plan for raising them
- * once the on-device matrix has actually run.
+ * The three values are a security decision and are pinned by `PinThrottleTest`. This test branch
+ * carries the proposed values from the decision table in `docs/APP_LOCK_DEVICE_MATRIX.md`
+ * (8 free attempts, a 60-second first delay, a 60-minute cap) so rows 1–5 of the device matrix
+ * can be run against them. Do not merge this branch: the values stay conservative until the
+ * on-device matrix has run and passed.
  *
  * Kept as a pure state machine so the policy can be unit-tested and persisted verbatim.
  *
@@ -32,9 +34,9 @@ package org.stohncoin.wallet.security
  * block is measured from uptime until it runs out, so one reboot costs one block, not two.
  */
 object PinThrottle {
-    const val FREE_ATTEMPTS = 5
-    const val BASE_BACKOFF_MILLIS = 30_000L
-    const val MAX_BACKOFF_MILLIS = 15L * 60_000L
+    const val FREE_ATTEMPTS = 8
+    const val BASE_BACKOFF_MILLIS = 60_000L
+    const val MAX_BACKOFF_MILLIS = 60L * 60_000L
 
     data class State(
         val failures: Int = 0,
@@ -71,7 +73,7 @@ object PinThrottle {
 
     fun afterFailure(state: State, now: Long, elapsedNow: Long): State {
         val failures = state.failures + 1
-        // The failure itself is free at the limit: five bad PINs cost nothing, the sixth blocks.
+        // The failure itself is free at the limit: FREE_ATTEMPTS bad PINs cost nothing, the next blocks.
         if (failures <= FREE_ATTEMPTS) return State(failures = failures)
         val delay = backoffMillis(failures)
         return State(
