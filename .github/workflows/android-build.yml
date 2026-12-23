@@ -410,6 +410,8 @@ jobs:
       # like on any other change, and a maintainer decides the merge.
       - name: Offer the emitted release record as a pull request
         if: steps.signing.outputs.configured == 'true'
+        env:
+          STOHN_RELEASE_RECORD_TOKEN: ${{ secrets.STOHN_RELEASE_RECORD_TOKEN }}
         run: |
           set -euo pipefail
           # The record is built on top of the current main on every attempt: another push can finish
@@ -424,7 +426,12 @@ jobs:
             python3 -c "import json,sys; print(int(json.load(open(sys.argv[1], encoding='utf-8')).get('versionCode', 0)))" "$1"
           }
           emitted_code=$(version_code "$emitted")
+          if [ -z "${STOHN_RELEASE_RECORD_TOKEN:-}" ]; then
+            echo "::warning title=Release record not pushed::STOHN_RELEASE_RECORD_TOKEN is not set; the emitted baseline was not committed."
+            exit 0
+          fi
           for attempt in 1 2 3; do
+            git remote set-url origin "https://x-access-token:${STOHN_RELEASE_RECORD_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
             git fetch origin main
             git reset --hard origin/main
             main_code=$(version_code runtime/release-baseline.json)
