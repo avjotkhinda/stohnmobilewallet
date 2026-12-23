@@ -35,6 +35,7 @@ class CoreWalletMigrationImportTest {
         var whileCreating: (File) -> Unit = {}
 
         val commands = mutableListOf<String>()
+        val workspaces = mutableListOf<File>()
         var destinationAtCreation: File? = null
 
         override val dataDir: File = root
@@ -45,7 +46,10 @@ class CoreWalletMigrationImportTest {
         override suspend fun stop() = Unit
 
         override fun createWalletToolWorkspace(prefix: String): File =
-            File(root, "tool-$prefix-${System.nanoTime()}").apply { assertTrue(mkdirs()) }
+            File(root, "tool-$prefix-${System.nanoTime()}").apply {
+                assertTrue(mkdirs())
+                workspaces += this
+            }
 
         override fun runWalletTool(
             workspace: File,
@@ -252,5 +256,49 @@ class CoreWalletMigrationImportTest {
 
         assertTrue("an hdseed wallet must be reported as hd", info.hd)
         assertEquals("sqlite", info.format)
+    }
+
+    @Test
+    fun `a successful import deletes its wallet-tool workspaces and the dump copy`() {
+        val runtime = runtime()
+
+        import(runtime, source(), destination())
+
+        assertTrue("the import should have used at least one workspace", runtime.workspaces.isNotEmpty())
+        assertTrue(
+            "a workspace with the wallet copy or dump survived: ${runtime.workspaces.map { it.name }}",
+            runtime.workspaces.none { it.exists() }
+        )
+    }
+
+    @Test
+    fun `a failed import deletes the workspace that held the key-record dump`() {
+        // The dump can exist before createfromdump fails; deleting the workspace is the only thing
+        // that removes that encrypted key material from disk.
+        val runtime = runtime()
+        runtime.create = RuntimeBackend.ToolResult(1, "boom", "")
+
+        expectRefused("wallet createfromdump failed: boom", runtime, source(), destination())
+
+        assertTrue("the failed import created no workspace", runtime.workspaces.isNotEmpty())
+        assertTrue(
+            "a key-record dump survived in a workspace: ${runtime.workspaces.map { it.name }}",
+            runtime.workspaces.none { it.exists() }
+        )
+    }
+
+    @Test
+    fun `a failed inspect deletes its wallet copy workspace`() {
+        val runtime = runtime()
+        runtime.info = RuntimeBackend.ToolResult(1, "", "wallet tool: cannot open file")
+
+        val failure = runCatching { runBlocking { CoreWalletMigration(runtime).inspect(source()) } }.exceptionOrNull()
+
+        assertTrue(failure!!.message.orEmpty().contains("wallet info failed"))
+        assertTrue("inspect created no workspace", runtime.workspaces.isNotEmpty())
+        assertTrue(
+            "the copied wallet survived a failed inspect: ${runtime.workspaces.map { it.name }}",
+            runtime.workspaces.none { it.exists() }
+        )
     }
 }

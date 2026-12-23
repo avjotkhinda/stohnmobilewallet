@@ -186,6 +186,32 @@ class WalletBackupManagerTest {
     }
 
     @Test
+    fun `a failed packaging removes the plaintext staging directory and leaves no partial backup`() {
+        // The parent exists but is a regular file, so encryption cannot create its temporary file.
+        // The failure happens after the staging archive was built, which is the window the cleanup
+        // must cover.
+        val cacheDir = cacheDir()
+        val blockedParent = temporaryFolder.newFile("blocked-parent")
+        val destination = File(blockedParent, "failed.stohnbackup")
+        val captured = password.toCharArray()
+
+        val failure = runCatching {
+            newManager(cacheDir, filesDir(), FakeRuntime(temporaryFolder.root)).packageMigrationSnapshot(
+                snapshot(),
+                destination,
+                captured,
+                "stohn-wallet",
+                1L
+            )
+        }.exceptionOrNull()
+
+        assertNotNull("packaging into a file path was unexpectedly accepted", failure)
+        assertTrue("the plaintext staging directory survived a failed packaging", cacheDir.listFiles().isNullOrEmpty())
+        assertFalse("a failed packaging left a backup behind", destination.exists())
+        assertTrue("the password must be wiped on failure", captured.all { it == '\u0000' })
+    }
+
+    @Test
     fun `packaging leaves no plaintext behind and wipes the password`() {
         val cacheDir = cacheDir()
         val captured = password.toCharArray()
@@ -523,6 +549,26 @@ class WalletBackupManagerTest {
     }
 
     @Test
+    fun `restoreCoreBackup cleans up temporary files when the password is wrong`() {
+        val backup = backupFile("wrong-restore-pass.stohnbackup")
+        val cacheDir = cacheDir()
+        val captured = "not the backup password".toCharArray()
+        val destination = File(temporaryFolder.root, "restored-wrong-pass.dat")
+
+        val failure = runCatching {
+            runBlocking {
+                newManager(cacheDir, filesDir(), FakeRuntime(temporaryFolder.root))
+                    .restoreCoreBackup(backup, captured, destination)
+            }
+        }.exceptionOrNull()
+
+        assertNotNull("a wrong restore password was unexpectedly accepted", failure)
+        assertTrue("decrypted temporary files survived a failed restore", cacheDir.listFiles().isNullOrEmpty())
+        assertFalse("a failed restore left a wallet at the destination", destination.exists())
+        assertTrue("the password must be wiped on failure", captured.all { it == '\u0000' })
+    }
+
+    @Test
     fun `restoreCoreBackup wipes the password and cleans up when Core rejects the wallet`() {
         val backup = backupFile("rejected.stohnbackup")
         val cacheDir = cacheDir()
@@ -558,14 +604,16 @@ class WalletBackupManagerTest {
         val backup = File(temporaryFolder.root, "tampered.stohnbackup")
         BackupCrypto.encrypt(archive, backup, password.toCharArray())
         val destination = File(temporaryFolder.root, "tampered-restore.dat")
+        val cacheDir = cacheDir()
 
         expectFailure("Backup wallet checksum mismatch") {
             runBlocking {
-                newManager(cacheDir(), filesDir(), FakeRuntime(temporaryFolder.root))
+                newManager(cacheDir, filesDir(), FakeRuntime(temporaryFolder.root))
                     .restoreCoreBackup(backup, password.toCharArray(), destination)
             }
         }
         assertFalse("a rejected backup must not leave a wallet behind", destination.exists())
+        assertTrue("a rejected backup left decrypted temporary files in cache", cacheDir.listFiles().isNullOrEmpty())
     }
 
     @Test

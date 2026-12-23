@@ -13,6 +13,7 @@ import javax.crypto.spec.SecretKeySpec
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -83,6 +84,26 @@ class BackupCryptoTest {
         }.onSuccess { error("Wrong backup password unexpectedly decrypted the wallet") }
 
         assertFalse("Failed decryption must not leave plaintext at the requested path", target.exists())
+        assertTrue(
+            "Failed decryption left a partial file behind",
+            temporaryFolder.root.listFiles().orEmpty().none { it.name.endsWith(".part") }
+        )
+    }
+
+    @Test
+    fun `a failed encrypt installs nothing and removes its partial file`() {
+        // The destination is a directory, so the final rename cannot replace it. The temporary part
+        // file was already written beside it and must be removed on the failure path.
+        val plaintext = snapshot(2048)
+        val destinationDirectory = temporaryFolder.newFolder("occupied-backup.backup")
+
+        val failure = runCatching {
+            BackupCrypto.encrypt(plaintext, destinationDirectory, password.toCharArray())
+        }.exceptionOrNull()
+
+        assertTrue("encrypting over a directory was unexpectedly accepted", failure != null)
+        assertTrue("a failed encrypt left a partial file behind", temporaryFolder.root.listFiles().orEmpty().none { it.name.endsWith(".part") })
+        assertTrue("the destination directory must be untouched", destinationDirectory.isDirectory)
     }
 
     @Test

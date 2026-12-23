@@ -128,28 +128,32 @@ class BackupVerifierTest {
     }
 
     @Test
-    fun `a tampered wallet fails the checksum`() {
+    fun `a tampered wallet fails the checksum and leaves no plaintext`() {
         val wallet = walletData()
         val backup = buildBackup("tampered", wallet, manifestHash = sha256Hex(walletData(64)))
+        val workspace = workspace()
 
         runCatching {
-            runBlocking { BackupVerifier.verify(backup, password.toCharArray(), workspace()) }
+            runBlocking { BackupVerifier.verify(backup, password.toCharArray(), workspace) }
         }.onSuccess { error("A backup with a mismatched checksum was unexpectedly accepted") }
+        assertTrue("a checksum failure left plaintext in the workspace", workspace.listFiles().isNullOrEmpty())
     }
 
     @Test
-    fun `a rejected wallet is reported to the caller`() {
+    fun `a rejected wallet is reported to the caller and leaves no plaintext`() {
         val backup = buildBackup("not-a-wallet", walletData())
+        val workspace = workspace()
 
         runCatching {
             runBlocking {
-                BackupVerifier.verify(backup, password.toCharArray(), workspace()) {
+                BackupVerifier.verify(backup, password.toCharArray(), workspace) {
                     error("Backup does not contain a Stohn Core wallet")
                 }
             }
         }.onFailure { failure ->
             assertTrue(failure.message.orEmpty().contains("Stohn Core wallet"))
         }.onSuccess { error("A rejected wallet was unexpectedly accepted") }
+        assertTrue("a rejected wallet left plaintext in the workspace", workspace.listFiles().isNullOrEmpty())
     }
 
     @Test

@@ -209,6 +209,11 @@ class WalletBackupVerifierTest {
         assertTrue("expected the wallet check to refuse it but got $failure", failure is IllegalArgumentException)
         assertTrue(failure!!.message!!.contains("Stohn Core wallet"))
         assertEquals("Core was not asked", 1, runtime.infoCalls)
+        assertFalse("a failed wallet check left its plaintext workspace behind", workspace.exists())
+        assertTrue(
+            "a failed wallet check left plaintext in the app cache",
+            context.cacheDir.listFiles().isNullOrEmpty()
+        )
     }
 
     @Test
