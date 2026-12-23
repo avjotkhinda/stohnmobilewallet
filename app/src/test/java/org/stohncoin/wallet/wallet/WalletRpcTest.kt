@@ -833,6 +833,59 @@ class WalletRpcTest {
     }
 
     @Test
+    fun `transactionIdOf reads two-byte and four-byte script lengths`() {
+        // A script of 253 bytes uses the 0xfd form; a zero-length script encoded with the 0xfe
+        // form is non-minimal but still parseable, and the parser must walk it without failing.
+        val longScript = legacyTx(scriptLen = "fdfd00" + "00".repeat(253))
+        assertEquals(legacyTxid(longScript), WalletRpc.transactionIdOf(longScript))
+
+        val fourByteLen = legacyTx(scriptLen = "fe00000000")
+        assertEquals(legacyTxid(fourByteLen), WalletRpc.transactionIdOf(fourByteLen))
+    }
+
+    @Test
+    fun `transactionIdOf reads an eight-byte input count and refuses a negative one`() {
+        // The 0xff form is not minimal for count 1, but the parser accepts it and must consume all
+        // eight length bytes. The stripped bytes are hashed as they appear in the input.
+        val eightByteCount = "01000000" + "ff" + "0100000000000000" +
+            "00".repeat(36) + "00" + "ffffffff" +
+            "01" + "0000000000000000" + "00" + "00000000"
+        assertEquals(legacyTxid(eightByteCount), WalletRpc.transactionIdOf(eightByteCount))
+
+        val huge = "01000000" + "ff" + "ff".repeat(8) + "00".repeat(40)
+        expectFailure("Invalid transaction hex") { WalletRpc.transactionIdOf(huge) }
+    }
+
+    @Test
+    fun `transactionIdOf refuses truncated varints, trailing bytes and unknown witness flags`() {
+        val truncatedTwoByte = "01000000" + "01" + "00".repeat(36) + "fd" + "01"
+        expectFailure("Invalid transaction hex") { WalletRpc.transactionIdOf(truncatedTwoByte) }
+        val truncatedFourByte = "01000000" + "01" + "00".repeat(36) + "fe" + "000000"
+        expectFailure("Invalid transaction hex") { WalletRpc.transactionIdOf(truncatedFourByte) }
+
+        val valid = legacyTx(scriptLen = "00")
+        expectFailure("Invalid transaction hex") { WalletRpc.transactionIdOf(valid + "00") }
+
+        // Marker 00 with flag 02 is not a witness format this parser knows.
+        val badFlag = "01000000" + "0002" + "00".repeat(41)
+        expectFailure("Invalid transaction hex") { WalletRpc.transactionIdOf(badFlag) }
+    }
+
+    /** A minimal legacy transaction with one input and one output; [scriptLen] is hex-encoded. */
+    private fun legacyTx(scriptLen: String): String =
+        "01000000" + "01" + "00".repeat(36) + scriptLen + "ffffffff" +
+            "01" + "0000000000000000" + "00" + "00000000"
+
+    /** Double SHA-256 of the full bytes, byte-reversed: the txid of a legacy transaction. */
+    private fun legacyTxid(hex: String): String {
+        val bytes = ByteArray(hex.length / 2) { i ->
+            hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+        }
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        return md.digest(md.digest(bytes)).reversed().joinToString("") { "%02x".format(it) }
+    }
+
+    @Test
     fun `transaction reports conflicted and abandoned state with conflicting txids`() = runBlocking {
         runtime.objectReply = {
             JSONObject()

@@ -134,4 +134,12 @@ class AddressPoisoningTest {
         assertTrue(AddressPoisoning.looksLike(poison, saved.raw))
         assertEquals(saved, AddressPoisoning.nearest(poison, listOf(saved)))
     }
+
+    @Test
+    fun `an address exactly as long as the visible ends is only compared by its ends`() {
+        val saved = "StohWxyz"
+        val differentEnd = "StohWxyq"
+
+        assertFalse(AddressPoisoning.looksLike(differentEnd, saved))
+    }
 }
