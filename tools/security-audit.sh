@@ -154,8 +154,9 @@ grep -F 'fun migrateToLatest(' "$BACKUPCRYPTO" >/dev/null || fail "older backup 
 grep -F 'fun upgradeWalletBackup(' "$NODE" >/dev/null || fail "the app has no path that upgrades an older backup"
 grep -R -F 'backupUpgradeLauncher.launch' "$UIDIR" >/dev/null || fail "the backup upgrade has no button in the UI"
 readonly_jobs=$(grep -c '^      contents: read$' "$WORKFLOW" || true)
-(( readonly_jobs == 5 )) || fail "only $readonly_jobs of the five read-only jobs declare permissions: contents: read"
-grep -F 'contents: write' "$WORKFLOW" >/dev/null || fail "release job lost its contents: write"
+(( readonly_jobs == 6 )) || fail "only $readonly_jobs of the six read-only jobs declare permissions: contents: read"
+! grep -E '^      contents: write$' "$WORKFLOW" >/dev/null \
+  || fail "a job asks for contents: write; the record is offered with STOHN_RELEASE_RECORD_TOKEN instead"
 # The new gates (doc names and script modes) are only effective if the workflow still runs them;
 # a step dropped from android-build.yml would let a renamed or non-executable script land uncaught.
 for required_gate in tools/security-audit.sh tools/verify-doc-names.sh tools/verify-script-modes.sh; do

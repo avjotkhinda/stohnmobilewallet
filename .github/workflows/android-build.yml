@@ -235,12 +235,17 @@ jobs:
     # the token needs actions: read; without this it inherits the repository default and the check
     # fails on scope instead of on a missing commit. Artifact upload uses the runner's own runtime
     # token, so it does not need actions: write here.
-    # contents: write is for the last step only, which commits the release record back to main
-    # with the runner's GITHUB_TOKEN. Pushes made with that token do not trigger another workflow
-    # run, so that commit cannot loop back into this job.
+    # The record commit is not pushed with the runner's own token: a branch pushed with
+    # GITHUB_TOKEN, and a pull request opened with it, start no workflow run, so the required
+    # checks would never report on the pull request and it could never merge. The last step
+    # authenticates as STOHN_RELEASE_RECORD_TOKEN instead, so this job needs no write scope.
+    # pull-requests: write is the fallback alone: when STOHN_RELEASE_RECORD_TOKEN is not set, the
+    # record pull request is opened with the runner's own token, which needs this scope to exist at
+    # all. A token that starts the required checks is still the supported path.
     permissions:
-      contents: write
+      contents: read
       actions: read
+      pull-requests: write
     outputs:
       signed: ${{ steps.signing.outputs.configured }}
     steps:
@@ -398,10 +403,12 @@ jobs:
             runtime/release-history.json
           if-no-files-found: error
 
-      # The emitted baseline is the only record of this release: the next push compares the committed
-      # runtime/release-baseline.json against this run's artifact, so a record left uncommitted fails
-      # the next run. Commit it here, on the runner, so recording a release is not a manual step.
-      - name: Commit the emitted release record
+      # The emitted baseline is the only record of this release: the next release compares the
+      # committed runtime/release-baseline.json against this run's artifact, so a record left
+      # uncommitted fails the next run. main takes reviewed, signed commits only, so the record is
+      # committed on a branch and offered as a pull request: the three required checks run on it
+      # like on any other change, and a maintainer decides the merge.
+      - name: Offer the emitted release record as a pull request
         if: steps.signing.outputs.configured == 'true'
         run: |
           set -euo pipefail
