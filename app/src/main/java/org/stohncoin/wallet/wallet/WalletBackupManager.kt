@@ -1,6 +1,7 @@
 package org.stohncoin.wallet.wallet
 
 import android.content.Context
+import android.util.Log
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -59,7 +60,9 @@ class WalletBackupManager internal constructor(
         try {
             packageMigrationSnapshot(snapshot, destination, password, walletName, creationHeight)
         } finally {
-            snapshot.delete()
+            if (!snapshot.delete() && snapshot.exists()) {
+                Log.w("WalletBackupManager", "temporary Core snapshot deletion failed")
+            }
         }
     }
 
@@ -97,8 +100,12 @@ class WalletBackupManager internal constructor(
                 receiveAddresses = contents.receiveAddresses
             )
         } finally {
-            decrypted.delete()
-            if (stagedWallet.exists()) stagedWallet.delete()
+            if (!decrypted.delete() && decrypted.exists()) {
+                Log.w("WalletBackupManager", "restore staging cleanup failed for decrypted snapshot")
+            }
+            if (stagedWallet.exists() && !stagedWallet.delete()) {
+                Log.w("WalletBackupManager", "restore staging cleanup failed for staged wallet")
+            }
             password.fill('\u0000')
         }
     }
@@ -195,7 +202,9 @@ class WalletBackupManager internal constructor(
             BackupCrypto.encrypt(plaintext, destination, password)
             return BackupResult(destination, sha256(destination))
         } finally {
-            staging.deleteRecursively()
+            if (!staging.deleteRecursively()) {
+                Log.w("WalletBackupManager", "backup staging cleanup failed")
+            }
             password.fill('\u0000')
         }
     }

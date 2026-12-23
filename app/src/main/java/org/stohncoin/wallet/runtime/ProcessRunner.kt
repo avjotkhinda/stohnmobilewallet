@@ -41,6 +41,9 @@ internal object ProcessRunner {
         stdoutDrain.start()
         stderrDrain.start()
         if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+            // Terminate the whole process tree, not only the parent: a timed-out tool may have
+            // spawned descendants that keep holding wallet files or pipes after the parent dies.
+            process.toHandle().descendants().forEach { it.destroyForcibly() }
             process.destroyForcibly()
             stdoutDrain.join(2_000)
             stderrDrain.join(2_000)

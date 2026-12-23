@@ -590,15 +590,22 @@ class NodeController private constructor(context: Context) : SendGateway {
                                 clearLockWarning()
                             } else {
                                 val message = "Core did not confirm the wallet lock after sending. " +
-                                    "Lock the wallet in Settings \u2192 Security."
+                                    "Restarting Core to lock the wallet."
                                 _lockWarning.value = message
                                 Log.w("NodeController", message)
+                                // Align with the passphrase-change path: a Core that does not
+                                // confirm the lock is restarted so the wallet opens locked.
+                                runCatching { restartForWalletChange(node(), message) }
+                                    .onFailure { Log.w("NodeController", "Core restart after send failed", it) }
                             }
                         }
                     }
                 }
                 // Definite success: the wallet will list it, so the record has done its job.
-                intent?.let { runCatching { pendingSendStore.remove(it) } }
+                intent?.let { pending ->
+                    runCatching { pendingSendStore.remove(pending) }
+                        .onFailure { Log.w("NodeController", "pending send removal failed after success", it) }
+                }
                 runCatching {
                     PaymentNotifier.notifySent(appContext, txid, estimate.recipientSatoshis, estimate.address)
                 }
@@ -622,7 +629,10 @@ class NodeController private constructor(context: Context) : SendGateway {
                 // not: Core may have accepted the payment, so the record stays and blocks the next
                 // send.
                 if (!t.isAmbiguousBroadcast() && t !is CancellationException) {
-                    intent?.let { runCatching { pendingSendStore.remove(it) } }
+                    intent?.let { pending ->
+                        runCatching { pendingSendStore.remove(pending) }
+                            .onFailure { Log.w("NodeController", "pending send removal failed after refusal", it) }
+                    }
                 }
                 throw t
             } finally {

@@ -145,10 +145,10 @@ object AppAuthManager {
     internal fun setBiometricEnabled(store: SharedPreferences?, enabled: Boolean): Boolean {
         if (store == null) return false
         if (enabled && !hasPin(store)) {
-            store.edit { putBoolean(KEY_BIOMETRIC_ENABLED, false) }
+            store.edit(commit = true) { putBoolean(KEY_BIOMETRIC_ENABLED, false) }
             return false
         }
-        store.edit { putBoolean(KEY_BIOMETRIC_ENABLED, enabled) }
+        store.edit(commit = true) { putBoolean(KEY_BIOMETRIC_ENABLED, enabled) }
         return true
     }
 
@@ -166,7 +166,7 @@ object AppAuthManager {
         val secret = pin.toCharArray()
         try {
             val record = PinHasher.hash(secret)
-            store.edit {
+            store.edit(commit = true) {
                 putString(KEY_UNLOCK_PIN, record)
                 putBoolean(KEY_APP_LOCK_ENABLED, true)
                 putInt(KEY_FAILURES, 0)
@@ -217,7 +217,7 @@ object AppAuthManager {
         // boot, and trusting it again when uptime passes the old anchor would re-arm a block that
         // has already been served.
         val state = if (persisted.blockedUntilElapsed > 0L && !persisted.elapsedStale && elapsedNow < persisted.elapsedAnchor) {
-            store.edit { putBoolean(KEY_ELAPSED_STALE, true) }
+            store.edit(commit = true) { putBoolean(KEY_ELAPSED_STALE, true) }
             persisted.copy(elapsedStale = true)
         } else {
             persisted
@@ -230,7 +230,7 @@ object AppAuthManager {
         try {
             if (PinHasher.verify(secret, stored)) {
                 val success = PinThrottle.afterSuccess()
-                store.edit {
+                store.edit(commit = true) {
                     putInt(KEY_FAILURES, success.failures)
                     putLong(KEY_BLOCKED_UNTIL, success.blockedUntilWall)
                     putLong(KEY_BLOCKED_UNTIL_ELAPSED, success.blockedUntilElapsed)
@@ -243,7 +243,7 @@ object AppAuthManager {
             secret.fill('\u0000')
         }
         val next = PinThrottle.afterFailure(state, now, elapsedNow)
-        store.edit {
+        store.edit(commit = true) {
             putInt(KEY_FAILURES, next.failures)
             putLong(KEY_BLOCKED_UNTIL, next.blockedUntilWall)
             putLong(KEY_BLOCKED_UNTIL_ELAPSED, next.blockedUntilElapsed)
@@ -262,7 +262,7 @@ object AppAuthManager {
     }
 
     internal fun clearPin(store: SharedPreferences) {
-        store.edit {
+        store.edit(commit = true) {
             remove(KEY_UNLOCK_PIN)
             putBoolean(KEY_APP_LOCK_ENABLED, false)
             putBoolean(KEY_BIOMETRIC_ENABLED, false)
@@ -285,6 +285,6 @@ object AppAuthManager {
     }
 
     internal fun setLockGraceMillis(store: SharedPreferences, millis: Long) {
-        store.edit { putLong(KEY_LOCK_GRACE, millis.coerceIn(0L, MAX_LOCK_GRACE_MILLIS)) }
+        store.edit(commit = true) { putLong(KEY_LOCK_GRACE, millis.coerceIn(0L, MAX_LOCK_GRACE_MILLIS)) }
     }
 }

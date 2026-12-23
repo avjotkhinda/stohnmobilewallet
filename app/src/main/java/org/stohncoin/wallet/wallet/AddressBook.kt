@@ -37,6 +37,10 @@ data class AddressBook(val labels: List<AddressBookLabel>) {
     companion object {
         private const val FILENAME = "labels.json"
 
+        /** Sensible bounds for a user-edited address book. */
+        private const val MAX_ADDRESS_BOOK_TEXT_LENGTH = 1_048_576
+        private const val MAX_ADDRESS_BOOK_ENTRIES = 10_000
+
         private const val IV_LEN = 12
 
         /** Leading bytes of an encrypted book: the file format's own marker. */
@@ -94,6 +98,9 @@ data class AddressBook(val labels: List<AddressBookLabel>) {
         }
 
         internal fun parse(text: String): AddressBook {
+            // Sensible bounds: a book is user data, but an unbounded read is a denial-of-service
+            // vector. Reject oversized or entry-heavy input atomically instead of parsing it.
+            check(text.length <= MAX_ADDRESS_BOOK_TEXT_LENGTH) { "Address book is corrupted" }
             val list = mutableListOf<AddressBookLabel>()
             var i = 0
             val n = text.length
@@ -173,6 +180,7 @@ data class AddressBook(val labels: List<AddressBookLabel>) {
                         i++ // skip closing "
                         check(i < n && text[i] == '}') { "Address book is corrupted" }
                         i++ // skip }
+                        check(list.size < MAX_ADDRESS_BOOK_ENTRIES) { "Address book is corrupted" }
                         list.add(AddressBookLabel(raw.toString(), label.toString()))
                     }
                 }

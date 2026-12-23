@@ -1,5 +1,6 @@
 package org.stohncoin.wallet.wallet
 
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.stohncoin.wallet.runtime.RuntimeBackend
@@ -22,7 +23,9 @@ class CoreWalletMigration(private val runtime: RuntimeBackend) : WalletMigration
             check(result.exitCode == 0) { "wallet info failed: ${result.stderr.ifBlank { result.stdout }}" }
             parseInfo(result.stdout + "\n" + result.stderr)
         } finally {
-            workspace.deleteRecursively()
+            if (!workspace.deleteRecursively()) {
+                Log.w("CoreWalletMigration", "migration workspace cleanup failed for ${workspace.name}")
+            }
         }
     }
 
@@ -68,7 +71,9 @@ class CoreWalletMigration(private val runtime: RuntimeBackend) : WalletMigration
                 check(newWallet.renameTo(destination)) { "Unable to move migrated wallet into destination" }
                 ImportResult(destination, addressesImported = -1)
             } finally {
-                workspace.deleteRecursively()
+                if (!workspace.deleteRecursively()) {
+                    Log.w("CoreWalletMigration", "migration workspace cleanup failed for ${workspace.name}")
+                }
             }
         }
 

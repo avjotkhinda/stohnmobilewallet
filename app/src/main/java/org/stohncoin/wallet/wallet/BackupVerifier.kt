@@ -1,6 +1,7 @@
 package org.stohncoin.wallet.wallet
 
 import android.content.Context
+import android.util.Log
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -72,8 +73,8 @@ object BackupVerifier {
                 appVersion = contents.manifest.appVersion
             )
         } finally {
-            plaintext.delete()
-            staged.delete()
+            if (!plaintext.delete() && plaintext.exists()) Log.w("BackupVerifier", "plaintext cleanup failed")
+            if (!staged.delete() && staged.exists()) Log.w("BackupVerifier", "staged wallet cleanup failed")
             password.fill('\u0000')
         }
     }
@@ -131,7 +132,7 @@ class WalletBackupVerifier(private val context: Context, private val runtime: Ru
         val containerVersion = BackupCrypto.containerVersion(input)
         val workspace = File(context.cacheDir, "backup-verify")
         try {
-            workspace.deleteRecursively()
+            if (!workspace.deleteRecursively() && workspace.exists()) Log.w("BackupVerifier", "workspace cleanup failed")
             check(workspace.mkdirs()) { "Unable to create the verification workspace" }
             // Core is the authority on "is this a wallet": ask the official tool when it is up.
             val validator: (suspend (File) -> BackupVerifier.WalletCheck)? = if (runtime == null) null else { wallet: File ->
@@ -160,7 +161,7 @@ class WalletBackupVerifier(private val context: Context, private val runtime: Ru
                 containerVersion = containerVersion
             )
         } finally {
-            workspace.deleteRecursively()
+            if (!workspace.deleteRecursively() && workspace.exists()) Log.w("BackupVerifier", "workspace cleanup failed")
         }
     }
 
