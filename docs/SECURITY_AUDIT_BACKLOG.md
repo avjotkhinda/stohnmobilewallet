@@ -28,8 +28,9 @@ what was done in code and what still needs a device or a test to prove.
 
 - AUTH-02 (PIN throttle writes synchronous), MIG-01, BK-01, BK-02 (staging deletion results
   checked and logged), CLI-01 (descendant processes terminated on timeout), TX-02 (swallowed
-  pending-send removal failures logged), TX-03 (Core restarted when post-send lock unconfirmed),
-  ADDR-01 (address-book parser size and entry bounds).
+  pending-send removal failures logged), TX-03 revised (send flow now warns instead of restarting
+  Core mid-flight; Core still restarted on the passkey change path), ADDR-01 (address-book parser
+  size and entry bounds).
 
 ## Validation-only gaps (not code-addressable here)
 

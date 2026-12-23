@@ -589,14 +589,14 @@ class NodeController private constructor(context: Context) : SendGateway {
                             if (locked) {
                                 clearLockWarning()
                             } else {
+                                // The payment has already gone out, so restarting Core here
+                                // would tear down the node mid-flight for a lock that Core's
+                                // own unlock timeout already covers. Warn instead and leave the
+                                // node running; the user can lock or restart from Node Status.
                                 val message = "Core did not confirm the wallet lock after sending. " +
-                                    "Restarting Core to lock the wallet."
+                                    "Lock the wallet manually or restart the node."
                                 _lockWarning.value = message
                                 Log.w("NodeController", message)
-                                // Align with the passphrase-change path: a Core that does not
-                                // confirm the lock is restarted so the wallet opens locked.
-                                runCatching { restartForWalletChange(node(), message) }
-                                    .onFailure { Log.w("NodeController", "Core restart after send failed", it) }
                             }
                         }
                     }
