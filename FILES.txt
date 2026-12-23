@@ -193,6 +193,7 @@
 ./docs/DEVICE_SECURITY_CHECKLIST.md
 ./docs/RECOVERY.md
 ./docs/ROADMAP.md
+./docs/SECURITY_AUDIT_BACKLOG.md
 ./docs/THREAT_MODEL.md
 ./gradle.properties
 ./gradle/verification-metadata.xml

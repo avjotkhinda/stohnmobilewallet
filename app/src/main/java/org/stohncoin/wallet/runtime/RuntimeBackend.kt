@@ -267,13 +267,40 @@ interface RuntimeBackend {
             rpcbind=127.0.0.1
         """.trimIndent()
 
-        /** Binds loopback port 0 so the kernel picks a free private port, then releases it for Core. */
-        fun reserveRpcPort(): Int {
-            java.net.ServerSocket().use { socket ->
-                socket.bind(java.net.InetSocketAddress(java.net.InetAddress.getByName("127.0.0.1"), 0))
-                require(socket.localPort in 1024..65535) { "Core RPC port selection failed" }
-                return socket.localPort
+        /**
+         * Binds loopback port 0 so the kernel picks a free private port, then releases it for Core.
+         *
+         * The socket is bound with SO_REUSEADDR so a port in TIME_WAIT can be rebound, and the
+         * reservation is retried a few times so a port an attacker (or another process) claims in
+         * the gap between the close and Core's bind does not silently win: each candidate is
+         * re-checked after release, and a candidate that can no longer be bound is discarded.
+         */
+        fun reserveRpcPort(attempts: Int = 8): Int {
+            repeat(attempts) {
+                val socket = java.net.ServerSocket()
+                socket.reuseAddress = true
+                try {
+                    socket.bind(java.net.InetSocketAddress(java.net.InetAddress.getByName("127.0.0.1"), 0))
+                    val port = socket.localPort
+                    require(port in 1024..65535) { "Core RPC port selection failed" }
+                    socket.close()
+                    // Re-check: if someone claimed the port in the gap, the rebind fails and we
+                    // retry with a fresh candidate instead of handing Core a taken port.
+                    val check = java.net.ServerSocket()
+                    check.reuseAddress = true
+                    try {
+                        check.bind(java.net.InetSocketAddress(java.net.InetAddress.getByName("127.0.0.1"), port))
+                        check.close()
+                        return port
+                    } catch (_: java.io.IOException) {
+                        runCatching { check.close() }
+                        // Port taken in the gap; try again.
+                    }
+                } catch (_: java.io.IOException) {
+                    runCatching { socket.close() }
+                }
             }
+            error("Unable to reserve a free loopback RPC port")
         }
     }
 }

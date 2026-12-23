@@ -34,10 +34,14 @@ object NodeStorage {
         if (!root.isDirectory) return Usage(0L, 0)
         var bytes = 0L
         var files = 0
-        root.walkTopDown().forEach { entry ->
-            if (entry.isFile) {
-                bytes += entry.length()
-                files++
+        // A walk that hits an unreadable entry must not abort the whole measurement: report what
+        // could be read rather than failing the storage screen or a mode change.
+        runCatching {
+            root.walkTopDown().forEach { entry ->
+                if (entry.isFile) {
+                    bytes += entry.length()
+                    files++
+                }
             }
         }
         return Usage(bytes, files)

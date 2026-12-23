@@ -73,6 +73,9 @@ object Amounts {
         return "$URI_SCHEME:$address" + if (query.isEmpty()) "" else "?" + query.joinToString("&")
     }
 
+    /** Maximum length accepted for a payment-request address or label. */
+    const val MAX_URI_FIELD_LENGTH = 256
+
     /** Parses a scanned or pasted `stohn:` URI, or a bare address. */
     fun parseUri(raw: String): PaymentRequest? {
         val text = raw.trim()
@@ -86,13 +89,35 @@ object Amounts {
         }
         val address = body.substringBefore("?").substringBefore("&").trim()
         if (address.isEmpty()) return null
+        if (address.length > MAX_URI_FIELD_LENGTH) return null
         val query = body.substringAfter("?", "")
-        val params = query.split("&")
-            .filter { it.contains("=") }
-            .associate { it.substringBefore("=") to it.substringAfter("=") }
-        val satoshis = params["amount"]?.let(::parse)
+        val rawParams = if (query.isEmpty()) emptyList() else query.split("&")
+        // Strict on structure: every parameter must be a key=value pair, keys must be known, and
+        // no key may repeat. A duplicate or unknown parameter is treated as tampering.
+        val pairs = mutableListOf<Pair<String, String>>()
+        val seenKeys = mutableSetOf<String>()
+        for (param in rawParams) {
+            if (param.isEmpty()) continue
+            if (!param.contains("=")) return null
+            val key = param.substringBefore("=").trim()
+            val value = param.substringAfter("=")
+            if (key.isEmpty()) return null
+            if (key !in setOf("amount", "label")) return null
+            if (!seenKeys.add(key)) return null
+            pairs.add(key to value)
+        }
+        val params = pairs.toMap()
+        // Field-level: an invalid amount or label costs that field, not the address.
+        val satoshis = params["amount"]?.let { encoded ->
+            if (encoded.isEmpty()) null else parse(encoded)
+        }
         val label = params["label"]?.let { encoded ->
-            runCatching { URLDecoder.decode(encoded, "UTF-8") }.getOrNull()
+            if (encoded.length > MAX_URI_FIELD_LENGTH) null
+            else runCatching { URLDecoder.decode(encoded, "UTF-8") }.getOrNull()?.takeIf { decoded ->
+                // Decoded separators or control characters could re-shape the URI; drop them.
+                !decoded.any { it == '?' || it == '&' || it == '=' || it.isISOControl() } &&
+                    decoded.length <= MAX_URI_FIELD_LENGTH
+            }
         }
         return PaymentRequest(address = address, satoshis = satoshis, label = label)
     }

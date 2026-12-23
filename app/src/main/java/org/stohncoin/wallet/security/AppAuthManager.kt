@@ -43,6 +43,9 @@ object AppAuthManager {
     internal const val KEY_ELAPSED_ANCHOR = "unlock_elapsed_anchor"
     internal const val KEY_ELAPSED_STALE = "unlock_elapsed_stale"
     internal const val KEY_LOCK_GRACE = "lock_grace_millis"
+    // Set when a PIN shorter than the current floor unlocks the app: it was set by an older
+    // release and should be upgraded to six digits. Cleared when a new PIN is set.
+    internal const val KEY_LEGACY_PIN = "legacy_pin_in_use"
 
     // A longer PIN is the cheapest strength a local lock can gain: the throttle caps guessing, but
     // a 4-digit PIN is only 10,000 values. The floor applies when a PIN is set; [submitPin] does
@@ -174,6 +177,8 @@ object AppAuthManager {
                 putLong(KEY_BLOCKED_UNTIL_ELAPSED, 0L)
                 putLong(KEY_ELAPSED_ANCHOR, 0L)
                 putBoolean(KEY_ELAPSED_STALE, false)
+                // A newly set PIN meets the current floor, so it is not legacy.
+                putBoolean(KEY_LEGACY_PIN, false)
             }
         } finally {
             secret.fill('\u0000')
@@ -185,6 +190,12 @@ object AppAuthManager {
 
     internal fun hasPin(store: SharedPreferences): Boolean =
         !store.getString(KEY_UNLOCK_PIN, null).isNullOrBlank()
+
+    /** True when the stored PIN is a legacy (shorter than the current floor) one. */
+    fun hasLegacyPin(context: Context): Boolean = prefs(context)?.let { hasLegacyPin(it) } ?: false
+
+    internal fun hasLegacyPin(store: SharedPreferences): Boolean =
+        store.getBoolean(KEY_LEGACY_PIN, false) && hasPin(store)
 
     /**
      * Verifies a PIN under the throttle policy and records the outcome.
@@ -236,6 +247,9 @@ object AppAuthManager {
                     putLong(KEY_BLOCKED_UNTIL_ELAPSED, success.blockedUntilElapsed)
                     putLong(KEY_ELAPSED_ANCHOR, success.elapsedAnchor)
                     putBoolean(KEY_ELAPSED_STALE, success.elapsedStale)
+                    // A PIN shorter than the current floor was set by an older release: record it so
+                    // the user can be prompted to upgrade without a lockout risk.
+                    putBoolean(KEY_LEGACY_PIN, pin.length < MIN_PIN_LENGTH)
                 }
                 return PinVerdict.Success
             }
@@ -271,6 +285,7 @@ object AppAuthManager {
             putLong(KEY_BLOCKED_UNTIL_ELAPSED, 0L)
             putLong(KEY_ELAPSED_ANCHOR, 0L)
             putBoolean(KEY_ELAPSED_STALE, false)
+            remove(KEY_LEGACY_PIN)
         }
     }
 

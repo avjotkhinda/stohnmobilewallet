@@ -43,7 +43,22 @@ internal object ProcessRunner {
         if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
             // Terminate the whole process tree, not only the parent: a timed-out tool may have
             // spawned descendants that keep holding wallet files or pipes after the parent dies.
-            process.toHandle().descendants().forEach { it.destroyForcibly() }
+            // Android's java.lang.Process has no pid()/toHandle(), so read the pid by reflection and
+            // terminate the descendant processes through the system. A failure here only means the
+            // descendants are left to the OS; the parent is still destroyed below.
+            val pid = runCatching {
+                val field = process.javaClass.getDeclaredField("pid")
+                field.isAccessible = true
+                (field.get(process) as? Number)?.toLong()
+            }.getOrNull()
+            if (pid != null) {
+                runCatching {
+                    // Kill the whole process group: the tool's descendants share the group when
+                    // they do not call setpgid, and a negative pid targets that group.
+                    Runtime.getRuntime().exec(arrayOf("kill", "-KILL", "-$pid"))
+                }
+                runCatching { Runtime.getRuntime().exec(arrayOf("kill", "-KILL", pid.toString())) }
+            }
             process.destroyForcibly()
             stdoutDrain.join(2_000)
             stderrDrain.join(2_000)
