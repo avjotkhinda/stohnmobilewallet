@@ -20,9 +20,10 @@ data class PendingSend(
     val recipientSatoshis: Long,
     val feeSatoshis: Long,
     val createdAtMillis: Long,
-    // Monotonic time since boot when the record was written. Kept for older builds and future
-    // policy changes; records do not expire by time alone. Missing on records written by older
-    // builds.
+    // Monotonic time since boot when the record was written, persisted for compatibility and
+    // diagnostics. Records do not expire by time alone: only the wallet reporting the exact
+    // transaction, Core marking it conflicted or abandoned, or a user-confirmed resolve clears
+    // one. Missing on records written by older builds.
     val createdAtElapsedRealtime: Long = 0L,
     // The txid of the transaction this record is about. Written before the broadcast, so a lost
     // reply can be matched against the exact transaction instead of a lookalike payment. Empty on
@@ -90,8 +91,8 @@ data class PendingSend(
  */
 class PendingSendStore(
     private val prefs: SharedPreferences,
-    // One clock for the whole store, so the expiry window is measured the same way no matter
-    // who asks: the screen and the controller both end up here.
+    // Clocks are kept as constructor seams for tests and older callers. Nothing in the store
+    // expires a record by time: unresolved payments stay blocking until the wallet answers.
     @Suppress("UnusedPrivateProperty")
     private val clock: () -> Long = System::currentTimeMillis,
     // Monotonic clock the user cannot move. Used when the record carries one.
@@ -122,12 +123,14 @@ class PendingSendStore(
      * kept under its own key rather than deleted: a future build, or a person reading the file,
      * can still see what was damaged, and nothing in the send gate reads that key.
      */
-    fun discardCorrupt() {
+    fun discardCorrupt(): Boolean {
         val raw = prefs.getString(KEY, null)
-        prefs.edit(commit = true) {
-            if (raw != null) putString(DAMAGED_KEY, raw)
-            putString(KEY, "[]")
-        }
+        val editor = prefs.edit()
+        if (raw != null) editor.putString(DAMAGED_KEY, raw)
+        editor.putString(KEY, "[]")
+        // The caller only reports recovery when the clear really reached disk. A failed commit
+        // leaves the damaged record in place and the send gate closed.
+        return editor.commit()
     }
 
     fun record(intent: PendingSend) {
@@ -148,10 +151,10 @@ class PendingSendStore(
     /** Explicit reset for tests and recovery; a damaged list is preserved under [DAMAGED_KEY]. */
     fun clear() {
         val raw = prefs.getString(KEY, null)
-        prefs.edit(commit = true) {
-            if (raw != null && decode(raw) == null) putString(DAMAGED_KEY, raw)
-            putString(KEY, "[]")
-        }
+        val editor = prefs.edit()
+        if (raw != null && decode(raw) == null) editor.putString(DAMAGED_KEY, raw)
+        editor.putString(KEY, "[]")
+        if (!editor.commit()) throw PendingSendWriteException()
     }
 
     /**
@@ -180,17 +183,21 @@ class PendingSendStore(
     fun retire(intents: List<PendingSend>) {
         if (intents.isEmpty()) return
         val kept = (retired() + intents).distinct()
-        prefs.edit(commit = true) { putString(RETIRED_KEY, encode(kept)) }
+        if (!prefs.edit().putString(RETIRED_KEY, encode(kept)).commit()) throw PendingSendWriteException()
     }
 
     /** Forgets the retired records: the user has read the warning and chosen to move on. */
-    fun dismissRetired() = prefs.edit(commit = true) { putString(RETIRED_KEY, "[]") }
+    fun dismissRetired() {
+        if (!prefs.edit().putString(RETIRED_KEY, "[]").commit()) throw PendingSendWriteException()
+    }
 
     private fun write(intents: List<PendingSend>) {
         if (isCorrupt()) throw PendingSendStateCorruptException()
         // A pending record is the only proof that money may have moved, so it must reach disk
         // before anything else happens. apply() is asynchronous and could lose it on a crash.
-        prefs.edit(commit = true) { putString(KEY, encode(intents)) }
+        // A failed commit is thrown, so a send stops before broadcasting instead of continuing
+        // without the evidence of what it is about to send.
+        if (!prefs.edit().putString(KEY, encode(intents)).commit()) throw PendingSendWriteException()
     }
 
     private fun encode(intents: List<PendingSend>): String {
@@ -203,7 +210,7 @@ class PendingSendStore(
         /** On-disk key: renaming it would forget every pending payment, so a test pins it. */
         const val KEY = "pending_send_intents"
 
-        /** On-disk key for records whose window ran out and that the user has not dismissed. */
+        /** On-disk key for records retired by older builds that the user has not dismissed. */
         const val RETIRED_KEY = "retired_send_intents"
 
         /**
@@ -257,6 +264,15 @@ class PendingSendStateCorruptException : IllegalStateException(
         "check Transactions before sending again"
 )
 
+/**
+ * A pending-payment record could not be committed to disk. A send must not proceed without the
+ * record that proves it may have happened, and recovery must not report success when the clear
+ * did not persist.
+ */
+class PendingSendWriteException : IllegalStateException(
+    "Could not save the record of pending payments; try again"
+)
+
 object PendingSendReconciler {
     /**
      * The rounding a legacy match allows: Core reports a time in whole seconds, so a transaction
@@ -288,6 +304,9 @@ object PendingSendReconciler {
      * record: such an older payment may already have existed when the user pressed send.
      */
     internal fun matches(intent: PendingSend, tx: WalletRpc.WalletTransaction): Boolean {
+        // A conflicted or abandoned transaction can no longer confirm. Matching it settles the
+        // record instead of leaving it blocking forever; the controller applies the same rule to
+        // records that name their txid.
         if (intent.txid.isNotBlank()) return tx.txid == intent.txid
         return tx.address == intent.recipient &&
             abs(tx.amountSatoshis) == intent.recipientSatoshis &&

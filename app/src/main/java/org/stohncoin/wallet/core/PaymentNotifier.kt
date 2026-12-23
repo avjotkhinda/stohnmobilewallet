@@ -149,17 +149,18 @@ object PaymentNotifier {
     ): Plan {
         val nextSeen = LinkedHashSet(seen)
         val nextConfirmed = LinkedHashSet(confirmed)
+        // A replaced or abandoned transaction never confirms. It must not be announced as a sent
+        // or received payment, and an RBF replacement must not add a second "sent" notice.
+        val live = transactions.filter { it.txid.isNotBlank() && !it.conflictedOrAbandoned }
         if (!baselineReady) {
-            transactions.forEach { tx ->
-                if (tx.txid.isBlank()) return@forEach
+            live.forEach { tx ->
                 nextSeen += tx.txid
                 if (tx.confirmations >= 1) nextConfirmed += tx.txid
             }
             return Plan(emptyList(), trim(nextSeen), true, trim(nextConfirmed), true)
         }
         val notices = mutableListOf<Notice>()
-        transactions
-            .filter { it.txid.isNotBlank() }
+        live
             .sortedBy { it.time }
             .forEach { tx ->
                 val isNew = tx.txid !in seen
@@ -182,7 +183,7 @@ object PaymentNotifier {
     }
 
     internal fun noticeFor(tx: WalletRpc.WalletTransaction, hideDetails: Boolean = false): Notice? {
-        if (tx.txid.isBlank()) return null
+        if (tx.txid.isBlank() || tx.conflictedOrAbandoned) return null
         val hide = hideDetails
         return when (tx.category.lowercase()) {
             "receive" -> Notice(
@@ -200,7 +201,7 @@ object PaymentNotifier {
     }
 
     internal fun confirmedNoticeFor(tx: WalletRpc.WalletTransaction, hideDetails: Boolean = false): Notice? {
-        if (tx.txid.isBlank() || tx.confirmations < 1) return null
+        if (tx.txid.isBlank() || tx.confirmations < 1 || tx.conflictedOrAbandoned) return null
         val count = tx.confirmations
         val label = if (count == 1) "1 confirmation" else "$count confirmations"
         val hide = hideDetails

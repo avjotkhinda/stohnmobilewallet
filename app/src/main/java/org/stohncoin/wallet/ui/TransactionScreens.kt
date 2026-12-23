@@ -122,7 +122,19 @@ fun TransactionDetailPage(tx: WalletRpc.WalletTransaction?) {
                 }
             }
         }
-        item { DetailCard("Status", if (tx.confirmations > 0) "Confirmed · ${tx.confirmations} confirmations" else "Unconfirmed") }
+        item {
+            DetailCard(
+                "Status",
+                when {
+                    tx.conflictedOrAbandoned -> if (tx.abandoned) "Abandoned (replaced or conflicted)" else "Conflicted or replaced (RBF)"
+                    tx.confirmations > 0 -> "Confirmed · ${tx.confirmations} confirmations"
+                    else -> "Unconfirmed"
+                }
+            )
+        }
+        if (tx.conflicts.isNotEmpty()) item {
+            DetailCard("Conflicting transactions", tx.conflicts.joinToString("\n"))
+        }
         item { DetailCard("Amount", Amounts.formatFixed(tx.amountSatoshis) + " STOHN") }
         item { DetailCard("Fee", if (tx.feeSatoshis == 0L) "Included in transaction" else Amounts.formatFixed(tx.feeSatoshis) + " STOHN") }
         if (tx.address.isNotBlank()) item { DetailCard("Address", tx.address) }

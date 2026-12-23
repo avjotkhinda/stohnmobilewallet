@@ -18,6 +18,8 @@
 ./THIRD_PARTY_NOTICES/README.md
 ./app/build.gradle.kts
 ./app/proguard-rules.pro
+./app/src/androidTest/java/org/stohncoin/wallet/ui/SendFlowInstrumentedTest.kt
+./app/src/androidTest/java/org/stohncoin/wallet/ui/UnencryptedWalletDialogInstrumentedTest.kt
 ./app/src/main/AndroidManifest.xml
 ./app/src/main/assets/LICENSE.txt
 ./app/src/main/assets/README.txt
@@ -89,6 +91,7 @@
 ./app/src/main/res/xml/file_paths.xml
 ./app/src/main/res/xml/network_security_config.xml
 ./app/src/test/java/org/stohncoin/wallet/core/AppUpdateTest.kt
+./app/src/test/java/org/stohncoin/wallet/core/NodeControllerLockTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/NodeControllerNetworkTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/NodeDiagnosticsTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/NodeStartLockRecoveryTest.kt
@@ -160,6 +163,7 @@
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupContainerVersionTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupCryptoGuardsTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupCryptoTest.kt
+./app/src/test/java/org/stohncoin/wallet/wallet/BackupHeapFootprintTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupManifestTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupReminderTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupRestoreRoundTripTest.kt

@@ -318,4 +318,86 @@ class PendingSendTest {
         // pending: one payment cannot account for two sends.
         assertEquals(listOf(second), left)
     }
+
+    @Test
+    fun `a conflicted or abandoned transaction settles a legacy pending record`() {
+        // The original transaction was replaced through RBF or abandoned by Core. It can never
+        // confirm, so it must settle the legacy record instead of blocking sends forever.
+        val dead = tx(txid = "aa".repeat(32)).copy(confirmations = -1, abandoned = true)
+
+        assertTrue(PendingSendReconciler.resolve(listOf(intent()), listOf(dead)).isEmpty())
+    }
+
+    @Test
+    fun `discarding a corrupt list reports a failed commit and keeps the damaged block`() {
+        prefs.edit().putString(PendingSendStore.KEY, "[{").commit()
+        val failing = PendingSendStore(FailingPrefs(prefs, setOf(PendingSendStore.KEY)))
+
+        assertFalse("a failed commit must not report recovery", failing.discardCorrupt())
+        assertTrue("the damaged record must stay in place", failing.isCorrupt())
+        assertEquals("[{", prefs.getString(PendingSendStore.KEY, null))
+        assertTrue(
+            "the damaged copy must not be written when the commit failed",
+            prefs.getString(PendingSendStore.DAMAGED_KEY, null) == null
+        )
+    }
+
+    @Test
+    fun `a failed commit while recording is thrown instead of losing the record`() {
+        prefs.edit().putString(PendingSendStore.KEY, "[]").commit()
+        val failing = PendingSendStore(FailingPrefs(prefs, setOf(PendingSendStore.KEY)))
+
+        val failure = runCatching { failing.record(intent(txid = "aa".repeat(32))) }.exceptionOrNull()
+
+        assertTrue("a send must stop when its record cannot be saved", failure is PendingSendWriteException)
+        assertTrue("nothing may be recorded", failing.all().isEmpty())
+    }
+
+    /** A SharedPreferences wrapper whose edits touching [failingKeys] fail to commit. */
+    private class FailingPrefs(
+        private val delegate: SharedPreferences,
+        private val failingKeys: Set<String>
+    ) : SharedPreferences {
+        override fun getAll(): MutableMap<String, *> = delegate.all
+        override fun getString(key: String?, defValue: String?): String? = delegate.getString(key, defValue)
+        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
+            delegate.getStringSet(key, defValues)
+        override fun getInt(key: String?, defValue: Int): Int = delegate.getInt(key, defValue)
+        override fun getLong(key: String?, defValue: Long): Long = delegate.getLong(key, defValue)
+        override fun getFloat(key: String?, defValue: Float): Float = delegate.getFloat(key, defValue)
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean = delegate.getBoolean(key, defValue)
+        override fun contains(key: String?): Boolean = delegate.contains(key)
+        override fun edit(): SharedPreferences.Editor = FailingEditor(delegate.edit())
+        override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+        override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+
+        private inner class FailingEditor(private val real: SharedPreferences.Editor) : SharedPreferences.Editor {
+            private var fail = false
+            private fun watch(key: String?) { if (key in failingKeys) fail = true }
+            override fun putString(key: String?, value: String?): SharedPreferences.Editor {
+                watch(key); real.putString(key, value); return this
+            }
+            override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor {
+                watch(key); real.putStringSet(key, values); return this
+            }
+            override fun putInt(key: String?, value: Int): SharedPreferences.Editor {
+                watch(key); real.putInt(key, value); return this
+            }
+            override fun putLong(key: String?, value: Long): SharedPreferences.Editor {
+                watch(key); real.putLong(key, value); return this
+            }
+            override fun putFloat(key: String?, value: Float): SharedPreferences.Editor {
+                watch(key); real.putFloat(key, value); return this
+            }
+            override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor {
+                watch(key); real.putBoolean(key, value); return this
+            }
+            override fun remove(key: String?): SharedPreferences.Editor {
+                watch(key); real.remove(key); return this
+            }
+            override fun clear(): SharedPreferences.Editor = this
+            override fun commit(): Boolean = if (fail) false else real.commit()
+            override fun apply() { if (!fail) real.apply() }
+        }
+    }
 }

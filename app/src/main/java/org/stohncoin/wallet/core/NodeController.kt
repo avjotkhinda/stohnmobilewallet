@@ -63,6 +63,12 @@ class NodeController private constructor(context: Context) : SendGateway {
     private val _backupReminder = MutableStateFlow(readBackupReminder())
     val backupReminder: StateFlow<BackupReminder.State> = _backupReminder
 
+    // Set when Core does not confirm that the wallet is locked after a secret was used. The UI
+    // shows it once and clears it; the wallet stays protected by Core's unlock timeout either way.
+    private val _lockWarning = MutableStateFlow<String?>(null)
+    val lockWarning: StateFlow<String?> = _lockWarning
+    fun clearLockWarning() { _lockWarning.value = null }
+
     @Volatile private var backend: RuntimeBackend? = null
     @Volatile private var userStopped = false
     @Volatile private var activeNetwork: RuntimeBackend.Network =
@@ -88,6 +94,10 @@ class NodeController private constructor(context: Context) : SendGateway {
     // Resolves the document's pins for [pinnedPeers]; a field so a test can count resolutions
     // instead of signing a document it would then have to make unreadable to prove the cache works.
     @Volatile internal var documentPins: (Context) -> RuntimePins = { SignedRuntimeManifest.effective(it) }
+    // Restarts Core after a passkey change when the wallet lock cannot be confirmed. A field so a
+    // test can observe the safe response without starting a real Core process.
+    @Volatile internal var restartForWalletChange: suspend (RuntimeBackend, String) -> Unit =
+        { b, message -> restartCoreAfterWalletChange(b, message) }
 
     /** The peer one Core run was launched without, and the network that run belongs to. */
     private data class SkippedPeer(val network: Network, val peer: String)
@@ -570,7 +580,21 @@ class NodeController private constructor(context: Context) : SendGateway {
                         runCatching { recordSend() }
                         sent
                     } finally {
-                        if (attemptSecret != null) runCatching { rpc.lock() }
+                        if (attemptSecret != null) {
+                            // The lock must be asked for even when the send was cancelled, and a
+                            // failure must not be swallowed: an unlocked Core wallet could sign
+                            // without a fresh passphrase. The send result is kept; the failure is
+                            // recorded and shown.
+                            val locked = withContext(NonCancellable) { lockAndConfirm(rpc) }
+                            if (locked) {
+                                clearLockWarning()
+                            } else {
+                                val message = "Core did not confirm the wallet lock after sending. " +
+                                    "Lock the wallet in Settings \u2192 Security."
+                                _lockWarning.value = message
+                                Log.w("NodeController", message)
+                            }
+                        }
                     }
                 }
                 // Definite success: the wallet will list it, so the record has done its job.
@@ -633,7 +657,12 @@ class NodeController private constructor(context: Context) : SendGateway {
         val legacyTransactions = if (live.any { it.txid.isBlank() }) rpc.transactions() else null
         return live.filter { intent ->
             if (intent.txid.isNotBlank()) {
-                rpc.transaction(intent.txid) == null
+                val tx = rpc.transaction(intent.txid)
+                // Keep the record only while Core does not list the transaction at all. Once Core
+                // knows it (unconfirmed, confirmed, conflicted or abandoned) the outcome is known
+                // and the record stops blocking: a conflicted or abandoned original was replaced
+                // through RBF or cannot confirm, so it must not hold later sends forever.
+                tx == null
             } else {
                 legacyTransactions == null ||
                     PendingSendReconciler.resolve(listOf(intent), legacyTransactions).isNotEmpty()
@@ -686,8 +715,9 @@ class NodeController private constructor(context: Context) : SendGateway {
         // exact list is not readable while the record is damaged, so only reachability is checked.
         runCatching { walletMutex.withLock { walletRpc().transactions() } }
             .getOrNull() ?: return@withLock false
+        // Report success only when the clear was committed to disk. A failed write leaves the
+        // damaged record and the send gate in place.
         pendingSendStore.discardCorrupt()
-        true
     }
 
     /** Payments retired by older builds, kept until the user dismisses the warning. */
@@ -704,7 +734,35 @@ class NodeController private constructor(context: Context) : SendGateway {
     /** Peers Core is connected to, for the Node Status peer list. Node-level, so no wallet lock. */
     suspend fun peers(): List<WalletRpc.PeerInfo> = walletRpc().peerInfo()
     suspend fun unspent(): List<WalletRpc.Utxo> = walletMutex.withLock { walletRpc().unspent() }
-    suspend fun lockWallet() = walletMutex.withLock { walletRpc().lock() }
+    suspend fun lockWallet() = walletMutex.withLock {
+        if (!lockAndConfirm(walletRpc())) {
+            val message = "Core did not confirm that the wallet is locked. Try again or restart the node."
+            _lockWarning.value = message
+            throw WalletLockException(message)
+        }
+        clearLockWarning()
+    }
+
+    /**
+     * Asks Core to lock the wallet and checks the result in `getwalletinfo`. A `walletlock` reply
+     * or timeout alone does not prove the key was dropped, so the answer is the unlock deadline;
+     * an unencrypted wallet or an expired/zero deadline means locked. One retry covers a lost reply.
+     */
+    private suspend fun lockAndConfirm(rpc: WalletRpc): Boolean {
+        repeat(2) { attempt ->
+            try {
+                rpc.lock()
+                val info = rpc.walletInfo()
+                val nowSeconds = System.currentTimeMillis() / 1_000L
+                if (!info.encrypted || info.unlockedUntil <= nowSeconds) return true
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                Log.w("NodeController", "walletlock attempt ${attempt + 1} failed", t)
+            }
+        }
+        return false
+    }
 
     suspend fun setWalletPassphrase(newPassphrase: CharArray) = walletMutex.withLock {
         val b = node()
@@ -717,10 +775,20 @@ class NodeController private constructor(context: Context) : SendGateway {
     }
 
     suspend fun changeWalletPassphrase(oldPassphrase: CharArray, newPassphrase: CharArray) = walletMutex.withLock {
+        val rpc = walletRpc()
         try {
-            walletRpc().changePassphrase(oldPassphrase, newPassphrase)
+            rpc.changePassphrase(oldPassphrase, newPassphrase)
             // Lock the wallet so the old unlocked session cannot spend after the passkey change.
-            runCatching { walletRpc().lock() }
+            // If Core does not confirm the lock, restart Core: the new process opens the wallet
+            // locked, so the session that knew the old passkey cannot linger in memory.
+            if (!lockAndConfirm(rpc)) {
+                val message = "Passkey changed, but Core did not confirm the wallet lock. " +
+                    "Restarting Core to lock the wallet."
+                _lockWarning.value = message
+                restartForWalletChange(node(), message)
+                throw WalletLockException(message)
+            }
+            clearLockWarning()
         } finally {
             oldPassphrase.fill('\u0000')
             newPassphrase.fill('\u0000')
@@ -1297,3 +1365,9 @@ class NodeController private constructor(context: Context) : SendGateway {
         }
     }
 }
+
+/**
+ * Core did not confirm that the wallet is locked. The caller must not treat the wallet as locked;
+ * the user sees the message and can retry or restart the node.
+ */
+class WalletLockException(message: String) : IllegalStateException(message)

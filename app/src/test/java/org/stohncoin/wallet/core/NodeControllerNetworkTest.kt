@@ -616,7 +616,7 @@ class NodeControllerNetworkTest {
                 when (method) {
                     "getwalletinfo" -> JSONObject().put("balance", 0.0).put("unlocked_until", 1L)
                     "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
-                    "finalizepsbt" -> JSONObject().put("hex", "00").put("complete", true)
+                    "finalizepsbt" -> JSONObject().put("hex", "01000000" + "01" + "00".repeat(32) + "00000000" + "00" + "ffffffff" + "01" + "0000000000000000" + "00" + "00000000").put("complete", true)
                     "gettransaction" -> {
                         val wanted = params.optString(0)
                         var found: JSONObject? = null
@@ -722,7 +722,7 @@ class NodeControllerNetworkTest {
                 when (method) {
                     "getwalletinfo" -> JSONObject().put("balance", 0.0).put("unlocked_until", 1L)
                     "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
-                    "finalizepsbt" -> JSONObject().put("hex", "00").put("complete", true)
+                    "finalizepsbt" -> JSONObject().put("hex", "01000000" + "01" + "00".repeat(32) + "00000000" + "00" + "ffffffff" + "01" + "0000000000000000" + "00" + "00000000").put("complete", true)
                     else -> JSONObject()
                 }
             override suspend fun rpcString(method: String, params: JSONArray, walletName: String?): String {
@@ -815,7 +815,7 @@ class NodeControllerNetworkTest {
                     when (method) {
                         "getwalletinfo" -> JSONObject().put("balance", 0.0).put("unlocked_until", 1L)
                         "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
-                        "finalizepsbt" -> JSONObject().put("hex", "00").put("complete", true)
+                        "finalizepsbt" -> JSONObject().put("hex", "01000000" + "01" + "00".repeat(32) + "00000000" + "00" + "ffffffff" + "01" + "0000000000000000" + "00" + "00000000").put("complete", true)
                         else -> JSONObject()
                     }
                 override suspend fun rpcString(method: String, params: JSONArray, walletName: String?): String {
@@ -873,7 +873,7 @@ class NodeControllerNetworkTest {
             override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject =
                 when (method) {
                     "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
-                    "finalizepsbt" -> JSONObject().put("hex", "00").put("complete", true)
+                    "finalizepsbt" -> JSONObject().put("hex", "01000000" + "01" + "00".repeat(32) + "00000000" + "00" + "ffffffff" + "01" + "0000000000000000" + "00" + "00000000").put("complete", true)
                     else -> JSONObject()
                 }
             override suspend fun rpcString(method: String, params: JSONArray, walletName: String?): String {

@@ -224,6 +224,17 @@ class PaymentNotifierTest {
     }
 
     @Test
+    fun conflictedOrAbandonedTransactionsProduceNoPaymentNotice() {
+        val replaced = tx("orig", "send", -125_000_000L).copy(confirmations = -1, abandoned = true)
+
+        val plan = PaymentNotifier.plan(listOf(replaced), emptySet(), baselineReady = true)
+
+        assertTrue("a replaced original must not be announced as sent", plan.notices.isEmpty())
+        assertFalse("a dead transaction must not enter the seen or confirmed sets", plan.seen.contains("orig"))
+        assertFalse(plan.confirmed.contains("orig"))
+    }
+
+    @Test
     fun observeStoresBaselineThenMarksNewPaymentsSeen() {
         val old = tx("old", "receive", 250L)
         val fresh = tx("fresh", "receive", 500L, time = 200L)

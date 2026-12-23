@@ -26,7 +26,11 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
             unconfirmedSatoshis = Amounts.fromJsonCoin(r.optDouble("unconfirmed_balance", 0.0)),
             immatureSatoshis = Amounts.fromJsonCoin(r.optDouble("immature_balance", 0.0)),
             txCount = r.optInt("txcount", 0),
-            encrypted = r.has("unlocked_until")
+            encrypted = r.has("unlocked_until"),
+            // Core reports 0 when the encrypted wallet is locked and a Unix time while it is
+            // unlocked. An unencrypted wallet has no field, which is 0 here and is not a lock
+            // failure.
+            unlockedUntil = r.optLong("unlocked_until", 0L)
         )
     }
 
@@ -270,8 +274,20 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
             confirmations = result.optInt("confirmations", 0),
             address = address,
             time = result.optLong("timereceived", result.optLong("time", 0L)),
-            replaceable = parseReplaceable(result.optString("bip125-replaceable", ""))
+            replaceable = parseReplaceable(result.optString("bip125-replaceable", "")),
+            abandoned = result.optBoolean("abandoned", false),
+            conflicts = parseConflictTxids(result.optJSONArray("walletconflicts"))
         )
+    }
+
+    private fun parseConflictTxids(array: JSONArray?): List<String> {
+        if (array == null) return emptyList()
+        val out = ArrayList<String>(array.length())
+        for (i in 0 until array.length()) {
+            val txid = array.optString(i, "").trim()
+            if (txid.isNotEmpty()) out += txid
+        }
+        return out
     }
 
     internal fun parseReplaceable(raw: String): Boolean? = when (raw.trim().lowercase()) {
@@ -292,7 +308,9 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
                     confirmations = item.optInt("confirmations", 0),
                     address = item.optString("address", ""),
                     time = item.optLong("timereceived", item.optLong("time", 0L)),
-                    replaceable = parseReplaceable(item.optString("bip125-replaceable", ""))
+                    replaceable = parseReplaceable(item.optString("bip125-replaceable", "")),
+                    abandoned = item.optBoolean("abandoned", false),
+                    conflicts = parseConflictTxids(item.optJSONArray("walletconflicts"))
                 ).takeIf { it.txid.isNotBlank() }?.let(::add)
             }
         }
@@ -380,12 +398,20 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
         val unconfirmedSatoshis: Long,
         val immatureSatoshis: Long,
         val txCount: Int,
-        val encrypted: Boolean
+        val encrypted: Boolean,
+        /** Unix time until which Core keeps the encrypted wallet unlocked; 0 when locked. */
+        val unlockedUntil: Long = 0L
     )
 
     companion object {
         /**
          * The txid Core would report for [rawHex]: the double SHA-256 of its bytes, byte-reversed.
+         *
+         * A SegWit transaction serializes a marker, a flag and the witness stack around the same
+         * inputs and outputs. Its txid is the hash of the witness-stripped form (version, inputs,
+         * outputs and locktime), not of the full bytes — hashing the full bytes gives the wtxid,
+         * which Core does not use for wallet lookups. The witness is parsed and checked but left
+         * out of the hash.
          *
          * Computed here so the pending record can name its exact transaction before the broadcast,
          * when Core has not answered yet and the reply may never arrive.
@@ -399,8 +425,105 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
                 require(hi >= 0 && lo >= 0) { "Invalid transaction hex" }
                 bytes[i] = ((hi shl 4) or lo).toByte()
             }
+            return txidOfBytes(bytes)
+        }
+
+        /** Parses a serialized transaction and hashes its witness-stripped form. */
+        private fun txidOfBytes(bytes: ByteArray): String {
+            var pos = 0
+            fun invalid(): Nothing = throw IllegalArgumentException("Invalid transaction hex")
+            fun need(count: Long) {
+                if (count < 0L || count > bytes.size - pos) invalid()
+            }
+            fun readVarInt(): Long {
+                need(1)
+                val first = bytes[pos++].toInt() and 0xff
+                return when (first) {
+                    0xfd -> {
+                        need(2)
+                        val value = (bytes[pos].toInt() and 0xff) or ((bytes[pos + 1].toInt() and 0xff) shl 8)
+                        pos += 2
+                        value.toLong()
+                    }
+                    0xfe -> {
+                        need(4)
+                        val value = (bytes[pos].toLong() and 0xff) or
+                            ((bytes[pos + 1].toLong() and 0xff) shl 8) or
+                            ((bytes[pos + 2].toLong() and 0xff) shl 16) or
+                            ((bytes[pos + 3].toLong() and 0xff) shl 24)
+                        pos += 4
+                        value
+                    }
+                    0xff -> {
+                        need(8)
+                        var value = 0L
+                        for (i in 0 until 8) {
+                            value = value or ((bytes[pos + i].toLong() and 0xff) shl (8 * i))
+                        }
+                        pos += 8
+                        if (value < 0L) invalid()
+                        value
+                    }
+                    else -> first.toLong()
+                }
+            }
+            fun readCount(what: String): Int {
+                val value = readVarInt()
+                // Every input and output is more than one byte, so a count above the remaining
+                // bytes cannot be valid and must not be allocated or looped over.
+                if (value < 0L || value > (bytes.size - pos).toLong()) invalid()
+                return value.toInt()
+            }
+            need(4)
+            val version = bytes.copyOfRange(0, 4)
+            pos = 4
+            // BIP144: a zero marker followed by a non-zero flag starts the witness serialization.
+            // Only the witness flag is defined; any other flag is not a format this parser knows.
+            val segwit = pos + 2 <= bytes.size && bytes[pos].toInt() == 0 && bytes[pos + 1].toInt() != 0
+            if (segwit) {
+                if (bytes[pos + 1].toInt() != 1) invalid()
+                pos += 2
+            }
+            val bodyStart = pos
+            val inputCount = readCount("inputs")
+            repeat(inputCount) {
+                need(32L + 4L)
+                pos += 36
+                val scriptLen = readVarInt()
+                need(scriptLen)
+                pos += scriptLen.toInt()
+                need(4)
+                pos += 4
+            }
+            val outputCount = readCount("outputs")
+            repeat(outputCount) {
+                need(8)
+                pos += 8
+                val scriptLen = readVarInt()
+                need(scriptLen)
+                pos += scriptLen.toInt()
+            }
+            val bodyEnd = pos
+            if (segwit) {
+                repeat(inputCount) {
+                    val items = readCount("witness items")
+                    repeat(items) {
+                        val itemLen = readVarInt()
+                        need(itemLen)
+                        pos += itemLen.toInt()
+                    }
+                }
+            }
+            need(4)
+            val locktime = bytes.copyOfRange(pos, pos + 4)
+            pos += 4
+            if (pos != bytes.size) invalid()
+            val stripped = ByteArray(version.size + (bodyEnd - bodyStart) + locktime.size)
+            System.arraycopy(version, 0, stripped, 0, version.size)
+            System.arraycopy(bytes, bodyStart, stripped, version.size, bodyEnd - bodyStart)
+            System.arraycopy(locktime, 0, stripped, version.size + (bodyEnd - bodyStart), locktime.size)
             val digest = java.security.MessageDigest.getInstance("SHA-256")
-            val once = digest.digest(bytes)
+            val once = digest.digest(stripped)
             val twice = digest.digest(once)
             return twice.reversed().joinToString("") { "%02x".format(it) }
         }
@@ -415,6 +538,18 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
         val address: String,
         val time: Long,
         /** True when Core says the transaction can be replaced (RBF); null when not reported. */
-        val replaceable: Boolean? = null
-    )
+        val replaceable: Boolean? = null,
+        /** True when Core has abandoned the transaction (it can no longer confirm). */
+        val abandoned: Boolean = false,
+        /** Txids Core lists in `walletconflicts` that conflict with this transaction. */
+        val conflicts: List<String> = emptyList()
+    ) {
+        /**
+         * True when Core reports the transaction as conflicted or abandoned. Core marks a
+         * conflicted wallet transaction with negative confirmations; an abandoned one carries
+         * `abandoned: true`. Either way the transaction can no longer confirm, so a pending
+         * record naming it must not keep blocking new sends.
+         */
+        val conflictedOrAbandoned: Boolean get() = abandoned || confirmations < 0
+    }
 }

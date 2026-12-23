@@ -47,8 +47,7 @@ internal class LocalRpc(private val dataDir: File, private val rpcPort: Int, pri
             connection.doOutput = true
             connection.connectTimeout = 2500
             connection.readTimeout = 5000
-            val auth = android.util.Base64.encodeToString(cookie.readBytes(), android.util.Base64.NO_WRAP)
-            connection.setRequestProperty("Authorization", "Basic $auth")
+            connection.setRequestProperty("Authorization", authorizationHeader(cookie.readBytes()))
             connection.setRequestProperty("Content-Type", "application/json")
             val body = buildBody(guardedMethod)
             try {
@@ -241,9 +240,25 @@ internal class LocalRpc(private val dataDir: File, private val rpcPort: Int, pri
         }
     }
 
-    private companion object {
+    internal companion object {
         const val MAX_COOKIE_BYTES = 4096L
         const val MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+
+        /**
+         * Builds the Basic authorization header from the cookie and wipes both mutable copies
+         * used to make it: the raw cookie bytes and their Base64 encoding. The immutable header
+         * String that leaves here is what `HttpURLConnection` requires; nothing else keeps a
+         * plaintext copy of the cookie.
+         */
+        internal fun authorizationHeader(cookieBytes: ByteArray): String {
+            val encoded = android.util.Base64.encode(cookieBytes, android.util.Base64.NO_WRAP)
+            try {
+                return "Basic " + String(encoded, Charsets.US_ASCII)
+            } finally {
+                cookieBytes.fill(0)
+                encoded.fill(0)
+            }
+        }
     }
 }
 

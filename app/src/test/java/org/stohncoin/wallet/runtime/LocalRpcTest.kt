@@ -31,6 +31,19 @@ class LocalRpcTest {
     }
 
     @Test
+    fun `the authorization header is built and the cookie copies are wiped`() {
+        val cookie = "user:pass".toByteArray()
+
+        val header = LocalRpc.authorizationHeader(cookie)
+
+        org.junit.Assert.assertEquals(
+            "Basic " + android.util.Base64.encodeToString("user:pass".toByteArray(), android.util.Base64.NO_WRAP),
+            header
+        )
+        org.junit.Assert.assertTrue("the raw cookie bytes must be wiped", cookie.all { it == 0.toByte() })
+    }
+
+    @Test
     fun `refuses an oversized cookie before reading it`() {
         val dir = dataDir(ByteArray(4097) { 'a'.code.toByte() })
         refusedBy("Core RPC cookie is too large") {

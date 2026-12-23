@@ -785,4 +785,112 @@ class WalletRpcTest {
         }
         assertTrue(runtime.calls.isEmpty())
     }
+
+    // ---- transaction identity and RBF state ----------------------------------------------
+
+    @Test
+    fun `transactionIdOf hashes a legacy transaction over its full bytes`() {
+        // Bitcoin genesis coinbase. Its txid is the well-known double SHA-256 of these bytes.
+        val genesis = "01000000010000000000000000000000000000000000000000000000000000000000000000" +
+            "ffffffff4d04ffff001d0104455468652054696d65732030332f4a616e2f32303039204368616e" +
+            "63656c6c6f72206f6e206272696e6b206f66207365636f6e64206261696c6f757420666f722062" +
+            "616e6b73ffffffff0100f2052a01000000434104678afdb0fe5548271967f1a67130b7105cd6a828" +
+            "e03909a67962e0ea1f61deb649f6bc3f4cef38c4f35504e51ec112de5c384df7ba0b8d578a4c70" +
+            "2b6bf11d5fac00000000"
+
+        assertEquals(
+            "4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b",
+            WalletRpc.transactionIdOf(genesis)
+        )
+    }
+
+    @Test
+    fun `transactionIdOf strips the witness before hashing a SegWit transaction`() {
+        // BIP143 native P2WPKH example signed transaction. The txid hashes version, inputs,
+        // outputs and locktime; the witness is parsed and left out. Hashing all bytes would give
+        // the wtxid c36c38370907df2324d9ce9d149d191192f338b37665a82e78e76a12c909b762 instead.
+        val signed = "01000000000102fff7f7881a8099afa6940d42d1e7f6362bec38171ea3edf433541db4e4ad" +
+            "969f00000000494830450221008b9d1dc26ba6a9cb62127b02742fa9d754cd3bebf337f7a55d11" +
+            "4c8e5cdd30be022040529b194ba3f9281a99f2b1c0a19c0489bc22ede944ccf4ecbab4cc618ef3" +
+            "ed01eeffffffef51e1b804cc89d182d279655c3aa89e815b1b309fe287d9b2b55d57b90ec68a010" +
+            "0000000ffffffff02202cb206000000001976a9148280b37df378db99f66f85c95a783a76ac7a6" +
+            "d5988ac9093510d000000001976a9143bde42dbee7e4dbe6a21b2d50ce2f0167faa815988ac0002" +
+            "47304402203609e17b84f6a7d30c80bfa610b5b4542f32a8a0d5447a12fb1366d7f01cc44a02" +
+            "20573a954c4518331561406f90300e8f3358f51928d43c212a8caed02de67eebee0121025476c2" +
+            "e83188368da1ff3e292e7acafcdb3566bb0ad253f62fc70f07aeee635711000000"
+
+        assertEquals(
+            "e8151a2af31c368a35053ddd4bdb285a8595c769a3ad83e0fa02314a602d4609",
+            WalletRpc.transactionIdOf(signed)
+        )
+    }
+
+    @Test
+    fun `transactionIdOf refuses a truncated or malformed transaction`() {
+        expectFailure("Invalid transaction hex") { WalletRpc.transactionIdOf("01000000") }
+        expectFailure("Invalid transaction hex") { WalletRpc.transactionIdOf("zz") }
+        expectFailure("Invalid transaction hex") { WalletRpc.transactionIdOf("0100") }
+    }
+
+    @Test
+    fun `transaction reports conflicted and abandoned state with conflicting txids`() = runBlocking {
+        runtime.objectReply = {
+            JSONObject()
+                .put("txid", "original")
+                .put("confirmations", -1)
+                .put("amount", -0.01)
+                .put("abandoned", true)
+                .put("walletconflicts", JSONArray().put("replacement"))
+        }
+
+        val tx = WalletRpc(runtime).transaction("original")!!
+
+        assertTrue("a negative confirmation count is conflicted", tx.conflictedOrAbandoned)
+        assertTrue("abandoned is reported", tx.abandoned)
+        assertEquals(listOf("replacement"), tx.conflicts)
+    }
+
+    @Test
+    fun `transactions reports abandoned and conflicted entries from listtransactions`() = runBlocking {
+        runtime.arrayReply = JSONArray()
+            .put(
+                JSONObject()
+                    .put("txid", "cc")
+                    .put("category", "send")
+                    .put("amount", -0.01)
+                    .put("confirmations", -2)
+                    .put("walletconflicts", JSONArray().put("dd"))
+            )
+            .put(
+                JSONObject()
+                    .put("txid", "ee")
+                    .put("category", "send")
+                    .put("amount", -0.02)
+                    .put("confirmations", 0)
+                    .put("abandoned", true)
+            )
+            .put(
+                JSONObject()
+                    .put("txid", "ff")
+                    .put("category", "send")
+                    .put("amount", -0.03)
+                    .put("confirmations", 0)
+            )
+
+        val txs = WalletRpc(runtime).transactions()
+
+        assertTrue(txs[0].conflictedOrAbandoned)
+        assertEquals(listOf("dd"), txs[0].conflicts)
+        assertTrue(txs[1].conflictedOrAbandoned)
+        assertFalse("an ordinary unconfirmed transaction is not conflicted", txs[2].conflictedOrAbandoned)
+    }
+
+    @Test
+    fun `walletInfo reports the unlock deadline so the lock can be verified`() = runBlocking {
+        runtime.objectReply = { JSONObject().put("balance", 0.0).put("unlocked_until", 1794240000L) }
+        assertEquals(1794240000L, WalletRpc(runtime).walletInfo().unlockedUntil)
+
+        runtime.objectReply = { JSONObject().put("balance", 0.0).put("unlocked_until", 0L) }
+        assertEquals(0L, WalletRpc(runtime).walletInfo().unlockedUntil)
+    }
 }

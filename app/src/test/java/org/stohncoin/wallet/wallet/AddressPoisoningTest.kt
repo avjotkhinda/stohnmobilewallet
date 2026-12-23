@@ -105,4 +105,33 @@ class AddressPoisoningTest {
 
         assertTrue(AddressPoisoning.looksLike(poison, saved.raw))
     }
+
+    @Test
+    fun `an address that differs only in confusable characters is flagged, not treated as saved`() {
+        // Base58 uses b and 8 but not 0/O or 1/l, so a b/8 swap is a real lookalike that must
+        // still warn. Canonical equality is not the saved address itself.
+        val saved = AddressBookLabel("Stohn" + "b".repeat(20) + "Wxyz", "Alice")
+        val poison = "Stohn" + "8".repeat(20) + "Wxyz"
+
+        assertTrue(AddressPoisoning.looksLike(poison, saved.raw))
+        assertEquals(saved, AddressPoisoning.nearest(poison, listOf(saved)))
+    }
+
+    @Test
+    fun `a same-length address that differs only in a few middle characters is flagged`() {
+        val saved = AddressBookLabel("Stohn" + "n".repeat(20) + "Wxyz", "Alice")
+        val poison = "Stohn" + "n".repeat(19) + "m" + "Wxya"
+
+        assertTrue(AddressPoisoning.looksLike(poison, saved.raw))
+        assertEquals(saved, AddressPoisoning.nearest(poison, listOf(saved)))
+    }
+
+    @Test
+    fun `a longer address with the same visible ends is flagged`() {
+        val saved = AddressBookLabel("Stohn" + "n".repeat(20) + "Wxyz", "Alice")
+        val poison = "Stohn" + "n".repeat(10) + "m" + "n".repeat(10) + "Wxyz"
+
+        assertTrue(AddressPoisoning.looksLike(poison, saved.raw))
+        assertEquals(saved, AddressPoisoning.nearest(poison, listOf(saved)))
+    }
 }

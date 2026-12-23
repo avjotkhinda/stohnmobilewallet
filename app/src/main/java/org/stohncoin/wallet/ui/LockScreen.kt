@@ -253,7 +253,9 @@ internal fun LockScreenContent(
             Button(
                 onClick = onUnlock,
                 modifier = Modifier.fillMaxWidth(),
-                enabled = pin.length >= AppAuthManager.MIN_PIN_LENGTH && blockedMillis == 0L
+                // Any non-empty PIN can be submitted: a new PIN must be six digits, but a shorter
+                // PIN set by an earlier release still verifies in AppAuthManager.submitPin.
+                enabled = pin.isNotEmpty() && blockedMillis == 0L
             ) {
                 Text("Unlock")
             }

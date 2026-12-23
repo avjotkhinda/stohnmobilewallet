@@ -72,10 +72,17 @@ class LockScreenTest {
     }
 
     @Test
-    fun `Unlock stays disabled while the PIN is shorter than the minimum`() {
-        render(pin = "12345")
+    fun `Unlock stays disabled while the PIN is empty`() {
+        render(pin = "")
 
         compose.onNodeWithText("Unlock").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `Unlock is enabled for a shorter PIN from an earlier release`() {
+        render(pin = "1234")
+
+        compose.onNodeWithText("Unlock").assertIsEnabled()
     }
 
     @Test

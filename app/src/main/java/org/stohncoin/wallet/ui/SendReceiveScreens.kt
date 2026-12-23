@@ -454,13 +454,13 @@ fun SendPage(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            "This is not the address saved as \"${saved.label}\". It starts and ends with the same characters.",
+                            "This is not the address saved as \"${saved.label}\". It is very close to it and may be an imitation.",
                             fontSize = 12.sp
                         )
                         Text("Saved: ${saved.raw}", fontSize = 11.sp, color = Electric)
                         Text("Entered: ${address.trim()}", fontSize = 11.sp, color = Danger)
                         Text(
-                            "Address poisoning copies the start and end of an address you trust, so a payment sent to it goes to someone else. Compare the whole address before you continue.",
+                            "Address poisoning copies characters of an address you trust, so a payment sent to it goes to someone else. Compare the whole address before you continue.",
                             color = DarkMuted,
                             fontSize = 10.sp
                         )

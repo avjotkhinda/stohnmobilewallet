@@ -115,7 +115,7 @@ class PendingSendGateTest {
                 "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
                 "finalizepsbt" -> {
                     finalized++
-                    JSONObject().put("hex", "00").put("complete", true)
+                    JSONObject().put("hex", "01000000" + "01" + "00".repeat(32) + "00000000" + "00" + "ffffffff" + "01" + "0000000000000000" + "00" + "00000000").put("complete", true)
                 }
                 "gettransaction" -> {
                     val wanted = params.optString(0)
@@ -139,12 +139,19 @@ class PendingSendGateTest {
         override suspend fun rpcArray(method: String, params: JSONArray, walletName: String?): JSONArray = listed
     }
 
-    private fun listedSend(txid: String) = JSONObject()
+    private fun listedSend(
+        txid: String,
+        confirmations: Int = 0,
+        abandoned: Boolean = false,
+        conflicts: List<String> = emptyList()
+    ) = JSONObject()
         .put("txid", txid)
         .put("category", "send")
         .put("amount", -0.0001)
         .put("address", recipient)
-        .put("confirmations", 0)
+        .put("confirmations", confirmations)
+        .put("abandoned", abandoned)
+        .put("walletconflicts", JSONArray().apply { conflicts.forEach { put(it) } })
         .put("timereceived", System.currentTimeMillis() / 1_000L)
 
     @Test
@@ -223,7 +230,7 @@ class PendingSendGateTest {
                     "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
                     "finalizepsbt" -> {
                         finalized++
-                        JSONObject().put("hex", "00").put("complete", true)
+                        JSONObject().put("hex", "01000000" + "01" + "00".repeat(32) + "00000000" + "00" + "ffffffff" + "01" + "0000000000000000" + "00" + "00000000").put("complete", true)
                     }
                     else -> JSONObject()
                 }
@@ -325,5 +332,35 @@ class PendingSendGateTest {
             node.pendingSends().isEmpty()
         )
         assertTrue("the settled record must be gone from disk", node.pendingSendIntents().isEmpty())
+    }
+
+    @Test
+    fun `a replaced or conflicted original settles the record and lifts the block`() = runBlocking {
+        // Core keeps an RBF-replaced original in the wallet as conflicted (negative confirmations)
+        // or abandoned. It can never confirm, so it must not block later sends.
+        val listed = JSONArray()
+        val fake = FakeNode(listed = listed)
+        backendField.set(node, fake)
+
+        runCatching { node.send(estimate(), null) }
+        val recorded = node.pendingSendIntents().single()
+
+        listed.put(
+            listedSend(
+                txid = recorded.txid,
+                confirmations = -1,
+                abandoned = true,
+                conflicts = listOf("cc".repeat(32))
+            )
+        )
+        assertTrue(
+            "a conflicted original must settle the pending record",
+            node.pendingSends().isEmpty()
+        )
+        assertTrue("the settled record must be gone from disk", node.pendingSendIntents().isEmpty())
+
+        // The gate is open again: the next send reaches Core instead of being refused here.
+        runCatching { node.send(estimate(), null) }
+        assertEquals("the replacement must not keep later sends blocked", 2, fake.broadcasts)
     }
 }

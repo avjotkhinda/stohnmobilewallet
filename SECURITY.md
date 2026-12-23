@@ -27,15 +27,22 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   the payment visible. The node controller itself refuses another send while a record is
   unresolved, not only the screen's button, and asks the wallet whether it lists the payment
   first. One lock covers the pending check, the record, the broadcast and the settlement, so two
-  callers cannot both pass an empty pending list. The record names the txid of the funded
+  callers cannot both pass an empty pending list.   The record names the txid of the funded
   transaction, computed from its bytes before the broadcast, and only that exact transaction
   settles it; a record from an older build falls back to address and amount, and never to a
-  transaction older than the record. If the stored record cannot be read at all, every send is
+  transaction older than the record. The txid is computed as BIP141/144 defines it: a legacy
+  transaction hashes its full bytes, and a SegWit transaction has the marker, flag and witness
+  removed before the double SHA-256, so it matches Core's txid (not the wtxid). The raw
+  transaction is parsed with strict bounds, and malformed hex is refused instead of hashed. A
+  pending record also settles when Core reports the transaction as conflicted or abandoned, so
+  an RBF replacement or abandoned original cannot block later sends forever, and the send screen
+  shows that state instead of leaving it looking pending. If the stored record cannot be read at all, every send is
   refused and the screen says so, because the damaged record may describe a payment with an
-  unknown outcome. A record that cannot be read at all has a way out that keeps that rule: the
-  screen says the record is damaged, the user checks Transactions, and a confirmation clears it only
+  unknown outcome. A record that cannot be read at all has a way out that keeps that rule:   the screen says the record is damaged, the user checks Transactions, and a confirmation clears it only
   after the wallet answers once more; the damaged text is kept under its own key instead of being
-  deleted. The record stays until the wallet lists a matching transaction or the user confirms
+  deleted. Clearing the damaged record reports failure if the commit fails and leaves the damaged
+  text in place; recording a send also throws when the commit fails, so a send cannot continue
+  without its durable record. The record stays until the wallet lists a matching transaction or the user confirms
   Transactions has no such payment. That confirmation names one payment's amount and address,
   asks the wallet once more, and clears only that record, and only when the node answers; a check
   that fails leaves every record and the warning in place. It
@@ -50,6 +57,8 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   `EncryptedSharedPreferences`; `PinHasher` accepts only this record and refuses the old unsalted
   digest (no public release stored it). Checking a PIN does not enforce the six-digit length, so a
   four-digit PIN set by an earlier release still unlocks the app until the user sets a new one.
+  The lock screen submits any non-empty PIN length, so a four-digit PIN set by an earlier release
+  can still be entered on the current screen.
   Failed attempts are throttled with an exponential backoff
   after five failures, persisted across restarts, and measured against the monotonic clock as well
   as the wall clock, so winding the device clock forward or backward does not shorten a lockout.
@@ -74,11 +83,25 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   cannot be dismissed and offers only "Set wallet passkey", and the node controller refuses every
   send from an unencrypted wallet before signing anything. The app-lock PIN does not encrypt the
   wallet database.
+- The RPC cookie read for authentication is copied into the `Authorization: Basic` header and
+  both the cookie bytes and the base64 bytes are wiped right after the header is built.
+- Wallet locking is verified, not assumed: after `walletlock`, and after every passkey use
+  (send, passkey change), the app reads `getwalletinfo` and treats the wallet as locked only when
+  it is unencrypted or `unlocked_until` is not in the future. The lock is tried twice. A send
+  whose lock cannot be confirmed still reports its txid (the payment may be out), sets a lock
+  warning shown on the wallet screen, and a failed lock after a passkey change throws
+  `WalletLockException` and restarts Core so the wallet opens locked; the manual Lock button
+  reports success or failure in a toast.
+- The address-poisoning check warns when an address matches a saved contact's visible ends at
+  any length, is a confusable-character lookalike, or has the same length as a saved contact
+  with at most four differing characters in the middle; an address that differs only in
+  confusable characters is a lookalike, not the saved contact.
 - Inbound P2P listening is off by default (`listen=0`, outbound-only). Node Status can turn it on
   and explains that inbound peers may reach the phone and learn its network address.
   `FLAG_SECURE` is set on the activity, and the node-service notification is `VISIBILITY_SECRET`
   with a coarse public version, so neither wallet content nor node state leaks into screenshots,
-  the recents thumbnail or the lock-screen shade.
+  the recents thumbnail or the lock-screen shade. Payment notifications ignore conflicted and
+  abandoned transactions, so an RBF-replaced original is not announced as a second payment.
 - Runtime pins are not merely documented: `RuntimeBackendFactory` selects the native backend only
   when both native binaries match their `RuntimeManifest` pins, and a malformed or mismatched pin is
   a hard failure rather than a quiet fallback. The highest accepted manifest version is written
@@ -209,6 +232,12 @@ copies the chosen file into app cache for verification and removes it afterwards
 - The stream is chunked, each chunk bound to the header and its own index as additional
   authenticated data, and the file ends with an explicit terminal chunk. Truncating or reordering
   a container therefore fails authentication rather than yielding a shorter wallet.
+- A v3 stream reuses one plaintext buffer and one ciphertext buffer for the whole export or
+  restore, and `Scrypt` reuses its working buffers, so the 64 MiB ROMix array is the only large
+  allocation in the round trip. `BackupHeapFootprintTest` runs export, Test Backup verification
+  and restore in a 128 MiB JVM: on 2026-12-23 (JDK 17) the sampled peak heap was 80 MiB for every
+  phase, with export 981 ms, verification 683 ms and restore 739 ms. This is a JVM baseline, not
+  a low-memory phone measurement.
 - Writes are atomic: the container is built beside the destination and moved into place, so an
   interrupted backup cannot replace a good one with a partial file.
 - `scripts/verify-restore-path.sh` runs in CI and fails if the restore path stops matching the
@@ -228,7 +257,8 @@ copies the chosen file into app cache for verification and removes it afterwards
 - The send confirmation shows the full recipient address, says whether it exactly matches a saved
   contact, warns when it does not match any saved contact, states whether the payment is
   replaceable (RBF), and requires a second acknowledgement when the fee is above 10 percent of the
-  amount. Transaction details also show the RBF status.
+  amount. Transaction details show the RBF status, mark Abandoned or Conflicted transactions and
+  list conflicting txids.
 - All plaintext backup staging happens in one dedicated cache directory inside one `try/finally`,
   which is deleted on success and on failure.
 
@@ -244,11 +274,13 @@ The controls above describe what the source does, not what has been proven. The 
 - App lock uses five free attempts then exponential backoff from thirty seconds capped at
   fifteen minutes. `docs/APP_LOCK_DEVICE_MATRIX.md` is the plan for raising those values once the
   on-device matrix has run; they are pinned by `PinThrottle` tests.
-- Backup scrypt uses N=2^16 (64 MiB) in v3, and a v2 container keeps its 32 MiB cost until it is migrated. The 64 MiB derivation is the largest allocation the app makes, and its cost on a low-memory phone has not been measured, because no device is available here.
-- No instrumented or device tests, so unlock, send and restore are exercised only by unit tests
-  against fakes. The remaining device-level checks for RPC/P2P isolation, lock-screen behaviour and
-  real-node recovery are listed in `docs/DEVICE_SECURITY_CHECKLIST.md`; none have been run on a
-  physical device yet.
+- Backup scrypt uses N=2^16 (64 MiB) in v3, and a v2 container keeps its 32 MiB cost until it is migrated. The 64 MiB derivation is the largest allocation the app makes. A constrained 128 MiB JVM test   (`BackupHeapFootprintTest`, run by `:app:backupHeapFootprintTest`) measured an 80 MiB peak and under 1 s per v3 export, verification and restore phase on the build host; the cost on a low-memory phone has not been measured, because no device is available here.
+- Compose instrumented tests (`:app:connectedDebugAndroidTest`) ran on an API 30 x86_64
+  emulator: lock-screen unlock, wrong PIN, sixth-failure block, the unencrypted-wallet dialog and
+  the send flow against a fake RPC. They have not run on a physical device. Unlock with Keystore,
+  biometric and restore are not exercised end to end on hardware. The remaining device-level
+  checks for RPC/P2P isolation, lock-screen behaviour and real-node recovery are listed in
+  `docs/DEVICE_SECURITY_CHECKLIST.md`; none have been run on a physical device yet.
 - The runtime update path (`RuntimeManifestTransport` plus `SignedRuntimeManifest`) is live:
   `RELEASE_PUBLIC_KEY` is published and `MANIFEST_URL` points at the signed v2 manifest
   (`runtime/manifest.txt`). At app start the app fetches it over HTTPS, verifies its ECDSA P-256

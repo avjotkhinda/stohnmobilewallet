@@ -363,9 +363,16 @@ object BackupContainer {
                     }
                     else -> {
                         require(manifestText == null) { "Backup contains duplicate manifest entries" }
+                        // A stream read may return fewer bytes than asked for; loop to the limit
+                        // and reject one more byte so a long manifest cannot be truncated silently.
                         val manifest = ByteArray(1024)
-                        val count = zip.read(manifest)
-                        require(count >= 0) { "Unable to read backup manifest" }
+                        var count = 0
+                        while (count < manifest.size) {
+                            val n = zip.read(manifest, count, manifest.size - count)
+                            if (n < 0) break
+                            count += n
+                        }
+                        require(count > 0) { "Unable to read backup manifest" }
                         require(zip.read() < 0) { "Backup manifest is too large" }
                         manifestText = String(manifest, 0, count, Charsets.US_ASCII)
                     }

@@ -63,6 +63,34 @@ import java.io.File
 /** A backup file that has been checked against its manifest and is waiting for confirmation. */
 private data class PendingRestore(val file: File, val verification: BackupVerification)
 
+/**
+ * The mandatory gate for a wallet with no passkey. It has no dismiss action: the only button opens
+ * the passkey setup, and back or a tap outside leaves it in place.
+ */
+@Composable
+internal fun UnencryptedWalletDialog(onSetPasskey: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text("Wallet is not encrypted", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "This wallet has no passkey. The app-lock PIN only gates this screen; it does not encrypt the wallet database.",
+                    fontSize = 12.sp
+                )
+                Text(
+                    "Without a wallet passkey, anyone who gets the wallet file could recover its private keys. Set a passkey now to continue.",
+                    color = DarkMuted,
+                    fontSize = 11.sp
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onSetPasskey) { Text("Set wallet passkey") }
+        }
+    )
+}
+
 /** Removes the empty document a save picker created when the save does not finish. */
 private suspend fun discardCreatedDocument(context: Context, uri: Uri) {
     withContext(Dispatchers.IO) {
@@ -81,6 +109,7 @@ fun StohnWalletScreen(
     val context = LocalContext.current
     val state by node.state.collectAsState()
     val backupReminder by node.backupReminder.collectAsState()
+    val lockWarning by node.lockWarning.collectAsState()
     var route by rememberSaveable { mutableStateOf("home") }
     var balance by remember { mutableLongStateOf(0L) }
     var transactions by remember { mutableStateOf(emptyList<WalletRpc.WalletTransaction>()) }
@@ -107,6 +136,12 @@ fun StohnWalletScreen(
             backupPassword.isNotBlank() || pendingRestore != null || backupVerification != null
         if (sensitive) window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         else window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    }
+    // A failed lock after a passkey use is security-relevant; show it once, then clear it.
+    LaunchedEffect(lockWarning) {
+        val warning = lockWarning ?: return@LaunchedEffect
+        Toast.makeText(context, warning, Toast.LENGTH_LONG).show()
+        node.clearLockWarning()
     }
     var busy by remember { mutableStateOf(false) }
     // Payments the wallet never confirmed. Read whenever the home screen opens, so a user who left
@@ -457,26 +492,7 @@ fun StohnWalletScreen(
     // database, so normal use is blocked until the user sets a wallet passkey. There is no
     // bypass: the dialog has no dismiss button and the controller refuses sends without one.
     if (walletInfo?.encrypted == false) {
-        AlertDialog(
-            onDismissRequest = {},
-            title = { Text("Wallet is not encrypted", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "This wallet has no passkey. The app-lock PIN only gates this screen; it does not encrypt the wallet database.",
-                        fontSize = 12.sp
-                    )
-                    Text(
-                        "Without a wallet passkey, anyone who gets the wallet file could recover its private keys. Set a passkey now to continue.",
-                        color = DarkMuted,
-                        fontSize = 11.sp
-                    )
-                }
-            },
-            confirmButton = {
-                Button(onClick = { route = "security" }) { Text("Set wallet passkey") }
-            }
-        )
+        UnencryptedWalletDialog(onSetPasskey = { route = "security" })
     }
     LaunchedEffect(Unit) {
         // Auto-start on open, but a node the user stopped stays stopped across a rotation.
@@ -630,7 +646,13 @@ fun StohnWalletScreen(
                             info = walletInfo,
                             onSecurity = { route = "security" },
                             onImport = { importLauncher.launch(arrayOf(DAT_FILE_MIME)) },
-                            onLock = { scope.launch { runCatching { node.lockWallet() } } },
+                            onLock = {
+                                scope.launch {
+                                    runCatching { node.lockWallet() }
+                                        .onSuccess { Toast.makeText(context, "Wallet locked", Toast.LENGTH_SHORT).show() }
+                                        .onFailure { Toast.makeText(context, "Lock failed: ${it.message}", Toast.LENGTH_LONG).show() }
+                                }
+                            },
                             onNode = { route = "node" },
                             onWallets = { route = "wallets" },
                             onAddressBook = { addressBookFrom = "settings"; route = "addressbook" },
@@ -790,7 +812,13 @@ fun StohnWalletScreen(
                             info = walletInfo,
                             onBackup = { backupFrom = "security"; route = "backup" },
                             onChangePasskey = { dialog = DialogKind.Security },
-                            onLock = { scope.launch { runCatching { node.lockWallet() } } }
+                            onLock = {
+                                scope.launch {
+                                    runCatching { node.lockWallet() }
+                                        .onSuccess { Toast.makeText(context, "Wallet locked", Toast.LENGTH_SHORT).show() }
+                                        .onFailure { Toast.makeText(context, "Lock failed: ${it.message}", Toast.LENGTH_LONG).show() }
+                                }
+                            }
                         )
                         "backup" -> BackupPage(
                             password = backupPassword,
