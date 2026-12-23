@@ -467,7 +467,7 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
                     else -> first.toLong()
                 }
             }
-            fun readCount(what: String): Int {
+            fun readCount(): Int {
                 val value = readVarInt()
                 // Every input and output is more than one byte, so a count above the remaining
                 // bytes cannot be valid and must not be allocated or looped over.
@@ -485,7 +485,7 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
                 pos += 2
             }
             val bodyStart = pos
-            val inputCount = readCount("inputs")
+            val inputCount = readCount()
             repeat(inputCount) {
                 need(32L + 4L)
                 pos += 36
@@ -495,7 +495,7 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
                 need(4)
                 pos += 4
             }
-            val outputCount = readCount("outputs")
+            val outputCount = readCount()
             repeat(outputCount) {
                 need(8)
                 pos += 8
@@ -506,7 +506,7 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
             val bodyEnd = pos
             if (segwit) {
                 repeat(inputCount) {
-                    val items = readCount("witness items")
+                    val items = readCount()
                     repeat(items) {
                         val itemLen = readVarInt()
                         need(itemLen)

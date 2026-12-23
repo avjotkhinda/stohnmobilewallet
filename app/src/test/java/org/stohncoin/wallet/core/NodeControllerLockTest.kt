@@ -103,7 +103,7 @@ class NodeControllerLockTest {
         override suspend fun rpcVoid(method: String, params: JSONArray, walletName: String?) {
             if (method != "walletlock") return
             lockCalls++
-            if (lockFails) throw IllegalStateException("connection reset")
+            if (lockFails) error("connection reset")
             if (!lockIgnored) unlocked = false
         }
 
