@@ -120,6 +120,59 @@ class AmountsTest {
     }
 
     @Test
+    fun `strict uri parameters are enforced`() {
+        // Unknown parameters are rejected outright.
+        assertNull(Amounts.parseUri("stohn:Sabc123?foo=bar")?.satoshis)
+        assertNull(Amounts.parseUri("stohn:Sabc123?foo=bar"))
+        // Duplicate keys are rejected.
+        assertNull(Amounts.parseUri("stohn:Sabc123?amount=1&amount=2"))
+        // A parameter without '=' is rejected.
+        assertNull(Amounts.parseUri("stohn:Sabc123?amount"))
+        // An empty key is rejected.
+        assertNull(Amounts.parseUri("stohn:Sabc123?=1"))
+        // An empty amount field keeps the address but drops the amount.
+        val emptyAmount = Amounts.parseUri("stohn:Sabc123?amount=")
+        assertEquals("Sabc123", emptyAmount?.address)
+        assertNull(emptyAmount?.satoshis)
+        // An over-long address is rejected.
+        assertNull(Amounts.parseUri("stohn:" + "A".repeat(257)))
+        // A label with a decoded separator is dropped, not the address.
+        val badLabel = Amounts.parseUri("stohn:Sabc123?label=a%3Fb")
+        assertEquals("Sabc123", badLabel?.address)
+        assertNull(badLabel?.label)
+        // A label over the field length is dropped.
+        val longLabel = Amounts.parseUri("stohn:Sabc123?label=" + "a".repeat(257))
+        assertEquals("Sabc123", longLabel?.address)
+        assertNull(longLabel?.label)
+        // An empty parameter is ignored.
+        val emptyParam = Amounts.parseUri("stohn:Sabc123?amount=1&&label=Hi")
+        assertEquals("Sabc123", emptyParam?.address)
+        assertEquals(100_000_000L, emptyParam?.satoshis)
+        assertEquals("Hi", emptyParam?.label)
+        // A control character in the decoded label is dropped.
+        val controlLabel = Amounts.parseUri("stohn:Sabc123?label=a%01b")
+        assertEquals("Sabc123", controlLabel?.address)
+        assertNull(controlLabel?.label)
+        // A decoded '=' in the label is dropped.
+        val eqLabel = Amounts.parseUri("stohn:Sabc123?label=a%3Db")
+        assertEquals("Sabc123", eqLabel?.address)
+        assertNull(eqLabel?.label)
+        // A decoded '&' in the label is dropped.
+        val ampLabel = Amounts.parseUri("stohn:Sabc123?label=a%26b")
+        assertEquals("Sabc123", ampLabel?.address)
+        assertNull(ampLabel?.label)
+        // An amount above the ceiling is dropped, not the address.
+        val bigAmount = Amounts.parseUri("stohn:Sabc123?amount=900000001")
+        assertEquals("Sabc123", bigAmount?.address)
+        assertNull(bigAmount?.satoshis)
+        // A non-letter scheme prefix falls through to a bare address.
+        assertEquals("1:a:b", Amounts.parseUri("1:a:b?amount=1")?.address)
+        // A foreign scheme still parses.
+        assertEquals("Sabc123", Amounts.parseUri("bitcoin:Sabc123?amount=0.5")?.address)
+        assertEquals(50_000_000L, Amounts.parseUri("bitcoin:Sabc123?amount=0.5")?.satoshis)
+    }
+
+    @Test
     fun `a colon in the address is not mistaken for a scheme`() {
         // Only a run of letters before the colon counts as a scheme, so a value that merely contains
         // one keeps its text.
