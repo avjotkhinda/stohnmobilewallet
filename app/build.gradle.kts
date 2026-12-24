@@ -57,6 +57,13 @@ android {
         targetSdk = 36
         versionCode = gitVersionCode
         versionName = "0.33"
+        buildConfigField(
+            "String",
+            "PLAY_INTEGRITY_VERIFICATION_URL",
+            "\"${(project.findProperty("stohn.playIntegrityVerificationUrl") as? String)
+                ?: System.getenv("STOHN_PLAY_INTEGRITY_VERIFICATION_URL")
+                ?: ""}\""
+        )
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
@@ -362,6 +369,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("org.apache.commons:commons-compress:1.28.0")
     implementation("androidx.biometric:biometric:1.4.0-rc01")
+    implementation("com.google.android.play:integrity:1.7.0")
     // Deprecated in 1.1.0 with no replacement class: the final release, not a version to bump.
     // AppAuthManager records why the migration cannot be a drive-by.
     implementation("androidx.security:security-crypto:1.1.0")
