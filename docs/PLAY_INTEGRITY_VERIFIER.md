@@ -111,6 +111,13 @@ duplicates.
 8. Test with the Play Integrity demo app and sample tokens before wiring the
    app client.
 
+## Implementation
+
+A working implementation lives in `verifier/` (Node.js, Express). It contains
+`src/verify.js` (pure checks), `src/googleClient.js` (Google API call),
+`src/server.js` (HTTP endpoint and replay store), tests in `tests/`, and
+`.env.example`. Run with `cd verifier && npm install && npm test`.
+
 ## Reference implementation (sketch)
 
 ```python
