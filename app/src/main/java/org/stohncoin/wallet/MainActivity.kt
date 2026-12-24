@@ -28,6 +28,7 @@ import org.stohncoin.wallet.runtime.RuntimeTemp
 import org.stohncoin.wallet.runtime.SignedRuntimeManifest
 import org.stohncoin.wallet.security.AppAuthManager
 import org.stohncoin.wallet.security.LockGate
+import org.stohncoin.wallet.security.RootDetector
 import org.stohncoin.wallet.ui.LockScreen
 import org.stohncoin.wallet.ui.StohnWalletScreen
 import org.stohncoin.wallet.ui.toast
@@ -45,6 +46,11 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (RootDetector.isRooted(this)) {
+            toast(this, "This wallet is not available on rooted devices.")
+            finish()
+            return
+        }
         installCrashHandler(applicationContext)
         // Run ordered update steps before the node or any screen reads stored state. App updates
         // keep the data directory, so wallet and coins are untouched; this only brings app-managed
