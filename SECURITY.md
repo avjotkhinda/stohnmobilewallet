@@ -268,6 +268,40 @@ The backup password is the only thing protecting a written backup. It is never s
 hashed), never recoverable in-app, and losing it means losing the backup. It is separate from the
 wallet passkey and the app-lock PIN.
 
+## Play Integrity (optional)
+
+The app can fetch a Play Integrity token and POST it to a backend verifier. This is optional and
+off by default: with no endpoint configured the app only logs that it received a token.
+
+### Configuring the endpoint
+
+Set the verifier URL at build time. Use one of:
+
+- Gradle property: `-Pstohn.playIntegrityVerificationUrl=https://verifier.example.com/verify`
+- Environment variable: `STOHN_PLAY_INTEGRITY_VERIFICATION_URL=https://verifier.example.com/verify`
+
+The value is baked into `BuildConfig.PLAY_INTEGRITY_VERIFICATION_URL`. The client refuses any
+URL that is not HTTPS, so tokens are never sent in cleartext.
+
+### What a backend verifier must check
+
+The client sends a JSON body `{"integrityToken":"...","nonce":"..."}`. The verifier must:
+
+- Hold a Google service account with access to the Play Integrity API and call
+  `decodeIntegrityToken` (or the equivalent) with the received token.
+- Check that the token's `requestDetails.nonce` equals the nonce from the request, so a captured
+token cannot be replayed.
+- Check `appIntegrity.appPackageName` equals `org.stohncoin.wallet` and that the version code
+  matches a released build.
+- Check `deviceIntegrity.deviceRecognitionVerdict` contains an acceptable verdict (for example
+  `MEETS_DEVICE_INTEGRITY`).
+- Check `accountDetails.appLicensingVerdict` if licensing matters for the build.
+- Reject the request if any check fails, and return a non-2xx status.
+- Run the endpoint over HTTPS only.
+
+The client does not block the app on this check and does not trust its result. The verifier is
+the only authority, and the app keeps working if the verifier is unreachable.
+
 ## Known gaps
 
 The controls above describe what the source does, not what has been proven. The open items are:
