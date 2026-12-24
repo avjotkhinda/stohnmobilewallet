@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import org.stohncoin.wallet.wallet.StorageFailureException
 import org.stohncoin.wallet.MainActivity
 import org.stohncoin.wallet.R
 import org.stohncoin.wallet.wallet.Amounts
@@ -130,12 +131,14 @@ object PaymentNotifier {
         val confirmedBaselineReady = prefs.getBoolean(confirmedBaselineKey, false)
         val hideDetails = isPrivacyEnabled(appContext)
         val plan = plan(transactions, seen, baselineReady, confirmed, confirmedBaselineReady, hideDetails)
-        prefs.edit(commit = true) {
-            putStringSet(KEY_SEEN, plan.seen)
-            putStringSet(KEY_CONFIRMED, plan.confirmed)
-            if (plan.baselineReady) putBoolean(baselineKey, true)
-            if (plan.confirmedBaselineReady) putBoolean(confirmedBaselineKey, true)
-        }
+        val editor = prefs.edit()
+        editor.putStringSet(KEY_SEEN, plan.seen)
+        editor.putStringSet(KEY_CONFIRMED, plan.confirmed)
+        if (plan.baselineReady) editor.putBoolean(baselineKey, true)
+        if (plan.confirmedBaselineReady) editor.putBoolean(confirmedBaselineKey, true)
+        // A failed commit during sync must be reported, not silently repeated every poll: the
+        // same payments would be announced again and the saved baseline would never advance.
+        if (!editor.commit()) throw PaymentStateWriteException()
         plan.notices.forEach { post(appContext, it) }
     }
 
@@ -234,7 +237,7 @@ object PaymentNotifier {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val seen = LinkedHashSet(prefs.getStringSet(KEY_SEEN, emptySet()) ?: emptySet())
         seen += txid
-        prefs.edit(commit = true) { putStringSet(KEY_SEEN, trim(seen)) }
+        if (!prefs.edit().putStringSet(KEY_SEEN, trim(seen)).commit()) throw PaymentStateWriteException()
     }
 
     private fun trim(seen: LinkedHashSet<String>): Set<String> =
@@ -280,3 +283,8 @@ object PaymentNotifier {
         return if (hash == 42) 43 else hash
     }
 }
+
+/** Payment-notification state could not be saved to disk; treat it like a storage failure. */
+class PaymentStateWriteException : StorageFailureException(
+    "Could not save payment notification state; storage may be full. Try again"
+)

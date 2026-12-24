@@ -40,9 +40,11 @@ import org.stohncoin.wallet.wallet.BackupVerification
 import org.stohncoin.wallet.wallet.ImportResult
 import org.stohncoin.wallet.wallet.ReceiveAddressBook
 import org.stohncoin.wallet.wallet.ReceiveAddressRecord
+import org.stohncoin.wallet.wallet.StorageFailureException
 import org.stohncoin.wallet.wallet.WalletInfo
 import org.stohncoin.wallet.wallet.isAmbiguousBroadcast
 import org.stohncoin.wallet.wallet.isPaymentAlreadyKnown
+import org.stohncoin.wallet.wallet.reportsStorageFailure
 import org.stohncoin.wallet.wallet.WalletRpc
 import java.io.File
 
@@ -70,6 +72,9 @@ class NodeController private constructor(context: Context) : SendGateway {
     fun clearLockWarning() { _lockWarning.value = null }
 
     @Volatile private var backend: RuntimeBackend? = null
+    // The first storage failure of this run, kept so a later status poll cannot hide the ERROR
+    // state or restart writes after a wallet or send-path write already failed.
+    @Volatile private var storageFailure: StorageFailureException? = null
     @Volatile private var userStopped = false
     @Volatile private var activeNetwork: RuntimeBackend.Network =
         RuntimeBackend.Network.values().firstOrNull { it.name == prefs.getString(KEY_NETWORK, null) }
@@ -168,6 +173,7 @@ class NodeController private constructor(context: Context) : SendGateway {
                 if (backend != null) return@withLock
                 var started: RuntimeBackend? = null
                 try {
+                    storageFailure = null
                     // TEMPORARY startup timing: remove once the slow device step is known.
                     val timingStart = System.currentTimeMillis()
                     runningSinceMillis = timingStart
@@ -211,12 +217,18 @@ class NodeController private constructor(context: Context) : SendGateway {
                     logStartupTiming(timingStart, "RPC ready")
                     restoreWallet(started)
                     logStartupTiming(timingStart, "wallet restored")
-                    // Create the first receiving address once per wallet, before the screen asks.
-                    runCatching { receiveAddresses() }
-                        .onFailure { logDiagnostic("startCoreFromService", "receive address setup failed", it) }
-                    // Record what the wallet already holds before the poll loop starts, so a
+                    // Create the first receiving address once per wallet, before the screen asks,
+                    // and record what the wallet already holds before the poll loop starts so a
                     // payment that arrives during sync is still reported as new once it is ready.
-                    runCatching { checkNewPayments(started) }
+                    try {
+                        receiveAddresses()
+                        checkNewPayments(started)
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (t: Throwable) {
+                        logDiagnostic("startCoreFromService", "wallet setup before sync failed", t)
+                        reportStorageOrThrow(t, "Preparing the wallet for sync")
+                    }
                     poll(started, timingStart)
                 } catch (c: CancellationException) {
                     // A network switch cancels this job on purpose; stop what it started and let
@@ -234,9 +246,14 @@ class NodeController private constructor(context: Context) : SendGateway {
                     runningSinceMillis = null
                     // A run that failed to start skipped nothing the screen should name.
                     forgetRunPeers()
+                    val failure = if (t !is StorageFailureException && t.reportsStorageFailure()) {
+                        reportStorageFailure(t, "Starting the wallet")
+                    } else {
+                        t
+                    }
                     runCatching { started?.stop() }
                     if (backend === started) backend = null
-                    _state.value = State(status = Status.ERROR, message = t.message ?: "Unable to start Core")
+                    _state.value = State(status = Status.ERROR, message = failure.message ?: "Unable to start Core")
                 }
             }
         }
@@ -323,10 +340,13 @@ class NodeController private constructor(context: Context) : SendGateway {
                 // failed: a transient Core lock or a busy wallet must not look like a fresh
                 // install. Leave the saved name and every wallet file exactly where they are.
                 try {
-                    node.rpcCall("loadwallet", org.json.JSONArray().put(savedName))
+                    guardStorage("Opening the saved wallet '$savedName'") {
+                        node.rpcCall("loadwallet", org.json.JSONArray().put(savedName))
+                    }
                 } catch (t: Throwable) {
                     Log.e("NodeController", "Saved wallet could not be opened: $savedName", t)
                     logDiagnostic("restoreWallet", "saved wallet could not be opened: $savedName", t)
+                    reportStorageOrThrow(t, "Opening the saved wallet '$savedName'")
                     throw IllegalStateException(
                         "Saved wallet '$savedName' could not be opened. Your wallet files were not changed; restart the node to try again.",
                         t
@@ -342,7 +362,9 @@ class NodeController private constructor(context: Context) : SendGateway {
         }
 
         // Reuse a wallet left on disk before creating a new one; never silently replace it.
-        val walletDirectory = node.rpcCall("listwalletdir").optJSONArray("wallets")
+        val walletDirectory = guardStorage("Listing wallet directories") {
+            node.rpcCall("listwalletdir")
+        }.optJSONArray("wallets")
         val directoryNames = buildList {
             if (walletDirectory != null) {
                 for (i in 0 until walletDirectory.length()) {
@@ -352,13 +374,17 @@ class NodeController private constructor(context: Context) : SendGateway {
             }
         }
         chooseWalletName(directoryNames)?.let { name ->
-            node.rpcCall("loadwallet", org.json.JSONArray().put(name))
+            guardStorage("Opening the only wallet on disk") {
+                node.rpcCall("loadwallet", org.json.JSONArray().put(name))
+            }
             setActiveWalletName(name)
             return
         }
 
         // Only a truly empty wallet directory gets a new wallet.
-        node.rpcCall("createwallet", org.json.JSONArray().put(DEFAULT_WALLET_NAME))
+        guardStorage("Creating a new wallet") {
+            node.rpcCall("createwallet", org.json.JSONArray().put(DEFAULT_WALLET_NAME))
+        }
         setActiveWalletName(DEFAULT_WALLET_NAME)
         } catch (t: Throwable) {
             Log.e("NodeController", "restoreWallet failed", t)
@@ -382,6 +408,9 @@ class NodeController private constructor(context: Context) : SendGateway {
         // TEMPORARY startup timing: the first successful status call, and how late it landed.
         var firstTickLogged = false
         while (scope.coroutineContext.isActive && backend === b) {
+            // A wallet or send-path write already reported a storage failure: stop the poll before
+            // a healthy status answer can overwrite the ERROR state or drive more writes.
+            failOnRecordedStorageFailure()
             // A stop request wins: keep the last counters on screen but never flip the status back
             // to SYNCING or READY while the service is on its way out.
             if (_state.value.status == Status.STOPPING) {
@@ -395,19 +424,13 @@ class NodeController private constructor(context: Context) : SendGateway {
                 logDiagnostic("poll", "status RPC failed (attempt $failures)", t)
                 // A full disk or a failed database write is not a transient RPC hiccup: retrying
                 // twenty times only delays the report and risks further damage. Surface it now.
-                if (isStorageFailure(t)) {
-                    runningSinceMillis = null
-                    _state.value = State(
-                        status = Status.ERROR,
-                        message = t.message ?: "Storage is full; free space and restart the node"
-                    )
-                    throw t
-                }
+                reportStorageOrThrow(t, "Synchronizing")
                 failures++
                 if (failures >= 20) throw t
                 delay(1000)
                 continue
             }
+            failOnRecordedStorageFailure()
             failures = 0
             if (!firstTickLogged) {
                 firstTickLogged = true
@@ -429,18 +452,33 @@ class NodeController private constructor(context: Context) : SendGateway {
             )
             if (ready && System.currentTimeMillis() - lastPaymentCheckMillis >= PAYMENT_CHECK_INTERVAL_MILLIS) {
                 lastPaymentCheckMillis = System.currentTimeMillis()
-                runCatching { checkNewPayments(b) }
-                    .onFailure { Log.w("NodeController", "payment notification check failed", it) }
+                checkNewPaymentsDuringSync(b)
             }
             delay(3000)
         }
     }
 
+    private suspend fun checkNewPaymentsDuringSync(b: RuntimeBackend) {
+        try {
+            checkNewPayments(b)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            Log.w("NodeController", "payment notification check failed", t)
+            logDiagnostic("poll", "payment notification check failed", t)
+            reportStorageOrThrow(t, "Checking for new payments")
+        }
+    }
+
     /** Scans the active wallet for newly received or sent payments while the node runs. */
-    private suspend fun checkNewPayments(b: RuntimeBackend) {
+    internal suspend fun checkNewPayments(b: RuntimeBackend) {
         val wallet = activeWalletName ?: return
-        val txs = WalletRpc(b, wallet).transactions(50)
-        PaymentNotifier.observe(appContext, txs, "${activeNetwork.name}:$wallet")
+        guardStorage("Checking for new payments") {
+            val txs = WalletRpc(b, wallet).transactions(50)
+            guardStorage("Saving payment notification state") {
+                PaymentNotifier.observe(appContext, txs, "${activeNetwork.name}:$wallet")
+            }
+        }
     }
 
     /**
@@ -491,8 +529,61 @@ class NodeController private constructor(context: Context) : SendGateway {
     private fun node(): RuntimeBackend = backend ?: error("Full Mode node is not running")
     private fun walletRpc(): WalletRpc = WalletRpc(node(), activeWalletName)
 
-    suspend fun walletInfo(): WalletRpc.WalletInfoSnapshot = walletMutex.withLock { walletRpc().walletInfo() }
-    suspend fun newAddress(): String = walletMutex.withLock { walletRpc().newAddress() }
+    private fun storageDetail(t: Throwable): String {
+        var detail: String? = null
+        var current: Throwable? = t
+        while (current != null) {
+            current.message?.trim()?.takeIf { it.isNotEmpty() }?.let { detail = it }
+            current = current.cause
+        }
+        return detail ?: t.javaClass.simpleName
+    }
+
+    /** Reports a storage failure and returns the error the caller must throw. */
+    private fun reportStorageFailure(t: Throwable, action: String): StorageFailureException {
+        if (t is StorageFailureException) {
+            recordStorageFailure(t)
+            return t
+        }
+        val failure = StorageFailureException(
+            "$action failed because storage is full or the wallet database could not be written: ${storageDetail(t)}",
+            t
+        )
+        recordStorageFailure(failure)
+        return failure
+    }
+
+    private fun recordStorageFailure(failure: StorageFailureException) {
+        storageFailure = failure
+        runningSinceMillis = null
+        logDiagnostic("storageFailure", failure.message.orEmpty(), failure.cause ?: failure)
+        _state.value = State(status = Status.ERROR, message = failure.message.orEmpty())
+    }
+
+    private fun failOnRecordedStorageFailure() {
+        storageFailure?.let { throw it }
+    }
+
+    private fun reportStorageOrThrow(t: Throwable, action: String) {
+        if (t.reportsStorageFailure()) throw reportStorageFailure(t, action)
+    }
+
+    private suspend fun <T> guardStorage(action: String, block: suspend () -> T): T =
+        try {
+            block()
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            reportStorageOrThrow(t, action)
+            throw t
+        }
+
+    suspend fun walletInfo(): WalletRpc.WalletInfoSnapshot = walletMutex.withLock {
+        guardStorage("Reading wallet information") { walletRpc().walletInfo() }
+    }
+    suspend fun newAddress(): String = walletMutex.withLock {
+        guardStorage("Creating a receiving address") { walletRpc().newAddress() }
+    }
 
     /**
      * The saved receiving address list for the active wallet, newest last.
@@ -502,20 +593,45 @@ class NodeController private constructor(context: Context) : SendGateway {
      */
     suspend fun receiveAddresses(regenerate: Boolean = false): List<ReceiveAddressSummary> =
         walletMutex.withLock {
-            val book = receiveAddressBook()
-            val rpc = walletRpc()
-            // Bring addresses made before this list existed into it, without change addresses.
-            val existing = runCatching { rpc.receivingAddresses() }.getOrDefault(emptyList())
-            if (existing.isNotEmpty()) book.prepend(existing)
-            if (regenerate || book.all().isEmpty()) book.add(rpc.newAddress())
-            val recorded = book.all()
-            val received = runCatching { rpc.receivedByAddress() }.getOrDefault(emptyMap())
-            recorded.mapIndexed { index, entry ->
-                ReceiveAddressSummary(
-                    address = entry.address,
-                    receivedSatoshis = received[entry.address] ?: 0L,
-                    current = index == recorded.lastIndex
-                )
+            guardStorage("Loading receiving addresses") {
+                val book = receiveAddressBook()
+                val rpc = walletRpc()
+                // Bring addresses made before this list existed into it, without change addresses.
+                val existing = try {
+                    rpc.receivingAddresses()
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    if (t.reportsStorageFailure()) throw reportStorageFailure(t, "Loading receiving addresses")
+                    emptyList()
+                }
+                val recordedBefore = book.all()
+                val needsNewAddress = regenerate || (recordedBefore.isEmpty() && existing.isEmpty())
+                // Create the wallet address before saving the app-side list, so a failed wallet
+                // write leaves the saved receiving addresses unchanged.
+                val newAddress = if (needsNewAddress) {
+                    guardStorage("Creating a receiving address") { rpc.newAddress() }
+                } else {
+                    null
+                }
+                if (existing.isNotEmpty()) book.prepend(existing)
+                if (newAddress != null) book.add(newAddress)
+                val recorded = book.all()
+                val received = try {
+                    rpc.receivedByAddress()
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    if (t.reportsStorageFailure()) throw reportStorageFailure(t, "Loading receiving addresses")
+                    emptyMap()
+                }
+                recorded.mapIndexed { index, entry ->
+                    ReceiveAddressSummary(
+                        address = entry.address,
+                        receivedSatoshis = received[entry.address] ?: 0L,
+                        current = index == recorded.lastIndex
+                    )
+                }
             }
         }
 
@@ -525,7 +641,11 @@ class NodeController private constructor(context: Context) : SendGateway {
             ReceiveAddressBook.key(activeNetwork.name, activeWalletName ?: error("Wallet is still loading"))
         )
     override suspend fun estimateFee(address: String, amountSatoshis: Long, subtractFeeFromAmount: Boolean, confTarget: Int?, inputs: List<WalletRpc.Utxo>): WalletRpc.FeeEstimate =
-        walletMutex.withLock { walletRpc().estimateFee(address, amountSatoshis, subtractFeeFromAmount, confTarget, inputs) }
+        walletMutex.withLock {
+            guardStorage("Estimating the payment fee") {
+                walletRpc().estimateFee(address, amountSatoshis, subtractFeeFromAmount, confTarget, inputs)
+            }
+        }
 
     /**
      * Unlocks, then signs and broadcasts the exact funded transaction the user confirmed.
@@ -562,14 +682,17 @@ class NodeController private constructor(context: Context) : SendGateway {
             try {
                 val txid = walletMutex.withLock {
                     val rpc = walletRpc()
-                    if (!rpc.walletInfo().encrypted) throw WalletEncryptionRequiredException()
+                    val wallet = guardStorage("Checking the wallet before sending") { rpc.walletInfo() }
+                    if (!wallet.encrypted) throw WalletEncryptionRequiredException()
                     // WalletRpc.unlock wipes the array it is given, so it gets its own copy.
                     val attemptSecret = secret?.copyOf()
                     try {
-                        if (attemptSecret != null) rpc.unlock(attemptSecret)
+                        if (attemptSecret != null) {
+                            guardStorage("Unlocking the wallet for sending") { rpc.unlock(attemptSecret) }
+                        }
                         // Finalize first: the bytes give the exact txid, so the record can name the
                         // transaction even when Core never confirms the broadcast.
-                        val hex = rpc.finalize(estimate)
+                        val hex = guardStorage("Signing the transaction") { rpc.finalize(estimate) }
                         val pending = PendingSend(
                             recipient = estimate.address,
                             recipientSatoshis = estimate.recipientSatoshis,
@@ -581,13 +704,24 @@ class NodeController private constructor(context: Context) : SendGateway {
                         // Written before the broadcast on purpose: the gap between sending and
                         // recording is where a process death would lose the only evidence that
                         // money may have moved.
-                        pendingSendStore.record(pending)
+                        try {
+                            pendingSendStore.record(pending)
+                        } catch (t: Throwable) {
+                            if (t.reportsStorageFailure()) {
+                                throw reportStorageFailure(t, "Saving the pending payment record")
+                            }
+                            throw t
+                        }
                         intent = pending
                         val sent = rpc.broadcastHex(hex)
                         // A spend is when a stale backup starts losing real money, so count it. The
                         // payment has already gone out, so a bookkeeping failure must never turn
                         // this success into an error the screen calls a failed send.
                         runCatching { recordSend() }
+                            .onFailure { failure ->
+                                Log.w("NodeController", "send bookkeeping failed after payment", failure)
+                                logDiagnostic("send", "send bookkeeping failed after payment", failure)
+                            }
                         sent
                     } finally {
                         if (attemptSecret != null) {
@@ -618,9 +752,13 @@ class NodeController private constructor(context: Context) : SendGateway {
                 }
                 runCatching {
                     PaymentNotifier.notifySent(appContext, txid, estimate.recipientSatoshis, estimate.address)
+                }.onFailure { failure ->
+                    Log.w("NodeController", "sent notification failed", failure)
+                    logDiagnostic("send", "sent notification failed", failure)
                 }
                 txid
             } catch (t: Throwable) {
+                val storage = t.reportsStorageFailure()
                 // Core already holding the transaction still means the payment succeeded.
                 if (t.isPaymentAlreadyKnown()) {
                     intent?.takeIf { it.txid.isNotBlank() }?.let { settled ->
@@ -631,8 +769,25 @@ class NodeController private constructor(context: Context) : SendGateway {
                                 estimate.recipientSatoshis,
                                 estimate.address
                             )
+                        }.onFailure { failure ->
+                            Log.w("NodeController", "already-known notification failed", failure)
+                            logDiagnostic("send", "already-known notification failed", failure)
                         }
                     }
+                }
+                if (storage) {
+                    // The app-side guards already reported and wrapped their own failures; a
+                    // storage error from a Core RPC or stream is reported here. The wallet files
+                    // and saved records are never rewritten to work around a full disk.
+                    if (t is StorageFailureException) throw t
+                    val reported = reportStorageFailure(t, "Sending the payment")
+                    if (t.isAmbiguousBroadcast()) throw t
+                    // A definite refusal means nothing was broadcast, so settle the record.
+                    intent?.let { pending ->
+                        runCatching { pendingSendStore.remove(pending) }
+                            .onFailure { Log.w("NodeController", "pending send removal failed after storage refusal", it) }
+                    }
+                    throw reported
                 }
                 // The chain is checked, not the top exception: a wrapped unknown outcome is still
                 // one. A refusal or a success is settled. An unknown outcome and a cancellation are
@@ -661,10 +816,17 @@ class NodeController private constructor(context: Context) : SendGateway {
     override suspend fun pendingSends(): List<PendingSend> {
         val live = pendingSendStore.live()
         if (live.isEmpty()) return live
-        val stillPending = runCatching {
+        val stillPending = try {
             walletMutex.withLock { reconcilePending(live, walletRpc()) }
-        }.getOrNull() ?: return live
-        if (stillPending.size != live.size) pendingSendStore.keep(stillPending)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            if (t.reportsStorageFailure()) throw reportStorageFailure(t, "Checking pending payments")
+            return live
+        }
+        if (stillPending.size != live.size) {
+            guardStorage("Updating pending payments") { pendingSendStore.keep(stillPending) }
+        }
         return stillPending
     }
 
@@ -702,9 +864,12 @@ class NodeController private constructor(context: Context) : SendGateway {
     override suspend fun resolvePendingSend(intent: PendingSend): List<PendingSend> {
         val live = pendingSendStore.live()
         if (live.isEmpty()) return emptyList()
-        val resolved = runCatching {
+        val resolved = try {
             walletMutex.withLock { reconcilePending(live, walletRpc()) }
-        }.getOrNull() ?: run {
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            if (t.reportsStorageFailure()) throw reportStorageFailure(t, "Checking pending payments")
             // The check did not answer, so nothing is dropped.
             return live
         }
@@ -714,7 +879,7 @@ class NodeController private constructor(context: Context) : SendGateway {
         // filterNot would forget every identical twin, the way the settled-intent removal does not.
         val index = resolved.indexOf(intent)
         val remaining = if (index >= 0) resolved.filterIndexed { i, _ -> i != index } else resolved
-        pendingSendStore.keep(remaining)
+        guardStorage("Updating pending payments") { pendingSendStore.keep(remaining) }
         return remaining
     }
 
@@ -733,11 +898,21 @@ class NodeController private constructor(context: Context) : SendGateway {
         if (!pendingSendStore.isCorrupt()) return@withLock false
         // Ask the wallet once more before clearing. Any successful wallet answer counts; the
         // exact list is not readable while the record is damaged, so only reachability is checked.
-        runCatching { walletMutex.withLock { walletRpc().transactions() } }
-            .getOrNull() ?: return@withLock false
+        val answered = try {
+            walletMutex.withLock { walletRpc().transactions() }
+            true
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            if (t.reportsStorageFailure()) throw reportStorageFailure(t, "Checking the wallet")
+            false
+        }
+        if (!answered) return@withLock false
         // Report success only when the clear was committed to disk. A failed write leaves the
         // damaged record and the send gate in place.
-        pendingSendStore.discardCorrupt()
+        guardStorage("Clearing the damaged payment record") {
+            pendingSendStore.discardCorrupt()
+        }
     }
 
     /** Payments retired by older builds, kept until the user dismisses the warning. */
@@ -749,11 +924,15 @@ class NodeController private constructor(context: Context) : SendGateway {
     internal fun pendingSendIntents(): List<PendingSend> = pendingSendStore.all()
 
     suspend fun transactions(count: Int = 25): List<WalletRpc.WalletTransaction> =
-        walletMutex.withLock { walletRpc().transactions(count) }
+        walletMutex.withLock {
+            guardStorage("Reading transactions") { walletRpc().transactions(count) }
+        }
 
     /** Peers Core is connected to, for the Node Status peer list. Node-level, so no wallet lock. */
     suspend fun peers(): List<WalletRpc.PeerInfo> = walletRpc().peerInfo()
-    suspend fun unspent(): List<WalletRpc.Utxo> = walletMutex.withLock { walletRpc().unspent() }
+    suspend fun unspent(): List<WalletRpc.Utxo> = walletMutex.withLock {
+        guardStorage("Loading spendable coins") { walletRpc().unspent() }
+    }
     suspend fun lockWallet() = walletMutex.withLock {
         if (!lockAndConfirm(walletRpc())) {
             val message = "Core did not confirm that the wallet is locked. Try again or restart the node."
@@ -787,7 +966,7 @@ class NodeController private constructor(context: Context) : SendGateway {
     suspend fun setWalletPassphrase(newPassphrase: CharArray) = walletMutex.withLock {
         val b = node()
         try {
-            walletRpc().encrypt(newPassphrase)
+            guardStorage("Encrypting the wallet") { walletRpc().encrypt(newPassphrase) }
         } finally {
             newPassphrase.fill('\u0000')
         }
@@ -797,7 +976,7 @@ class NodeController private constructor(context: Context) : SendGateway {
     suspend fun changeWalletPassphrase(oldPassphrase: CharArray, newPassphrase: CharArray) = walletMutex.withLock {
         val rpc = walletRpc()
         try {
-            rpc.changePassphrase(oldPassphrase, newPassphrase)
+            guardStorage("Changing the wallet passkey") { rpc.changePassphrase(oldPassphrase, newPassphrase) }
             // Lock the wallet so the old unlocked session cannot spend after the passkey change.
             // If Core does not confirm the lock, restart Core: the new process opens the wallet
             // locked, so the session that knew the old passkey cannot linger in memory.
@@ -831,10 +1010,12 @@ class NodeController private constructor(context: Context) : SendGateway {
 
     suspend fun importWalletDat(source: File, destination: File): ImportResult =
     walletMutex.withLock {
-        val result = CoreWalletMigration(node()).import(source, destination)
-        val walletName = destination.name
-        node().rpcCall("loadwallet", org.json.JSONArray().put(walletName))
-        setActiveWalletName(walletName)
+        val result = guardStorage("Importing the wallet") {
+            val imported = CoreWalletMigration(node()).import(source, destination)
+            node().rpcCall("loadwallet", org.json.JSONArray().put(destination.name))
+            imported
+        }
+        setActiveWalletName(destination.name)
         result
     }
 
@@ -995,7 +1176,9 @@ class NodeController private constructor(context: Context) : SendGateway {
 
     private fun recordSend() {
         val sends = prefs.getInt(KEY_SENDS_SINCE_BACKUP, 0) + 1
-        prefs.edit { putInt(KEY_SENDS_SINCE_BACKUP, sends) }
+        if (!prefs.edit().putInt(KEY_SENDS_SINCE_BACKUP, sends).commit()) {
+            throw StorageFailureException("Could not save the send counter; storage may be full. Try again")
+        }
         _backupReminder.value = _backupReminder.value.copy(sendsSinceBackup = sends)
     }
 
@@ -1265,6 +1448,7 @@ class NodeController private constructor(context: Context) : SendGateway {
         startJob?.cancel()
         startJob = null
         runningSinceMillis = null
+        storageFailure = null
         forgetRunPeers()
         val b = backend
         backend = null
@@ -1274,27 +1458,7 @@ class NodeController private constructor(context: Context) : SendGateway {
 
     companion object {
         /** True when [t] (or a cause of it) reports a full disk or a failed database write. */
-        fun isStorageFailure(t: Throwable): Boolean {
-            var current: Throwable? = t
-            while (current != null) {
-                val message = current.message?.lowercase().orEmpty()
-                if (message.contains("no space left") ||
-                    message.contains("enospc") ||
-                    message.contains("disk full") ||
-                    message.contains("storage full") ||
-                    (message.contains("database") && message.contains("write"))
-                ) {
-                    return true
-                }
-                if (current is java.io.IOException &&
-                    (message.contains("space") || message.contains("disk") || message.contains("storage"))
-                ) {
-                    return true
-                }
-                current = current.cause
-            }
-            return false
-        }
+        fun isStorageFailure(t: Throwable): Boolean = t.reportsStorageFailure()
 
         private const val KEY_LAST_BACKUP_AT = "last_backup_at"
         private const val KEY_SENDS_SINCE_BACKUP = "sends_since_backup"

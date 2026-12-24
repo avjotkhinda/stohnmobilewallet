@@ -121,7 +121,12 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
                 JSONArray().put(inputsArr).put(outputs).put(0).put(options).put(true),
                 walletName
             )
+        } catch (c: CancellationException) {
+            throw c
         } catch (t: Throwable) {
+            // A full disk or a failed wallet database write is not a coin-selection answer; keep
+            // it visible so the send screen reports storage instead of telling the user to add coins.
+            if (t.reportsStorageFailure()) throw t
             error("Selected coins ($selectedTotal satoshis) cannot cover amount ($amountSatoshis satoshis) plus fee: ${t.message.orEmpty()}")
         }
         val rawFee = result.optDouble("fee", Double.NaN)

@@ -77,6 +77,7 @@
 ./app/src/main/java/org/stohncoin/wallet/wallet/CoreWalletMigration.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/ReceiveAddressBook.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/Scrypt.kt
+./app/src/main/java/org/stohncoin/wallet/wallet/StorageFailureException.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/WalletBackupManager.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/WalletMigration.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/WalletRpc.kt
@@ -94,6 +95,7 @@
 ./app/src/test/java/org/stohncoin/wallet/core/AppUpdateTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/NodeControllerLockTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/NodeControllerNetworkTest.kt
+./app/src/test/java/org/stohncoin/wallet/core/NodeControllerStorageFailureTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/NodeDiagnosticsTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/NodeStartLockRecoveryTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/NodeStorageTest.kt
@@ -173,6 +175,7 @@
 ./app/src/test/java/org/stohncoin/wallet/wallet/CoreWalletMigrationImportTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/ReceiveAddressBookTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/ScryptTest.kt
+./app/src/test/java/org/stohncoin/wallet/wallet/StorageFailureTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/WalletBackupManagerContextTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/WalletBackupManagerTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/WalletBackupVerifierTest.kt

@@ -24,8 +24,30 @@ what was done in code and what still needs a device or a test to prove.
 - **NODE-02 — ENOSPC handling.** `NodeStorage.measure()` no longer aborts on an unreadable
   entry; mode changes stage chain directories before deleting them and abort the mode switch
   (preserving the chain and wallet) when a delete or the mode write fails; sync surfaces a
-  storage-full or database-write failure as an error state instead of retrying. Broader Core-side
-  ENOSPC behaviour still needs device validation.
+  storage-full or database-write failure as an error state instead of retrying. The same detection
+  covers wallet and send-path writes during sync: payment checks, receiving-address creation, fee
+  estimates, signing and broadcast, pending-send records, passkey changes and payment-notification
+  state report the failure without rewriting wallet data or saved records. Unit tests use fake RPC
+  failures and Robolectric preferences; they do not force real Core, SQLite or Android storage to
+  fail. **Still needs device validation:** S1–S11 in `docs/DEVICE_SECURITY_CHECKLIST.md`:
+  - S1: real chain size and free-space values, including an unreadable entry and the `0 B`
+    fallback when `StatFs` fails.
+  - S2/S3: disk full during sync and at node start or runtime install; capture the exact Core
+    error wording and confirm the app shows ERROR instead of staying SYNCING or retrying.
+  - S4/S5: wallet writes and the send path under full disk; confirm old passkey, saved addresses,
+    labels and pending records stay intact and no payment is hidden or duplicated.
+  - S6: payment check and notification state under full disk, plus a payment that arrives during
+    the first sync and appears once after READY.
+  - S7/S8: prune-mode switch under low space and startup cleanup of an interrupted reset.
+  - S9: settings and network writes under full disk.
+  - S10: backup export, verification, restore, upgrade and wallet import under full disk.
+  - S11: recovery after freeing space; the ERROR stays until stop/restart and sync resumes.
+  Review findings still open: storage detection is based on error text, and startup quotes only
+  the last 1,500 characters of Core output; sync only reports storage when a status or wallet RPC
+  fails, so a Core that keeps answering status while chain writes fail can stay in SYNCING;
+  `setAllowInboundPeers`, custom-peer setters and payment-notification settings ignore failed
+  preference commits, and `applyNetwork` leaves a running node stopped when its save fails;
+  prune mode-save and chain-delete failure paths are not forced on a device.
 
 ## Code-addressed in the previous pass
 
@@ -37,6 +59,8 @@ what was done in code and what still needs a device or a test to prove.
 
 ## Validation-only gaps (not code-addressable here)
 
+- **NODE-02** — ENOSPC and sync recovery on a physical device (S1–S11), including real Core
+  error wording, disk-full sync detection, unchecked settings writes and backup/import failures.
 - **NS-02** — Verify RPC isolation on a physical device (R1–R7).
 - **TX-01** — Real-node recovery scenarios N1–N12, including kill-around-broadcast timing.
 - **MIG-02** — Ordered, idempotent migrations on a real device.

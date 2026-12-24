@@ -96,6 +96,6 @@ class ReceiveAddressBook(
 }
 
 
-class ReceiveAddressWriteException : IllegalStateException(
-    "Could not save the receiving-address list; try again"
+class ReceiveAddressWriteException : StorageFailureException(
+    "Could not save the receiving-address list; storage may be full. Try again"
 )

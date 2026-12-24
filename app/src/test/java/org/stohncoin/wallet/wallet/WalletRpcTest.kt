@@ -452,6 +452,20 @@ class WalletRpcTest {
     }
 
     @Test
+    fun `estimateFee does not mask a storage failure as a coin selection error`() {
+        runtime.failure = org.stohncoin.wallet.runtime.CoreRpcException("database or disk is full")
+        runtime.objectReply = { JSONObject() }
+        runtime.calls.clear()
+
+        val thrown = runCatching {
+            runBlocking { WalletRpc(runtime).estimateFee(address, 100_000L, subtractFeeFromAmount = false) }
+        }.exceptionOrNull()
+
+        assertTrue("the storage error must stay visible", thrown is org.stohncoin.wallet.runtime.CoreRpcException)
+        assertTrue("the message must not tell the user to add coins", !thrown!!.message.orEmpty().contains("cannot cover amount"))
+    }
+
+    @Test
     fun `estimateFee surfaces a clear error when selected coins cannot cover amount plus fee`() {
         runtime.failure = IllegalStateException("Insufficient funds")
         runtime.objectReply = { JSONObject() }

@@ -3,7 +3,9 @@
 The audit recommends checks that a JVM unit test cannot prove: RPC isolation on a real device,
 lock-screen behaviour, and recovery of real payments and backups when the node or app is killed.
 This page is the plan for those checks and the results table. **None of these checks have been run
-on a physical device yet.** Until they pass, `SECURITY.md` keeps them as known gaps.
+on a physical device yet.** Until they pass, `SECURITY.md` keeps them as known gaps. This includes
+the storage-full (ENOSPC) and sync-recovery checks S1–S11: their JVM tests use fake RPC errors and
+Robolectric preferences, not real Core, SQLite or Android storage.
 
 The existing lock-screen and biometric plans are still the detailed reference for those areas:
 
@@ -129,10 +131,86 @@ broadcast.
 | N11 Restore labels/metadata |  |  |  |
 | N12 Temp file cleanup |  |  |  |
 
+## Part 4 — Storage-full (ENOSPC) and sync recovery
+
+These checks exercise real Core, SQLite, Android storage and the app together. The JVM tests
+cover detection and state rules with fake RPC failures and Robolectric preferences. They do not
+prove that Android returns the expected errors, that Core uses wording the app recognises, or
+that a database file stays valid after a failed write.
+
+### Review findings that still need device proof
+
+- **Detection uses error text.** The app matches storage words in exception messages. The exact
+  Core RPC and log wording for a full chain or wallet database on a real phone is unknown.
+  Startup quotes only the last 1,500 characters of this run's Core output, so an earlier storage
+  line may be cut off. S2 and S3 must record the exact Core output.
+- **Sync can stall without a failed status call.** The poll checks `getblockchaininfo` and wallet
+  or payment calls. If Core keeps answering status while its chain write fails, the app can stay
+  in SYNCING with no storage error. S2 tests this directly.
+- **Some preference writes do not check the commit result.** `setAllowInboundPeers` and the custom
+  peer setters ignore the result; so do the payment-notification and privacy toggles. A full disk
+  can make them report success while the old value stays. `applyNetwork` stops a running node
+  before saving the network and leaves it stopped if the save fails. S9 records the behaviour.
+- **Prune-mode failure paths are not forced.** `applyPruneMode` has messages for a failed chain
+  delete and a failed mode save, but deleting the chain frees space, so a full disk alone rarely
+  reaches the mode-save failure. S7 and S8 cover the successful switch and crash cleanup; record
+  the mode-save failure as `NOT RUN` unless it can be forced.
+- **Storage measurement is best effort.** `NodeStorage.measure()` stops at an unreadable entry and
+  returns a partial size. `freeBytes()` returns `0` when the device refuses to report free space,
+  so the screen shows `0 B`, not `Unknown`. S1 checks both on the phone.
+- **Payment checks run only when the node is READY.** A payment that arrives during the first sync
+  is seen after READY. The storage failure path for the payment check is unit-tested with a fake
+  RPC only. S6 checks both the full-disk error and the first-seen timing.
+- **Backup, restore and import under a full disk are untested on a device.** N12 covers temporary
+  file cleanup after handled failures; S10 adds real ENOSPC during backup export, restore and
+  wallet import.
+
+Use a spare phone or test device with no real funds. Filling the volume can make Android unstable;
+keep the adb shell open and remove the fill file as soon as the check ends. On a debug build, fill
+and free space inside app data with `run-as`:
+
+```bash
+# Fill the app data volume until ENOSPC
+adb shell "run-as org.stohncoin.wallet dd if=/dev/zero of=files/fill.bin bs=1M"
+# Free the space again
+adb shell run-as org.stohncoin.wallet rm -f files/fill.bin
+```
+
+| ID | Check | How to run | Pass condition |
+| --- | --- | --- | --- |
+| S1 | Storage screen reads real chain size and free space | Open Node Status with the node stopped. Compare **Chain data** and **Free space** with `adb shell run-as org.stohncoin.wallet du -sb files/fullmode/stohn-data` and `adb shell run-as org.stohncoin.wallet df -k files`. Add a 64 MiB file under `files/`, reopen the screen, then remove it. If possible, make one test directory unreadable. | Values match device tools within rounding. Free space drops and returns as the file changes. The screen opens without crashing if an entry is unreadable. Record any `0 B` free-space reading. |
+| S2 | Disk full during initial sync | Start the node and let it reach SYNCING with blocks growing. Fill the volume with the `dd` command. Watch Node Status for 30 seconds and capture Core output and logcat. Free space, stop and start the node. | The app leaves SYNCING and shows an ERROR that names storage or a failed database write, with no 20-try retry loop. After freeing space and restarting, sync resumes and the wallet and address list are unchanged. If the app stays SYNCING, record FAIL with the exact Core output. |
+| S3 | Disk full at node start and runtime install | Stop the node and fill the volume. Press **Start node**. Record the message and Core output in Diagnostics. Free space and start again. On a fresh install with no runtime, fill the volume before the first start and repeat. | The first start leaves STARTING and shows an error that explains the full disk or database write, not only a generic “RPC did not become ready” message. After freeing space, the node or installer succeeds and the wallet opens. |
+| S4 | Wallet writes and saved records under full disk | With the node READY and a test wallet backed up, fill the volume. Try to change the wallet passkey, create or regenerate a receiving address, and add an address-book label. Free space, force-stop, relaunch, and unlock with the old passkey. Repeat the actions after freeing space. | Every failed write reports a storage or database error. The wallet opens with the old passkey. The saved address list and labels stay exactly as before; no partial new address or lost old entry. After freeing space, the actions work. |
+| S5 | Send path under full disk | Use a small funded testnet wallet. On Send, reach the confirmation dialog, then fill the volume. Press **Send**. Check Transactions, the send screen, Node Status and Diagnostics. Repeat with the lost-reply setup from N3 if it can be produced. | The failure is reported as storage. No payment leaves without a matching record. A definite refusal leaves no pending block; an ambiguous broadcast keeps the pending record and blocks a second send. After freeing space, no automatic retry happens. |
+| S6 | Payment check and notification state under full disk | With a testnet wallet READY, fill the volume, send a small incoming payment from another wallet, and wait at least 30 seconds. Or restart the node while the volume is full to force the startup payment check. Also send a payment while the node is SYNCING and let it reach READY. | A failed payment-state write moves the node to ERROR with a storage message and does not save half the state. After freeing space and restarting, the payment is announced once and is not repeated on every poll. A payment received during sync is announced once after READY, not lost or replayed from old history. |
+| S7 | Prune mode switch with low free space | With the node running and some chain data, note the wallet file, config, cookie and free space. Switch from **Full chain** to **Pruned · 550 MiB** in Node Status. Inspect the node folder and let the node restart and resync. Switch back when space allows. | The chain directories are removed, wallet/config/cookie are intact, no `.reset-*` folders remain, the new mode is saved and shown, free space increases, and the node restarts and resyncs. If the switch fails, the message names the failure and the wallet is unchanged. Record a mode-save failure as `NOT RUN` if it cannot be forced. |
+| S8 | Interrupted prune reset cleanup | Stop the node or force-stop the app. On a debug build, rename `blocks` to `blocks.reset-1234` under `files/fullmode/stohn-data` and keep `chainstate` and `indexes`. Relaunch and start the node. Also try a real force-stop during a mode switch. | Startup removes both the staged `.reset-*` copy and the remaining chain folders, keeps the wallet, config and cookie, and starts Core with an empty chain. No `Unable to remove` error appears. |
+| S9 | Settings and network writes under full disk | With the node READY and the volume full, toggle Inbound peers, save or clear a custom peer, and switch network. Also change the payment notification and privacy switches if visible. Record each toast, then force-stop and relaunch to see which value was saved. | A failed write reports an error and keeps the old setting in effect; a running node stays running on the old network. Known review gaps: inbound-peer, custom-peer and notification switches ignore the commit result; a failed network save leaves a running node stopped. Record any silent success or stopped node as a finding. |
+| S10 | Backup, restore and wallet import under full disk | Prepare a backup and a destination first. Fill the volume, then try export, Test Backup, restore, upgrade an older backup and import a wallet `.dat`. Inspect `cache` and `files/fullmode/stohn-data` after each handled failure. Free space and retry each action. | Each failed action reports storage, leaves the live wallet and labels unchanged, and leaves no staging or plaintext file behind. After freeing space, a retry succeeds. If the system file picker cannot open while full, record that step `NOT RUN`. |
+| S11 | Recovery after a storage failure | Cause an S2–S6 error. Free space and wait 30 seconds without restarting. Press **Stop node**, then **Start node**. Check Node Status, Transactions, Send and the saved address list. | The ERROR stays until the node is stopped or restarted; the app does not silently retry. After restart the node returns to SYNCING or READY, sync resumes, the wallet opens, and an unresolved pending send still blocks a new send. |
+
+### Storage-full and sync results
+
+| Check | Device, Android, build | Result (PASS/FAIL/NOT RUN) | What you saw (message, Core output, files, free space) |
+| --- | --- | --- | --- |
+| S1 Storage screen values |  |  |  |
+| S2 Disk full during sync |  |  |  |
+| S3 Disk full at start/install |  |  |  |
+| S4 Wallet writes under full disk |  |  |  |
+| S5 Send path under full disk |  |  |  |
+| S6 Payment check under full disk |  |  |  |
+| S7 Prune switch under low space |  |  |  |
+| S8 Interrupted prune cleanup |  |  |  |
+| S9 Settings/network under full disk |  |  |  |
+| S10 Backup/restore/import under full disk |  |  |  |
+| S11 Recovery after freeing space |  |  |  |
+
 ## Release rule
 
-Run R1–R7, L1–L10 and N1–N12 on at least one arm64 physical device (and the second device for R3,
-R6 and R7). A FAIL in R1–R3 means stop: the RPC endpoint or P2P listener is exposed. A FAIL in N2,
-N3, N4, N7, N8 or N9 means stop: the wallet can lose or duplicate payment evidence. Any test that
+Run R1–R7, L1–L10, N1–N12 and S1–S11 on at least one arm64 physical device (and the second device
+for R3, R6 and R7). A FAIL in R1–R3 means stop: the RPC endpoint or P2P listener is exposed. A FAIL in N2,
+N3, N4, N7, N8 or N9 means stop: the wallet can lose or duplicate payment evidence. A FAIL in S4 or
+S5 means stop: a storage failure can change wallet data or hide a payment. Any test that
 could not be produced on the real chain (for example a reorg) stays `NOT RUN` until a controlled
 node or testnet run is recorded.

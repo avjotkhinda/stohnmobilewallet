@@ -5,6 +5,7 @@ import android.os.SystemClock
 import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
+import org.stohncoin.wallet.wallet.StorageFailureException
 import org.stohncoin.wallet.wallet.WalletRpc
 import kotlin.math.abs
 
@@ -269,8 +270,8 @@ class PendingSendStateCorruptException : IllegalStateException(
  * record that proves it may have happened, and recovery must not report success when the clear
  * did not persist.
  */
-class PendingSendWriteException : IllegalStateException(
-    "Could not save the record of pending payments; try again"
+class PendingSendWriteException : StorageFailureException(
+    "Could not save the record of pending payments; storage may be full. Try again"
 )
 
 object PendingSendReconciler {
