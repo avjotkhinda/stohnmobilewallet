@@ -22,8 +22,10 @@ what was done in code and what still needs a device or a test to prove.
   `StohnWalletScreen` shows an upgrade prompt after unlock when `hasLegacyPin()` is true; the
   old PIN keeps working, so there is no lockout risk.
 - **NODE-02 — ENOSPC handling.** `NodeStorage.measure()` no longer aborts on an unreadable
-  entry, and mode changes already stage chain directories before deleting them. Broader
-  ENOSPC handling in sync and database writes is Core's domain and needs device validation.
+  entry; mode changes stage chain directories before deleting them and abort the mode switch
+  (preserving the chain and wallet) when a delete or the mode write fails; sync surfaces a
+  storage-full or database-write failure as an error state instead of retrying. Broader Core-side
+  ENOSPC behaviour still needs device validation.
 
 ## Code-addressed in the previous pass
 
@@ -39,7 +41,6 @@ what was done in code and what still needs a device or a test to prove.
 - **TX-01** — Real-node recovery scenarios N1–N12, including kill-around-broadcast timing.
 - **MIG-02** — Ordered, idempotent migrations on a real device.
 - **ADDR-02** — Address-book corruption and migration on a real device.
-- **NODE-01** — Storage accounting is a pre-check only; ENOSPC must be handled throughout sync.
 - **APP-01, APP-02** — App-lock and biometric behaviour on physical hardware (L1–L10, B1–B9).
 - **REL-01, REL-02** — Release provenance and reproducible-build verification on real runners.
 

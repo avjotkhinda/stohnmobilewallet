@@ -393,6 +393,16 @@ class NodeController private constructor(context: Context) : SendGateway {
             } catch (t: Throwable) {
                 Log.e("NodeController", "status RPC failed (attempt $failures)", t)
                 logDiagnostic("poll", "status RPC failed (attempt $failures)", t)
+                // A full disk or a failed database write is not a transient RPC hiccup: retrying
+                // twenty times only delays the report and risks further damage. Surface it now.
+                if (isStorageFailure(t)) {
+                    runningSinceMillis = null
+                    _state.value = State(
+                        status = Status.ERROR,
+                        message = t.message ?: "Storage is full; free space and restart the node"
+                    )
+                    throw t
+                }
                 failures++
                 if (failures >= 20) throw t
                 delay(1000)
@@ -1125,7 +1135,10 @@ class NodeController private constructor(context: Context) : SendGateway {
         if (network == activeNetwork) return@withContext
         val wasRunning = _state.value.isRunning || _state.value.status == Status.STOPPING
         if (wasRunning) stopCoreInPlace("Switching network…")
-        prefs.edit(commit = true) { putString(KEY_NETWORK, network.name) }
+        val networkEditor = prefs.edit().putString(KEY_NETWORK, network.name)
+        if (!networkEditor.commit()) {
+            throw IllegalStateException("Could not save the network; try again")
+        }
         activeNetwork = network
         cachedPinnedPeers = null
         // Each network has its own wallet namespace; do not carry a mainnet wallet name onto testnet.
@@ -1208,7 +1221,14 @@ class NodeController private constructor(context: Context) : SendGateway {
             if (wasRunning) start()
             throw failure
         }
-        prefs.edit { putString(KEY_PRUNE_MODE, mode.name) }
+        // Persist the new mode only after the chain was cleared: a failed write must not leave a
+        // mode recorded against a chain that still exists. Commit synchronously so a failure is
+        // reported instead of being lost.
+        val modeEditor = prefs.edit().putString(KEY_PRUNE_MODE, mode.name)
+        if (!modeEditor.commit()) {
+            if (wasRunning) start()
+            throw IllegalStateException("Could not save the storage mode; try again")
+        }
         if (wasRunning) start()
         freed
     }
@@ -1253,6 +1273,29 @@ class NodeController private constructor(context: Context) : SendGateway {
     }
 
     companion object {
+        /** True when [t] (or a cause of it) reports a full disk or a failed database write. */
+        fun isStorageFailure(t: Throwable): Boolean {
+            var current: Throwable? = t
+            while (current != null) {
+                val message = current.message?.lowercase().orEmpty()
+                if (message.contains("no space left") ||
+                    message.contains("enospc") ||
+                    message.contains("disk full") ||
+                    message.contains("storage full") ||
+                    (message.contains("database") && message.contains("write"))
+                ) {
+                    return true
+                }
+                if (current is java.io.IOException &&
+                    (message.contains("space") || message.contains("disk") || message.contains("storage"))
+                ) {
+                    return true
+                }
+                current = current.cause
+            }
+            return false
+        }
+
         private const val KEY_LAST_BACKUP_AT = "last_backup_at"
         private const val KEY_SENDS_SINCE_BACKUP = "sends_since_backup"
         private const val KEY_CREATED_HEIGHT = "created_height:"

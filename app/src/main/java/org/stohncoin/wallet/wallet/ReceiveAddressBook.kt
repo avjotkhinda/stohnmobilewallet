@@ -59,7 +59,8 @@ class ReceiveAddressBook(
     }
 
     private fun write(records: List<ReceiveAddressRecord>) {
-        prefs.edit(commit = true) { putString(key, encode(records)) }
+        val editor = prefs.edit().putString(key, encode(records))
+        if (!editor.commit()) throw ReceiveAddressWriteException()
     }
 
     companion object {
@@ -93,3 +94,8 @@ class ReceiveAddressBook(
         }
     }
 }
+
+
+class ReceiveAddressWriteException : IllegalStateException(
+    "Could not save the receiving-address list; try again"
+)
