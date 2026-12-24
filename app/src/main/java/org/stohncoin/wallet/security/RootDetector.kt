@@ -42,14 +42,31 @@ object RootDetector {
         }.getOrDefault(false)
     }): Boolean = run()
 
-    fun isRooted(context: Context): Boolean {
-        if (isTestKeys(Build.TAGS)) return true
-        if (hasSuBinary()) return true
-        if (hasRootFiles()) return true
-        val pm = context.packageManager
-        if (hasRootPackage { pkg ->
-                runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess
-            }) return true
+    /** Public entry point used by the app; callers cannot bypass detection. */
+    fun isRooted(context: Context): Boolean =
+        isRootedImpl(Build.TAGS, { path -> File(path).exists() }) { pkg ->
+            runCatching { context.packageManager.getPackageInfo(pkg, 0) }.isSuccess
+        }
+
+    /** Internal seam for tests; not part of the public API. */
+    internal fun isRootedForTest(
+        context: Context,
+        tags: String? = Build.TAGS,
+        fileExists: (String) -> Boolean = { path -> File(path).exists() },
+        packageInstalled: (String) -> Boolean = { pkg ->
+            runCatching { context.packageManager.getPackageInfo(pkg, 0) }.isSuccess
+        }
+    ): Boolean = isRootedImpl(tags, fileExists, packageInstalled)
+
+    private fun isRootedImpl(
+        tags: String?,
+        fileExists: (String) -> Boolean,
+        packageInstalled: (String) -> Boolean
+    ): Boolean {
+        if (isTestKeys(tags)) return true
+        if (hasSuBinary(fileExists)) return true
+        if (hasRootFiles(fileExists)) return true
+        if (hasRootPackage(packageInstalled)) return true
         return false
     }
 }
