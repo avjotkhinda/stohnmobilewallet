@@ -37,7 +37,6 @@ import org.stohncoin.wallet.runtime.RuntimeTemp
 import org.stohncoin.wallet.runtime.SignedRuntimeManifest
 import org.stohncoin.wallet.security.AppAuthManager
 import org.stohncoin.wallet.security.LockGate
-import org.stohncoin.wallet.security.RootDetector
 import org.stohncoin.wallet.ui.LockScreen
 import org.stohncoin.wallet.ui.StohnWalletScreen
 import org.stohncoin.wallet.ui.toast
@@ -55,25 +54,6 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (RootDetector.isRooted(this)) {
-            setContent {
-                MaterialTheme(colorScheme = DarkScheme) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Text("This wallet is not available on rooted devices.")
-                        }
-                    }
-                }
-            }
-            Handler(Looper.getMainLooper()).postDelayed({ finish() }, 3000L)
-            return
-        }
         installCrashHandler(applicationContext)
         // Run ordered update steps before the node or any screen reads stored state. App updates
         // keep the data directory, so wallet and coins are untouched; this only brings app-managed
@@ -123,8 +103,8 @@ class MainActivity : FragmentActivity() {
         locked = AppAuthManager.isAppLockEnabled(this)
         setContent {
             MaterialTheme(colorScheme = DarkScheme) {
-                CompositionLocalProvider(LocalContentColor provides DarkText) {
-                    if (locked) {
+                            CompositionLocalProvider(LocalContentColor provides DarkText) {
+                if (locked) {
                     LockScreen(onUnlocked = { locked = false })
                 } else {
                     StohnWalletScreen(
