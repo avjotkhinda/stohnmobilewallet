@@ -273,6 +273,7 @@ wallet passkey and the app-lock PIN.
 The controls above describe what the source does, not what has been proven. The open items are:
 
 - No independent security review, and no on-device validation of the runtime, backup or app lock.
+- Play Integrity verifier design is documented in `docs/PLAY_INTEGRITY_VERIFIER.md`; it is not implemented or deployed, and client-side attestation remains deferred.
 - App lock uses five free attempts then exponential backoff from thirty seconds capped at
   fifteen minutes. `docs/APP_LOCK_DEVICE_MATRIX.md` is the plan for raising those values once the
   on-device matrix has run; they are pinned by `PinThrottle` tests.
