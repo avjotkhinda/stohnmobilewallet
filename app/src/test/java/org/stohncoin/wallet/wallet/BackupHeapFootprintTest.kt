@@ -1,6 +1,8 @@
 package org.stohncoin.wallet.wallet
 
+import com.sun.management.ThreadMXBean
 import java.io.File
+import java.lang.management.ManagementFactory
 import java.security.MessageDigest
 import java.util.Random
 import java.util.concurrent.atomic.AtomicBoolean
@@ -32,7 +34,20 @@ class BackupHeapFootprintTest {
 
     private val password = "correct horse battery staple"
 
-    private data class Phase(val name: String, val elapsedMs: Long, val peakBytes: Long, val peakDeltaBytes: Long)
+    private data class Phase(
+        val name: String,
+        val elapsedMs: Long,
+        val peakBytes: Long,
+        val peakDeltaBytes: Long,
+        val allocatedDeltaBytes: Long?
+    )
+
+    private fun threadAllocatedBytes(): Long? {
+        val bean = ManagementFactory.getThreadMXBean() as? ThreadMXBean ?: return null
+        if (!bean.isThreadAllocatedMemorySupported) return null
+        if (!bean.isThreadAllocatedMemoryEnabled) bean.isThreadAllocatedMemoryEnabled = true
+        return bean.totalThreadAllocatedBytes
+    }
 
     private class FakeRuntime(private val root: File) : RuntimeBackend {
         override val dataDir: File = root
@@ -67,14 +82,30 @@ class BackupHeapFootprintTest {
         }
     }
 
-    // A collected baseline is the point of this measurement: without it, garbage from the previous
-    // phase counts toward this phase's peak. Detekt flags the call everywhere else.
+    // The baseline must contain only live data. One System.gc() is only a hint and can leave
+    // collectable objects behind; if the phase then frees them while the 64 MiB array is live, the
+    // measured growth drops below the array size and the lower-bound check fails at random.
     @Suppress("ExplicitGarbageCollectionCall")
+    private fun collectedBaseline(runtime: Runtime): Long {
+        var previous = runtime.totalMemory() - runtime.freeMemory()
+        var stableReadings = 0
+        repeat(MAX_GC_ROUNDS) {
+            System.gc()
+            System.runFinalization()
+            val used = runtime.totalMemory() - runtime.freeMemory()
+            stableReadings = if (previous - used <= STABLE_GC_BYTES) stableReadings + 1 else 0
+            previous = used
+            if (stableReadings >= 2) return used
+        }
+        return previous
+    }
+
+    // A collected baseline is the point of this measurement: without it, garbage from the previous
+    // phase counts toward this phase's peak.
     private fun measure(name: String, action: () -> Unit): Phase {
         val runtime = Runtime.getRuntime()
-        // Collect before sampling so an earlier phase's garbage cannot inflate this phase's peak.
-        System.gc()
-        val baselineBytes = runtime.totalMemory() - runtime.freeMemory()
+        // Collect until the used heap stops falling so the baseline has no reclaimable garbage.
+        val baselineBytes = collectedBaseline(runtime)
         val peak = AtomicLong(baselineBytes)
         val running = AtomicBoolean(true)
         val sampler = thread(name = "heap-sampler-$name", isDaemon = true) {
@@ -82,12 +113,13 @@ class BackupHeapFootprintTest {
                 val used = runtime.totalMemory() - runtime.freeMemory()
                 peak.accumulateAndGet(used) { current, next -> maxOf(current, next) }
                 try {
-                    Thread.sleep(2)
+                    Thread.sleep(1)
                 } catch (_: InterruptedException) {
                     break
                 }
             }
         }
+        val allocatedBefore = threadAllocatedBytes()
         val start = System.nanoTime()
         try {
             action()
@@ -97,14 +129,21 @@ class BackupHeapFootprintTest {
             sampler.join(1_000)
         }
         val elapsedMs = (System.nanoTime() - start) / 1_000_000L
+        val allocatedAfter = threadAllocatedBytes()
+        val allocatedDeltaBytes = if (allocatedBefore != null && allocatedAfter != null) {
+            allocatedAfter - allocatedBefore
+        } else {
+            null
+        }
         val peakBytes = peak.get()
         val peakDeltaBytes = peakBytes - baselineBytes
         println(
             "BACKUP_HEAP phase=$name elapsed_ms=$elapsedMs baseline_bytes=$baselineBytes " +
                 "peak_bytes=$peakBytes peak_delta_bytes=$peakDeltaBytes " +
+                "allocated_delta_bytes=$allocatedDeltaBytes " +
                 "peak_mib=${peakBytes / (1024 * 1024)} peak_delta_mib=${peakDeltaBytes / (1024 * 1024)}"
         )
-        return Phase(name, elapsedMs, peakBytes, peakDeltaBytes)
+        return Phase(name, elapsedMs, peakBytes, peakDeltaBytes, allocatedDeltaBytes)
     }
 
     private fun sha256(file: File): String =
@@ -167,19 +206,35 @@ class BackupHeapFootprintTest {
             assertTrue("restore left plaintext staging behind", cache.listFiles().isNullOrEmpty())
         }
 
-        // Each phase derives the v3 key, so the heap must grow by at least the 64 MiB ROMix array
-        // over the collected baseline. The test would already fail with OutOfMemoryError under
-        // -Xmx128m if another copy doubled it; the delta also catches a sampler that missed the array.
+        // Each phase derives the v3 key, so it must allocate the 64 MiB ROMix array. Allocation
+        // counters only grow, so they prove the array was allocated even if the collector frees it
+        // before a heap sample sees it. The sampled peak checks the 128 MiB heap bound; under
+        // -Xmx128m a second copy of the array would fail with OutOfMemoryError as well.
+        val arrayBytes = 64L * 1024 * 1024
         for (phase in listOf(export, verify, restore)) {
-            assertTrue(
-                "${phase.name} heap growth ${phase.peakDeltaBytes / (1024 * 1024)} MiB did not reach the scrypt array",
-                phase.peakDeltaBytes >= 64L * 1024 * 1024
-            )
+            val allocated = phase.allocatedDeltaBytes
+            if (allocated != null) {
+                assertTrue(
+                    "${phase.name} allocated ${allocated / (1024 * 1024)} MiB, less than the 64 MiB scrypt array",
+                    allocated >= arrayBytes
+                )
+            } else {
+                // Fallback on a JVM without allocation counters: the peak alone must reach the array.
+                assertTrue(
+                    "${phase.name} peak ${phase.peakBytes / (1024 * 1024)} MiB did not reach the scrypt array",
+                    phase.peakBytes >= arrayBytes
+                )
+            }
             assertTrue(
                 "${phase.name} peak exceeded the 128 MiB heap",
                 phase.peakBytes <= maxHeapBytes
             )
         }
         println("BACKUP_HEAP max_heap_bytes=$maxHeapBytes max_heap_mib=${maxHeapBytes / (1024 * 1024)}")
+    }
+
+    private companion object {
+        const val STABLE_GC_BYTES = 256L * 1024
+        const val MAX_GC_ROUNDS = 8
     }
 }

@@ -235,9 +235,9 @@ copies the chosen file into app cache for verification and removes it afterwards
 - A v3 stream reuses one plaintext buffer and one ciphertext buffer for the whole export or
   restore, and `Scrypt` reuses its working buffers, so the 64 MiB ROMix array is the only large
   allocation in the round trip. `BackupHeapFootprintTest` runs export, Test Backup verification
-  and restore in a 128 MiB JVM: on 2026-12-23 (JDK 17) the sampled peak heap was 80 MiB for every
-  phase, with export 981 ms, verification 683 ms and restore 739 ms. This is a JVM baseline, not
-  a low-memory phone measurement.
+  and restore in a fixed 128 MiB SerialGC JVM: on 2026-12-24 (JDK 17) the sampled peak heap was
+  83 to 90 MiB across the three phases, with most phases taking about 1 s. This is a JVM baseline,
+  not a low-memory phone measurement.
 - Writes are atomic: the container is built beside the destination and moved into place, so an
   interrupted backup cannot replace a good one with a partial file.
 - `scripts/verify-restore-path.sh` runs in CI and fails if the restore path stops matching the
@@ -274,7 +274,7 @@ The controls above describe what the source does, not what has been proven. The 
 - App lock uses five free attempts then exponential backoff from thirty seconds capped at
   fifteen minutes. `docs/APP_LOCK_DEVICE_MATRIX.md` is the plan for raising those values once the
   on-device matrix has run; they are pinned by `PinThrottle` tests.
-- Backup scrypt uses N=2^16 (64 MiB) in v3, and a v2 container keeps its 32 MiB cost until it is migrated. The 64 MiB derivation is the largest allocation the app makes. A constrained 128 MiB JVM test   (`BackupHeapFootprintTest`, run by `:app:backupHeapFootprintTest`) measured an 80 MiB peak and under 1 s per v3 export, verification and restore phase on the build host; the cost on a low-memory phone has not been measured, because no device is available here.
+- Backup scrypt uses N=2^16 (64 MiB) in v3, and a v2 container keeps its 32 MiB cost until it is migrated. The 64 MiB derivation is the largest allocation the app makes. A constrained fixed 128 MiB SerialGC JVM test   (`BackupHeapFootprintTest`, run by `:app:backupHeapFootprintTest`) measured an 83 to 90 MiB peak and about 1 s per v3 export, verification and restore phase on the build host; the cost on a low-memory phone has not been measured, because no device is available here.
 - Compose instrumented tests (`:app:connectedDebugAndroidTest`) ran on an API 30 x86_64
   emulator: lock-screen unlock, wrong PIN, sixth-failure block, the unencrypted-wallet dialog and
   the send flow against a fake RPC. They have not run on a physical device. Unlock with Keystore,

@@ -245,6 +245,15 @@ val backupHeapFootprintTest = tasks.register<Test>("backupHeapFootprintTest") {
     group = "verification"
     description = "Runs v3 backup export, verification and restore in a 128 MiB JVM and records peak heap and time."
     maxHeapSize = "128m"
+    // A fixed 128 MiB SerialGC heap keeps the 64 MiB allocation deterministic: G1 can fail a
+    // humongous allocation at random when its regions are fragmented under this heap size.
+    minHeapSize = "128m"
+    // A small young generation collects short-lived garbage often, so the sampled peak is close
+    // to the live baseline plus the 64 MiB array; the rest of the heap is tenured space for it.
+    jvmArgs("-XX:+UseSerialGC", "-XX:NewSize=12m", "-XX:MaxNewSize=12m")
+    // Clear soft references on every explicit collection so the measured baseline holds only live
+    // data and the heap readings do not vary with when the JVM decides to clear them.
+    jvmArgs("-XX:SoftRefLRUPolicyMSPerMB=0")
     filter { includeTestsMatching("org.stohncoin.wallet.wallet.BackupHeapFootprintTest") }
     testLogging {
         events("passed", "failed", "skipped")
