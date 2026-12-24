@@ -1390,7 +1390,12 @@ class NodeController private constructor(context: Context) : SendGateway {
     suspend fun chainUsage(): NodeStorage.Usage = withContext(Dispatchers.IO) { NodeStorage.measure(dataDir) }
 
     /** Free space on the volume the node writes to, or zero when the device will not say. */
-    fun freeBytes(): Long = runCatching { StatFs(appContext.filesDir.absolutePath).availableBytes }.getOrDefault(0L)
+    fun freeBytes(): Long = runCatching {
+        StatFs(appContext.filesDir.absolutePath).availableBytes
+    }.getOrElse { t ->
+        Log.w("NodeController", "StatFs failed; reporting 0 free bytes", t)
+        0L
+    }
 
     /**
      * Switches prune mode by clearing the chain database, which is the only way Core accepts a

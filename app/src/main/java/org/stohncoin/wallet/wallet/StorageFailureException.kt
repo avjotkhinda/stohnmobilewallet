@@ -26,7 +26,12 @@ fun Throwable.reportsStorageFailure(): Boolean {
         val message = current.message?.lowercase(Locale.ROOT).orEmpty()
         if (isStorageMessage(message)) return true
         if (current is java.io.IOException &&
-            (message.contains("space") ||
+            (current.javaClass.simpleName.contains("Errno", ignoreCase = true) ||
+                message.contains("errno 28") ||
+                message.contains("errno=28") ||
+                message.contains("errno 122") ||
+                message.contains("errno=122") ||
+                message.contains("space") ||
                 message.contains("disk") ||
                 message.contains("storage") ||
                 message.contains("quota"))

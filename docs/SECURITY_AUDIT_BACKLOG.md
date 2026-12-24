@@ -61,12 +61,13 @@ what was done in code and what still needs a device or a test to prove.
   Settings writes for inbound peers, custom peers, payment notifications and network switches
   check the commit result, report a failure, keep the old setting and leave a running node on its
   old network; those failure paths are tested with a failing preference store, not real storage.
-  Review findings still open: storage detection is based on error text, and startup quotes only
-  the last 1,500 characters of Core output; sync only reports storage when a status or wallet RPC
-  fails, so a Core that keeps answering status while chain writes fail can stay in SYNCING;
-  prune mode-save and chain-delete failure paths are covered by JVM tests (NodeControllerPruneModeTest)
-  and a debug hook (NodeController.forceStorageFailureForDebug) can force the ERROR state for S11
-  and the status-while-chain-writes-fail scenario on a device.
+  Review findings addressed in code: storage detection now also recognises ErrnoException and
+  ENOSPC/EDQUOT errno values in addition to message text; freeBytes() logs the failure instead of
+  silently returning 0; the remaining items are device-only limits (startup output is quoted as the
+  last 1,500 characters; sync reports storage when a status or wallet RPC fails or when a recorded
+  failure exists, and forceStorageFailureForDebug covers a Core that keeps answering status while
+  chain writes fail; prune mode-save and chain-delete failure paths are covered by JVM tests in
+  NodeControllerPruneModeTest and NodeControllerDebugHookTest).
 
 ## Code-addressed in the previous pass
 
