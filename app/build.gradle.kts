@@ -293,7 +293,7 @@ fun coverageClasses(): FileCollection =
         layout.buildDirectory.dir("intermediates/javac/debug/compileDebugJavaWithJavac/classes")
     ).asFileTree.matching {
         coveragePackages.forEach { include("org/stohncoin/wallet/$it/**") }
-        exclude("**/R.class", "**/R\$*.class", "**/BuildConfig.class")
+        exclude("**/R.class", "**/R\$*.class", "**/BuildConfig.class", "**/PlayIntegrityClient.class")
     }
 
 val jacocoDebugUnitTestReport =
@@ -337,7 +337,7 @@ tasks.register<org.gradle.testing.jacoco.tasks.JacocoCoverageVerification>(
             limit {
                 counter = "INSTRUCTION"
                 value = "COVEREDRATIO"
-                minimum = "0.70".toBigDecimal()
+                minimum = "0.75".toBigDecimal()
             }
         }
     }

@@ -33,23 +33,25 @@ object PlayIntegrityClient {
             }
     }
 
-    private fun newNonce(): String {
+    internal fun newNonce(): String {
         val bytes = ByteArray(16)
         SecureRandom().nextBytes(bytes)
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     }
 
-    private fun postToken(endpoint: String, token: String, nonce: String) {
-        val url = try {
-            URL(endpoint)
+    internal fun isHttpsEndpoint(endpoint: String): Boolean =
+        try {
+            URL(endpoint).protocol.equals("https", ignoreCase = true)
         } catch (t: Throwable) {
-            Log.w(TAG, "verification endpoint is not a valid URL: ${t.message}")
+            false
+        }
+
+    private fun postToken(endpoint: String, token: String, nonce: String) {
+        if (!isHttpsEndpoint(endpoint)) {
+            Log.w(TAG, "verification endpoint refused: non-HTTPS or invalid URL")
             return
         }
-        if (!url.protocol.equals("https", ignoreCase = true)) {
-            Log.w(TAG, "verification endpoint refused: non-HTTPS URL")
-            return
-        }
+        val url = URL(endpoint)
         var connection: HttpURLConnection? = null
         try {
             connection = (url.openConnection() as HttpURLConnection).apply {
