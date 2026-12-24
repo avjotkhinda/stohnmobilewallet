@@ -7,6 +7,7 @@ import com.google.android.play.core.integrity.IntegrityTokenRequest
 import org.stohncoin.wallet.BuildConfig
 import java.net.HttpURLConnection
 import java.net.URL
+import org.json.JSONObject
 import java.security.SecureRandom
 import java.util.Base64
 
@@ -39,16 +40,29 @@ object PlayIntegrityClient {
     }
 
     private fun postToken(endpoint: String, token: String, nonce: String) {
+        val url = try {
+            URL(endpoint)
+        } catch (t: Throwable) {
+            Log.w(TAG, "verification endpoint is not a valid URL: ${t.message}")
+            return
+        }
+        if (!url.protocol.equals("https", ignoreCase = true)) {
+            Log.w(TAG, "verification endpoint refused: non-HTTPS URL")
+            return
+        }
         var connection: HttpURLConnection? = null
         try {
-            connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doOutput = true
                 connectTimeout = 10_000
                 readTimeout = 10_000
                 setRequestProperty("Content-Type", "application/json")
             }
-            val body = """{"integrityToken":"$token","nonce":"$nonce"}"""
+            val body = JSONObject()
+                .put("integrityToken", token)
+                .put("nonce", nonce)
+                .toString()
             connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             Log.d(TAG, "verification endpoint responded ${connection.responseCode}")
         } catch (t: Throwable) {

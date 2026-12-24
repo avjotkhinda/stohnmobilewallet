@@ -117,6 +117,8 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   one, and a successful passkey change locks the wallet so the old unlocked session cannot spend.
   The backup password is never stored by the app in any form.
 
+- The app does not perform local rooted-device detection or block on it. It relies on Android Keystore-backed keys and biometric authentication to protect secrets.
+
 ## Passkeys and passwords in memory
 
 The wallet passkey and the backup password cross the app as a caller-owned `CharArray` and are
@@ -183,7 +185,7 @@ home to. The supported responses are local:
   one attempt per fifteen minutes, about 96 guesses a day. A six-digit PIN has 1,000,000 values, so
   that rate needs about 14 years to find it on average and about 29 years at worst. The verifier
   itself lives in `EncryptedSharedPreferences` under an Android
-  Keystore key, so copying the preference file off a non-rooted device yields nothing usable.
+  Keystore key, so copying the preference file off a device yields nothing usable.
   Re-importing the backup from a fresh install is the recovery path; consider the device's own
   remote-wipe facility for the hardware. A new PIN must be exactly six digits, but that rule
   applies when a PIN is set, not when it is checked: a four-digit PIN set by an earlier release
