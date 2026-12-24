@@ -43,6 +43,13 @@ private fun isStorageMessage(message: String): Boolean {
     if (message.contains("no space left") ||
         message.contains("not enough space") ||
         message.contains("out of space") ||
+        message.contains("out of disk space") ||
+        message.contains("insufficient space") ||
+        message.contains("file system full") ||
+        message.contains("storage quota") ||
+        message.contains("disk quota exceeded") ||
+        message.contains("i/o error") ||
+        message.contains("input/output error") ||
         message.contains("enospc") ||
         message.contains("disk full") ||
         message.contains("disk is full") ||
