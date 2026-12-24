@@ -250,10 +250,11 @@ that a database file stays valid after a failed write.
 - **Sync can stall without a failed status call.** The poll checks `getblockchaininfo` and wallet
   or payment calls. If Core keeps answering status while its chain write fails, the app can stay
   in SYNCING with no storage error. S2 tests this directly.
-- **Some preference writes do not check the commit result.** `setAllowInboundPeers` and the custom
-  peer setters ignore the result; so do the payment-notification and privacy toggles. A full disk
-  can make them report success while the old value stays. `applyNetwork` stops a running node
-  before saving the network and leaves it stopped if the save fails. S9 records the behaviour.
+- **Preference writes now check the commit result (code-addressed).** `setAllowInboundPeers`, the
+  custom peer setters, the payment-notification and privacy toggles, and `applyNetwork` now
+  verify the commit, report a failure, keep the old value and (for network) leave a running node on
+  the old network. JVM tests use a failing preference store. S9 only proves the behaviour on real
+  storage.
 - **Prune-mode failure paths are not forced.** `applyPruneMode` has messages for a failed chain
   delete and a failed mode save, but deleting the chain frees space, so a full disk alone rarely
   reaches the mode-save failure. S7 and S8 cover the successful switch and crash cleanup; record
