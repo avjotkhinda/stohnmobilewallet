@@ -257,12 +257,3 @@
 ./tools/verify-script-modes.sh
 ./tools/verify-transient-regex.sh
 ./tools/verify-workflow-crlf.sh
-./verifier/.env.example
-./verifier/.gitignore
-./verifier/README.md
-./verifier/package-lock.json
-./verifier/package.json
-./verifier/src/googleClient.js
-./verifier/src/server.js
-./verifier/src/verify.js
-./verifier/tests/verify.test.js
