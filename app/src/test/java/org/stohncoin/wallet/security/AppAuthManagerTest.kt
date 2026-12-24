@@ -273,6 +273,59 @@ class AppAuthManagerTest {
     }
 
     @Test
+    fun `a short PIN unlock flags the PIN for upgrade`() {
+        store.edit()
+            .putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.hash("1234".toCharArray()))
+            .putBoolean(AppAuthManager.KEY_APP_LOCK_ENABLED, true)
+            .commit()
+
+        assertEquals(AppAuthManager.PinVerdict.Success, AppAuthManager.submitPin(store, "1234", NOW))
+        assertTrue("a legacy short PIN must prompt for an upgrade", AppAuthManager.hasLegacyPin(store))
+    }
+
+    @Test
+    fun `a six-digit PIN unlock does not flag the PIN for upgrade`() {
+        AppAuthManager.setPin(store, "123456")
+
+        assertEquals(AppAuthManager.PinVerdict.Success, AppAuthManager.submitPin(store, "123456", NOW))
+        assertFalse(AppAuthManager.hasLegacyPin(store))
+    }
+
+    @Test
+    fun `setting a six-digit PIN clears the legacy flag`() {
+        store.edit()
+            .putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.hash("1234".toCharArray()))
+            .putBoolean(AppAuthManager.KEY_APP_LOCK_ENABLED, true)
+            .commit()
+        AppAuthManager.submitPin(store, "1234", NOW)
+        assertTrue(AppAuthManager.hasLegacyPin(store))
+
+        AppAuthManager.setPin(store, "123456")
+
+        assertFalse("the upgrade flag must clear after the new PIN is saved", AppAuthManager.hasLegacyPin(store))
+    }
+
+    @Test
+    fun `clearing the PIN clears the legacy flag`() {
+        store.edit()
+            .putBoolean(AppAuthManager.KEY_LEGACY_PIN, true)
+            .putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.hash("1234".toCharArray()))
+            .commit()
+
+        AppAuthManager.clearPin(store)
+
+        assertFalse(AppAuthManager.hasLegacyPin(store))
+        assertFalse(store.getBoolean(AppAuthManager.KEY_LEGACY_PIN, false))
+    }
+
+    @Test
+    fun `a legacy flag without a PIN does not prompt`() {
+        store.edit().putBoolean(AppAuthManager.KEY_LEGACY_PIN, true).commit()
+
+        assertFalse(AppAuthManager.hasLegacyPin(store))
+    }
+
+    @Test
     fun `the re-lock grace defaults, is stored, and is clamped at both ends`() {
         assertEquals(AppAuthManager.DEFAULT_LOCK_GRACE_MILLIS, AppAuthManager.lockGraceMillis(store))
 
@@ -303,6 +356,7 @@ class AppAuthManagerTest {
         assertEquals("unlock_blocked_until", AppAuthManager.KEY_BLOCKED_UNTIL)
         assertEquals("unlock_elapsed_stale", AppAuthManager.KEY_ELAPSED_STALE)
         assertEquals("lock_grace_millis", AppAuthManager.KEY_LOCK_GRACE)
+        assertEquals("legacy_pin_in_use", AppAuthManager.KEY_LEGACY_PIN)
     }
 
 
