@@ -57,7 +57,7 @@ class NodeController private constructor(context: Context) : SendGateway {
     // Held across the whole send: the pending check, the record, the broadcast and the settlement.
     // Without it two callers can both see an empty pending list and both broadcast a payment.
     private val sendMutex = Mutex()
-    private val prefs = appContext.getSharedPreferences("stohn_wallet", Context.MODE_PRIVATE)
+    @Volatile private var prefs = appContext.getSharedPreferences("stohn_wallet", Context.MODE_PRIVATE)
     private val pendingSendStore = PendingSendStore(prefs)
     private val dataDir = RuntimeBackend.dataDirectory(appContext)
     private val _state = MutableStateFlow(State())
@@ -560,8 +560,21 @@ class NodeController private constructor(context: Context) : SendGateway {
         _state.value = State(status = Status.ERROR, message = failure.message.orEmpty())
     }
 
+    /**
+     * Debug hook: force the node into the storage-failure ERROR state even when Core keeps
+     * answering status RPCs, so device validation can exercise the S11 recovery path and the
+     * "status succeeds while chain writes fail" gap without a full disk. Debug builds only.
+     */
+    internal fun forceStorageFailureForDebug(message: String = "Debug: forced storage failure") {
+        recordStorageFailure(StorageFailureException(message))
+    }
+
     private fun failOnRecordedStorageFailure() {
         storageFailure?.let { throw it }
+    }
+
+    private fun requirePrefsCommit(saved: Boolean, action: String) {
+        if (!saved) throw StorageFailureException("$action; storage may be full. Try again")
     }
 
     private fun reportStorageOrThrow(t: Throwable, action: String) {
@@ -1207,7 +1220,10 @@ class NodeController private constructor(context: Context) : SendGateway {
 
     /** Saves the inbound peer setting and restarts a running node so it takes effect. */
     suspend fun setAllowInboundPeers(enabled: Boolean) = withContext(Dispatchers.IO) {
-        prefs.edit(commit = true) { putBoolean(KEY_ALLOW_INBOUND_PEERS, enabled) }
+        requirePrefsCommit(
+            prefs.edit().putBoolean(KEY_ALLOW_INBOUND_PEERS, enabled).commit(),
+            "Could not save the inbound peer setting"
+        )
         if (_state.value.isRunning || _state.value.status == Status.STOPPING) {
             stopCoreInPlace("Applying peer setting…")
             userStopped = false
@@ -1298,9 +1314,9 @@ class NodeController private constructor(context: Context) : SendGateway {
         // A comma-separated list is stored in its validated, de-duplicated form, so what the field
         // shows next time is exactly what Core is told to dial.
         val peers = TestnetPeer.normalizeList(raw)
-        prefs.edit(commit = true) {
-            if (peers.isEmpty()) remove(key) else putString(key, peers.joinToString(","))
-        }
+        val editor = prefs.edit()
+        if (peers.isEmpty()) editor.remove(key) else editor.putString(key, peers.joinToString(","))
+        requirePrefsCommit(editor.commit(), "Could not save the ${network.label} peer")
         if (activeNetwork == network && (_state.value.isRunning || _state.value.status == Status.STOPPING)) {
             stopCoreInPlace("Applying ${network.label} peer…")
             userStopped = false
@@ -1317,11 +1333,12 @@ class NodeController private constructor(context: Context) : SendGateway {
         try {
         if (network == activeNetwork) return@withContext
         val wasRunning = _state.value.isRunning || _state.value.status == Status.STOPPING
+        // Save before stopping: a failed commit must leave a running node on its old network.
+        requirePrefsCommit(
+            prefs.edit().putString(KEY_NETWORK, network.name).commit(),
+            "Could not save the network"
+        )
         if (wasRunning) stopCoreInPlace("Switching network…")
-        val networkEditor = prefs.edit().putString(KEY_NETWORK, network.name)
-        if (!networkEditor.commit()) {
-            error("Could not save the network; try again")
-        }
         activeNetwork = network
         cachedPinnedPeers = null
         // Each network has its own wallet namespace; do not carry a mainnet wallet name onto testnet.

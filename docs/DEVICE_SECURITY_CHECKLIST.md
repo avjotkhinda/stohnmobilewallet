@@ -82,7 +82,7 @@ pass for the behaviour the audit names.
 | L12 | Legacy-PIN prompt appears after unlock and can be dismissed | Unlock with the legacy PIN and check the prompt text, buttons, dismissal and return after force-stop. | Prompt says the PIN is shorter than six digits, the current PIN still works and the user will not be locked out. **Later**, Back and tapping outside dismiss it. The old PIN still works. The prompt returns after a new unlock, activity recreation or process restart. |
 | L13 | Upgrade now opens the six-digit PIN dialog and enforces the current PIN and six-digit rule | Tap **Upgrade now**, then test a wrong current PIN, short/mismatched new PINs and a valid six-digit change. | The **Change App Lock PIN** dialog opens directly and the prompt is dismissed. A wrong current PIN is refused and counts toward the throttle. New PIN must be six digits and match. A valid change saves the new PIN, clears the prompt, and the old four-digit PIN is refused. |
 | L14 | Legacy PIN throttle still applies after upgrade | On the upgraded build before changing the PIN, enter a wrong four-digit PIN until blocked; force-stop during the block; then unlock with the correct legacy PIN after the block ends. | Five free wrong attempts, the sixth blocks; force-stop does not clear the block; correct legacy PIN works after the delay. A block is not bypassed by reopening the app. |
-| L15 | Biometric-only unlock after upgrade (record behaviour) | Upgrade a build with a legacy four-digit PIN and biometric unlock on. Unlock only with biometric first, then lock and unlock with the legacy PIN. | Record whether the prompt appears after biometric-only unlock. From the code it does not appear until the first successful PIN unlock, because the legacy flag is written only by PIN verification. `SECURITY.md` treats this as a known limitation to decide. |
+| L15 | Biometric-only unlock after upgrade reviews the PIN | Upgrade a build with a legacy four-digit PIN and biometric unlock on. Unlock only with biometric first, then lock and unlock with the legacy PIN, then change to six digits and unlock with biometrics again. | After the biometric-only unlock, **Review your PIN** appears; **Upgrade now** opens **Change App Lock PIN**. After a PIN unlock, a short PIN shows **Upgrade your PIN**. Changing to six digits clears the prompt, and the next biometric-only unlock shows no prompt. |
 
 ### Lock-screen results
 
@@ -102,7 +102,7 @@ pass for the behaviour the audit names.
 | L12 Prompt text and dismissal |  |  |  |
 | L13 Upgrade now and PIN change |  |  |  |
 | L14 Legacy PIN throttle |  |  |  |
-| L15 Biometric-only upgrade behaviour |  |  |  |
+| L15 Biometric-only upgrade review |  |  |  |
 
 ### Legacy-PIN upgrade checks — exact procedure
 
@@ -183,15 +183,17 @@ L15:
 
 1. On the older build set PIN `1234`, turn Biometric Unlock on, and confirm biometric unlock
    works. Install the current build over it without clearing data.
-2. Force-stop and unlock using only biometrics. Record whether **Upgrade your PIN** appears.
-   **Expected from code:** it does not appear, because `KEY_LEGACY_PIN` is written only when a
-   PIN is submitted successfully, and the older build did not write the key.
-3. Lock, choose the PIN fallback, and unlock with `1234`. **Pass for the check:** the legacy PIN
-   works and the prompt appears after this PIN unlock. Then lock and unlock with biometrics again
-   and record whether the prompt appears now that the flag is set.
-4. Do not mark L15 PASS or FAIL on the missing first prompt alone; record the result as a known
-   limitation. A follow-up must decide whether the prompt should also detect legacy PINs after a
-   biometric-only unlock.
+2. Force-stop and unlock using only biometrics. **Pass:** **Review your PIN** appears, because
+   the stored PIN has not yet been checked under the six-digit rule. Tap **Upgrade now** and
+   confirm the **Change App Lock PIN** dialog opens directly, then dismiss it without changing.
+3. Lock, choose the PIN fallback, and unlock with `1234`. **Pass:** the legacy PIN works and
+   **Upgrade your PIN** appears after this PIN unlock. Lock and unlock with biometrics again.
+   **Pass:** **Upgrade your PIN** still appears because the stored PIN is still short.
+4. Tap **Upgrade now**, change the PIN to `654321`, then force-stop and unlock using only
+   biometrics. **Pass:** no **Review your PIN** or **Upgrade your PIN** prompt appears.
+5. Repeat steps 1–3 with a six-digit PIN on the older build (if that older build allows it).
+   **Pass:** biometric-only unlock shows **Review your PIN** once; after a six-digit PIN unlock,
+   the review prompt does not return.
 
 ## Part 3 — Real-node recovery scenarios
 
@@ -287,7 +289,7 @@ adb shell run-as org.stohncoin.wallet rm -f files/fill.bin
 | S6 | Payment check and notification state under full disk | With a testnet wallet READY, fill the volume, send a small incoming payment from another wallet, and wait at least 30 seconds. Or restart the node while the volume is full to force the startup payment check. Also send a payment while the node is SYNCING and let it reach READY. | A failed payment-state write moves the node to ERROR with a storage message and does not save half the state. After freeing space and restarting, the payment is announced once and is not repeated on every poll. A payment received during sync is announced once after READY, not lost or replayed from old history. |
 | S7 | Prune mode switch with low free space | With the node running and some chain data, note the wallet file, config, cookie and free space. Switch from **Full chain** to **Pruned · 550 MiB** in Node Status. Inspect the node folder and let the node restart and resync. Switch back when space allows. | The chain directories are removed, wallet/config/cookie are intact, no `.reset-*` folders remain, the new mode is saved and shown, free space increases, and the node restarts and resyncs. If the switch fails, the message names the failure and the wallet is unchanged. Record a mode-save failure as `NOT RUN` if it cannot be forced. |
 | S8 | Interrupted prune reset cleanup | Stop the node or force-stop the app. On a debug build, rename `blocks` to `blocks.reset-1234` under `files/fullmode/stohn-data` and keep `chainstate` and `indexes`. Relaunch and start the node. Also try a real force-stop during a mode switch. | Startup removes both the staged `.reset-*` copy and the remaining chain folders, keeps the wallet, config and cookie, and starts Core with an empty chain. No `Unable to remove` error appears. |
-| S9 | Settings and network writes under full disk | With the node READY and the volume full, toggle Inbound peers, save or clear a custom peer, and switch network. Also change the payment notification and privacy switches if visible. Record each toast, then force-stop and relaunch to see which value was saved. | A failed write reports an error and keeps the old setting in effect; a running node stays running on the old network. Known review gaps: inbound-peer, custom-peer and notification switches ignore the commit result; a failed network save leaves a running node stopped. Record any silent success or stopped node as a finding. |
+| S9 | Settings and network writes under full disk | With the node READY and the volume full, toggle Inbound peers, save or clear a custom peer, and switch network. Also change the payment notification and privacy switches if visible. Record each toast, then force-stop and relaunch to see which value was saved. | A failed write reports an error and keeps the old setting in effect; a running node stays running on the old network. Inbound-peer, custom-peer, notification and network saves check the commit result in JVM tests with a failing preference store. Record any silent success, changed value or stopped node as a finding. |
 | S10 | Backup, restore and wallet import under full disk | Prepare a backup and a destination first. Fill the volume, then try export, Test Backup, restore, upgrade an older backup and import a wallet `.dat`. Inspect `cache` and `files/fullmode/stohn-data` after each handled failure. Free space and retry each action. | Each failed action reports storage, leaves the live wallet and labels unchanged, and leaves no staging or plaintext file behind. After freeing space, a retry succeeds. If the system file picker cannot open while full, record that step `NOT RUN`. |
 | S11 | Recovery after a storage failure | Cause an S2–S6 error. Free space and wait 30 seconds without restarting. Press **Stop node**, then **Start node**. Check Node Status, Transactions, Send and the saved address list. | The ERROR stays until the node is stopped or restarted; the app does not silently retry. After restart the node returns to SYNCING or READY, sync resumes, the wallet opens, and an unresolved pending send still blocks a new send. |
 

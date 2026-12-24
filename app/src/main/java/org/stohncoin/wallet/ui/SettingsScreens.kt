@@ -233,14 +233,19 @@ fun SettingsPage(
                 icon = Icons.Default.Notifications,
                 checked = paymentNotificationsEnabled,
                 onCheckedChange = { enabled ->
-                    PaymentNotifier.setEnabled(context, enabled)
-                    paymentNotificationsEnabled = enabled
-                    if (enabled) {
-                        notificationPermissionOn = PaymentNotifier.notificationsAvailable(context)
-                        if (!notificationPermissionOn && Build.VERSION.SDK_INT >= 33) {
-                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    runCatching { PaymentNotifier.setEnabled(context, enabled) }
+                        .onSuccess {
+                            paymentNotificationsEnabled = enabled
+                            if (enabled) {
+                                notificationPermissionOn = PaymentNotifier.notificationsAvailable(context)
+                                if (!notificationPermissionOn && Build.VERSION.SDK_INT >= 33) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            }
                         }
-                    }
+                        .onFailure {
+                            toast(context, it.message ?: "Could not save the payment notification setting", short = false)
+                        }
                 }
             )
         }
@@ -285,8 +290,11 @@ fun SettingsPage(
                 icon = Icons.Default.Lock,
                 checked = notificationPrivacy,
                 onCheckedChange = { enabled ->
-                    PaymentNotifier.setPrivacyEnabled(context, enabled)
-                    notificationPrivacy = enabled
+                    runCatching { PaymentNotifier.setPrivacyEnabled(context, enabled) }
+                        .onSuccess { notificationPrivacy = enabled }
+                        .onFailure {
+                            toast(context, it.message ?: "Could not save the notification privacy setting", short = false)
+                        }
                 }
             )
         }

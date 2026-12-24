@@ -1,6 +1,7 @@
 package org.stohncoin.wallet.core
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
 import org.robolectric.Shadows.shadowOf
 import org.junit.Assert.assertEquals
@@ -216,11 +217,61 @@ class PaymentNotifierTest {
     }
 
     @Test
+    fun `a failed notification switch save throws and keeps the old value`() {
+        val real = context.getSharedPreferences(PaymentNotifier.PREFS, Context.MODE_PRIVATE)
+        real.edit().putBoolean(PaymentNotifier.KEY_ENABLED, true).commit()
+
+        val failure = runCatching { PaymentNotifier.setEnabled(FailingPrefs(real), false) }.exceptionOrNull()
+
+        assertTrue("storage failure was $failure", failure is PaymentStateWriteException)
+        assertTrue("a failed save must keep notifications on", real.getBoolean(PaymentNotifier.KEY_ENABLED, true))
+    }
+
+    @Test
+    fun `a failed privacy switch save throws and keeps the old value`() {
+        val real = context.getSharedPreferences(PaymentNotifier.PREFS, Context.MODE_PRIVATE)
+        real.edit().putBoolean(PaymentNotifier.KEY_PRIVACY, true).commit()
+
+        val failure = runCatching { PaymentNotifier.setPrivacyEnabled(FailingPrefs(real), false) }.exceptionOrNull()
+
+        assertTrue("storage failure was $failure", failure is PaymentStateWriteException)
+        assertTrue("a failed save must keep privacy on", real.getBoolean(PaymentNotifier.KEY_PRIVACY, true))
+    }
+
+    @Test
     fun notificationTapIntentCarriesTheTransactionId() {
         val intent = PaymentNotifier.openIntent(context, "tx-123")
 
         assertEquals("tx-123", intent.getStringExtra(PaymentNotifier.EXTRA_OPEN_TXID))
         assertEquals("org.stohncoin.wallet.MainActivity", intent.component?.className)
+    }
+
+    private class FailingPrefs(private val delegate: SharedPreferences) : SharedPreferences {
+        override fun getAll(): MutableMap<String, *> = delegate.all
+        override fun getString(key: String?, defValue: String?): String? = delegate.getString(key, defValue)
+        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
+            delegate.getStringSet(key, defValues)
+        override fun getInt(key: String?, defValue: Int): Int = delegate.getInt(key, defValue)
+        override fun getLong(key: String?, defValue: Long): Long = delegate.getLong(key, defValue)
+        override fun getFloat(key: String?, defValue: Float): Float = delegate.getFloat(key, defValue)
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean = delegate.getBoolean(key, defValue)
+        override fun contains(key: String?): Boolean = delegate.contains(key)
+        override fun edit(): SharedPreferences.Editor = FailingEditor(delegate.edit())
+        override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+        override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+
+        private class FailingEditor(private val real: SharedPreferences.Editor) : SharedPreferences.Editor {
+            override fun putString(key: String?, value: String?): SharedPreferences.Editor { real.putString(key, value); return this }
+            override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor { real.putStringSet(key, values); return this }
+            override fun putInt(key: String?, value: Int): SharedPreferences.Editor { real.putInt(key, value); return this }
+            override fun putLong(key: String?, value: Long): SharedPreferences.Editor { real.putLong(key, value); return this }
+            override fun putFloat(key: String?, value: Float): SharedPreferences.Editor { real.putFloat(key, value); return this }
+            override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor { real.putBoolean(key, value); return this }
+            override fun remove(key: String?): SharedPreferences.Editor { real.remove(key); return this }
+            override fun clear(): SharedPreferences.Editor { real.clear(); return this }
+            override fun commit(): Boolean = false
+            override fun apply() = Unit
+        }
     }
 
     @Test

@@ -1,6 +1,7 @@
 package org.stohncoin.wallet.core
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -264,6 +265,74 @@ class NodeControllerStorageFailureTest {
     }
 
     @Test
+    fun `a failed inbound-peer save throws and leaves a running node alone`() = runBlocking {
+        val fake = FakeNode()
+        backendField.set(node, fake)
+        val prefsField = NodeController::class.java.getDeclaredField("prefs").apply { isAccessible = true }
+        val realPrefs = prefsField.get(node) as SharedPreferences
+        realPrefs.edit().putBoolean("allow_inbound_peers", false).commit()
+        prefsField.set(node, FailingPrefs(realPrefs))
+        try {
+            val failure = runCatching { node.setAllowInboundPeers(true) }.exceptionOrNull()
+
+            assertTrue("storage failure was $failure", failure is StorageFailureException)
+            assertTrue("message must name the setting: $failure", failure!!.message.orEmpty().contains("inbound peer"))
+            assertFalse("a failed save must keep the old value", node.allowInboundPeers())
+            assertEquals("a failed save must not restart the node", 0, fake.stops)
+            assertEquals(NodeController.Status.READY, stateFlow.value.status)
+        } finally {
+            prefsField.set(node, realPrefs)
+        }
+    }
+
+    @Test
+    fun `a failed custom-peer save throws and keeps the old peer`() = runBlocking {
+        val fake = FakeNode()
+        backendField.set(node, fake)
+        val prefsField = NodeController::class.java.getDeclaredField("prefs").apply { isAccessible = true }
+        val realPrefs = prefsField.get(node) as SharedPreferences
+        realPrefs.edit().putString("mainnet_peer", "old.example.org").commit()
+        prefsField.set(node, FailingPrefs(realPrefs))
+        try {
+            val failure = runCatching { node.setMainnetPeer("new.example.org") }.exceptionOrNull()
+
+            assertTrue("storage failure was $failure", failure is StorageFailureException)
+            assertTrue("message must name the peer: $failure", failure!!.message.orEmpty().contains("Mainnet peer"))
+            assertEquals("a failed save must keep the old peer", "old.example.org", node.mainnetPeer())
+            assertEquals("a failed save must not restart the node", 0, fake.stops)
+            assertEquals(NodeController.Status.READY, stateFlow.value.status)
+        } finally {
+            prefsField.set(node, realPrefs)
+        }
+    }
+
+    @Test
+    fun `a failed network save keeps a running node on its old network`() = runBlocking {
+        val fake = FakeNode()
+        backendField.set(node, fake)
+        val prefsField = NodeController::class.java.getDeclaredField("prefs").apply { isAccessible = true }
+        val networkField = NodeController::class.java.getDeclaredField("activeNetwork").apply { isAccessible = true }
+        val realPrefs = prefsField.get(node) as SharedPreferences
+        val previousNetwork = networkField.get(node)
+        realPrefs.edit().remove("network").commit()
+        networkField.set(node, RuntimeBackend.Network.MAINNET)
+        prefsField.set(node, FailingPrefs(realPrefs))
+        try {
+            val failure = runCatching { node.applyNetwork(RuntimeBackend.Network.TESTNET) }.exceptionOrNull()
+
+            assertTrue("storage failure was $failure", failure is StorageFailureException)
+            assertTrue("message must name the network: $failure", failure!!.message.orEmpty().contains("network"))
+            assertEquals("the running node must stay on mainnet", RuntimeBackend.Network.MAINNET, node.network())
+            assertEquals("the old network must not be overwritten", null, realPrefs.getString("network", null))
+            assertEquals("a failed save must not stop the node", 0, fake.stops)
+            assertEquals(NodeController.Status.READY, stateFlow.value.status)
+        } finally {
+            prefsField.set(node, realPrefs)
+            networkField.set(node, previousNetwork)
+        }
+    }
+
+    @Test
     fun `a failed receiving-address wallet write keeps the saved list unchanged`() = runBlocking {
         val fake = FakeNode(newAddressFailure = CoreRpcException("database or disk is full"))
         backendField.set(node, fake)
@@ -278,5 +347,33 @@ class NodeControllerStorageFailureTest {
         assertEquals("one wallet address write was attempted", 1, fake.newAddressCalls)
         assertEquals("the saved address list must stay empty", null, prefs.getString(key, null))
         assertEquals(NodeController.Status.ERROR, stateFlow.value.status)
+    }
+
+    private class FailingPrefs(private val delegate: SharedPreferences) : SharedPreferences {
+        override fun getAll(): MutableMap<String, *> = delegate.all
+        override fun getString(key: String?, defValue: String?): String? = delegate.getString(key, defValue)
+        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
+            delegate.getStringSet(key, defValues)
+        override fun getInt(key: String?, defValue: Int): Int = delegate.getInt(key, defValue)
+        override fun getLong(key: String?, defValue: Long): Long = delegate.getLong(key, defValue)
+        override fun getFloat(key: String?, defValue: Float): Float = delegate.getFloat(key, defValue)
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean = delegate.getBoolean(key, defValue)
+        override fun contains(key: String?): Boolean = delegate.contains(key)
+        override fun edit(): SharedPreferences.Editor = FailingEditor(delegate.edit())
+        override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+        override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+
+        private class FailingEditor(private val real: SharedPreferences.Editor) : SharedPreferences.Editor {
+            override fun putString(key: String?, value: String?): SharedPreferences.Editor { real.putString(key, value); return this }
+            override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor { real.putStringSet(key, values); return this }
+            override fun putInt(key: String?, value: Int): SharedPreferences.Editor { real.putInt(key, value); return this }
+            override fun putLong(key: String?, value: Long): SharedPreferences.Editor { real.putLong(key, value); return this }
+            override fun putFloat(key: String?, value: Float): SharedPreferences.Editor { real.putFloat(key, value); return this }
+            override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor { real.putBoolean(key, value); return this }
+            override fun remove(key: String?): SharedPreferences.Editor { real.remove(key); return this }
+            override fun clear(): SharedPreferences.Editor { real.clear(); return this }
+            override fun commit(): Boolean = false
+            override fun apply() = Unit
+        }
     }
 }

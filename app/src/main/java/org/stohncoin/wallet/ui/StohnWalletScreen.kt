@@ -169,12 +169,15 @@ fun StohnWalletScreen(
     var pendingSendInputs by remember { mutableStateOf<List<WalletRpc.Utxo>>(emptyList()) }
     var pendingSendAmount by remember { mutableStateOf("") }
     var pendingSendSubtractFee by remember { mutableStateOf(false) }
-    // A PIN shorter than the current six-digit floor was set by an older release: offer an
-    // upgrade after unlock. The old PIN keeps working, so this never locks the user out. The flag
-    // is re-read each composition, so setting a six-digit PIN clears it automatically.
+    // A PIN shorter than the current six-digit floor was set by an older release, or an old PIN
+    // has not been checked yet after a biometric-only unlock: offer a review after unlock. The
+    // old PIN keeps working, so this never locks the user out. The flags are re-read each
+    // composition, so setting a six-digit PIN clears the prompt automatically.
     var legacyPinPromptDismissed by remember { mutableStateOf(false) }
     var openPinDialog by remember { mutableStateOf(false) }
-    val showLegacyPinPrompt = AppAuthManager.hasLegacyPin(context) && !legacyPinPromptDismissed
+    val legacyPinKnown = AppAuthManager.hasLegacyPin(context)
+    val unverifiedPin = AppAuthManager.hasUnverifiedPin(context)
+    val showLegacyPinPrompt = (legacyPinKnown || unverifiedPin) && !legacyPinPromptDismissed
     val homeScanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
         val raw = result.contents?.trim().orEmpty()
         if (raw.isEmpty()) return@rememberLauncherForActivityResult
@@ -505,12 +508,19 @@ fun StohnWalletScreen(
     if (showLegacyPinPrompt) {
         AlertDialog(
             onDismissRequest = { legacyPinPromptDismissed = true },
-            title = { Text("Upgrade your PIN") },
+            title = { Text(if (legacyPinKnown) "Upgrade your PIN" else "Review your PIN") },
             text = {
                 Text(
-                    "Your app-lock PIN was set by an older version and is shorter than six digits. " +
-                        "Upgrade to a six-digit PIN to keep your wallet safe. Your current PIN still " +
-                        "works until you change it, so you will not be locked out.",
+                    if (legacyPinKnown) {
+                        "Your app-lock PIN was set by an older version and is shorter than six digits. " +
+                            "Upgrade to a six-digit PIN to keep your wallet safe. Your current PIN still " +
+                            "works until you change it, so you will not be locked out."
+                    } else {
+                        "Your app-lock PIN was set before the six-digit rule and has not been checked " +
+                            "yet. It may be shorter than six digits. Review or upgrade it to a six-digit " +
+                            "PIN to keep your wallet safe. Your current PIN still works until you change " +
+                            "it, so you will not be locked out."
+                    },
                     fontSize = 12.sp
                 )
             },

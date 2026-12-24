@@ -18,10 +18,13 @@ what was done in code and what still needs a device or a test to prove.
   claimed in the gap before Core binds. The remaining race is local only and is covered by the
   device checks R1–R5.
 - **AUTH-03 — Legacy short PINs.** `AppAuthManager` records `KEY_LEGACY_PIN` when a short PIN
-  unlocks the app, clears it when a six-digit PIN is set, and exposes `hasLegacyPin()`. The
-  `StohnWalletScreen` shows an upgrade prompt after unlock when `hasLegacyPin()` is true; the
-  old PIN keeps working, so there is no lockout risk. Unit tests cover only the flag lifecycle.
-  **Still needs device validation:** L11–L15 in `docs/DEVICE_SECURITY_CHECKLIST.md`:
+  unlocks the app, clears it when a six-digit PIN is set, and exposes `hasLegacyPin()`. Because
+  the stored PBKDF2 record has no PIN length, `KEY_PIN_CHECKED` records when a PIN is set or
+  checked under the six-digit rule; `hasUnverifiedPin()` covers an upgraded PIN after a
+  biometric-only unlock. The `StohnWalletScreen` shows **Upgrade your PIN** for a known short PIN
+  and **Review your PIN** for an unchecked one; the old PIN keeps working, so there is no lockout
+  risk. Unit tests cover the flag and review lifecycle. **Still needs device validation:**
+  L11–L15 in `docs/DEVICE_SECURITY_CHECKLIST.md`:
   - L11: install the current build over an older build with a four-digit PIN, without clearing
     data; the four-digit PIN must unlock and the prompt must not show before unlock.
   - L12: prompt text, **Later**/Back/outside dismissal, `FLAG_SECURE` while open, and return after
@@ -30,9 +33,10 @@ what was done in code and what still needs a device or a test to prove.
     PIN is required; wrong current PIN hits the throttle; new PIN must be six digits and match;
     the old four-digit PIN is then refused and the prompt stays gone.
   - L14: legacy PIN throttle, force-stop and reboot behaviour still hold on the upgraded build.
-  - L15: record biometric-only unlock after upgrade. The flag is written only by a successful
-    PIN check, so a user who unlocks only with biometrics does not see the prompt until the
-    first PIN unlock. Decide whether this limitation is acceptable.
+  - L15: biometric-only unlock after upgrade. An unchecked upgraded PIN shows **Review your
+    PIN**; after a PIN unlock, a short PIN shows **Upgrade your PIN** and a six-digit PIN shows
+    no prompt. Changing to six digits clears the prompt, and the next biometric-only unlock shows
+    no review prompt.
 - **NODE-02 — ENOSPC handling.** `NodeStorage.measure()` no longer aborts on an unreadable
   entry; mode changes stage chain directories before deleting them and abort the mode switch
   (preserving the chain and wallet) when a delete or the mode write fails; sync surfaces a
@@ -51,15 +55,18 @@ what was done in code and what still needs a device or a test to prove.
   - S6: payment check and notification state under full disk, plus a payment that arrives during
     the first sync and appears once after READY.
   - S7/S8: prune-mode switch under low space and startup cleanup of an interrupted reset.
-  - S9: settings and network writes under full disk.
+  - S9: settings and network writes under full disk, including a failed preference commit.
   - S10: backup export, verification, restore, upgrade and wallet import under full disk.
   - S11: recovery after freeing space; the ERROR stays until stop/restart and sync resumes.
+  Settings writes for inbound peers, custom peers, payment notifications and network switches
+  check the commit result, report a failure, keep the old setting and leave a running node on its
+  old network; those failure paths are tested with a failing preference store, not real storage.
   Review findings still open: storage detection is based on error text, and startup quotes only
   the last 1,500 characters of Core output; sync only reports storage when a status or wallet RPC
   fails, so a Core that keeps answering status while chain writes fail can stay in SYNCING;
-  `setAllowInboundPeers`, custom-peer setters and payment-notification settings ignore failed
-  preference commits, and `applyNetwork` leaves a running node stopped when its save fails;
-  prune mode-save and chain-delete failure paths are not forced on a device.
+  prune mode-save and chain-delete failure paths are covered by JVM tests (NodeControllerPruneModeTest)
+  and a debug hook (NodeController.forceStorageFailureForDebug) can force the ERROR state for S11
+  and the status-while-chain-writes-fail scenario on a device.
 
 ## Code-addressed in the previous pass
 
@@ -72,9 +79,9 @@ what was done in code and what still needs a device or a test to prove.
 ## Validation-only gaps (not code-addressable here)
 
 - **AUTH-03** — Legacy-PIN upgrade prompt and related security checks on a physical device
-  (L11–L15), including the biometric-only limitation in L15.
+  (L11–L15), including the biometric-only review prompt in L15.
 - **NODE-02** — ENOSPC and sync recovery on a physical device (S1–S11), including real Core
-  error wording, disk-full sync detection, unchecked settings writes and backup/import failures.
+  error wording, disk-full sync detection, settings write failures and backup/import failures.
 - **NS-02** — Verify RPC isolation on a physical device (R1–R7).
 - **TX-01** — Real-node recovery scenarios N1–N12, including kill-around-broadcast timing.
 - **MIG-02** — Ordered, idempotent migrations on a real device.

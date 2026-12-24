@@ -46,6 +46,10 @@ object AppAuthManager {
     // Set when a PIN shorter than the current floor unlocks the app: it was set by an older
     // release and should be upgraded to six digits. Cleared when a new PIN is set.
     internal const val KEY_LEGACY_PIN = "legacy_pin_in_use"
+    // Set when a PIN is set or checked successfully under the six-digit rule. Older builds did
+    // not write it, so an existing PIN without this marker is reviewed after a biometric-only
+    // unlock instead of waiting for a PIN unlock that never comes.
+    internal const val KEY_PIN_CHECKED = "pin_floor_checked"
 
     // A longer PIN is the cheapest strength a local lock can gain: the throttle caps guessing, but
     // a 4-digit PIN is only 10,000 values. The floor applies when a PIN is set; [submitPin] does
@@ -179,6 +183,7 @@ object AppAuthManager {
                 putBoolean(KEY_ELAPSED_STALE, false)
                 // A newly set PIN meets the current floor, so it is not legacy.
                 putBoolean(KEY_LEGACY_PIN, false)
+                putBoolean(KEY_PIN_CHECKED, true)
             }
         } finally {
             secret.fill('\u0000')
@@ -196,6 +201,17 @@ object AppAuthManager {
 
     internal fun hasLegacyPin(store: SharedPreferences): Boolean =
         store.getBoolean(KEY_LEGACY_PIN, false) && hasPin(store)
+
+    /**
+     * True when a stored PIN has not yet been classified under the six-digit rule. This is the
+     * state of an existing PIN after an upgrade, before a PIN is set or checked successfully.
+     */
+    fun hasUnverifiedPin(context: Context): Boolean = prefs(context)?.let { hasUnverifiedPin(it) } ?: false
+
+    internal fun hasUnverifiedPin(store: SharedPreferences): Boolean =
+        hasPin(store) &&
+            !store.getBoolean(KEY_LEGACY_PIN, false) &&
+            !store.getBoolean(KEY_PIN_CHECKED, false)
 
     /**
      * Verifies a PIN under the throttle policy and records the outcome.
@@ -250,6 +266,7 @@ object AppAuthManager {
                     // A PIN shorter than the current floor was set by an older release: record it so
                     // the user can be prompted to upgrade without a lockout risk.
                     putBoolean(KEY_LEGACY_PIN, pin.length < MIN_PIN_LENGTH)
+                    putBoolean(KEY_PIN_CHECKED, true)
                 }
                 return PinVerdict.Success
             }
@@ -286,6 +303,7 @@ object AppAuthManager {
             putLong(KEY_ELAPSED_ANCHOR, 0L)
             putBoolean(KEY_ELAPSED_STALE, false)
             remove(KEY_LEGACY_PIN)
+            remove(KEY_PIN_CHECKED)
         }
     }
 

@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -61,9 +62,12 @@ object PaymentNotifier {
     /** Saves the Settings switch and prepares the channel when notifications are turned on. */
     fun setEnabled(context: Context, enabled: Boolean) {
         val ac = context.applicationContext
-        ac.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit(commit = true) { putBoolean(KEY_ENABLED, enabled) }
+        setEnabled(ac.getSharedPreferences(PREFS, Context.MODE_PRIVATE), enabled)
         if (enabled) ensureChannel(ac)
+    }
+
+    internal fun setEnabled(store: SharedPreferences, enabled: Boolean) {
+        if (!store.edit().putBoolean(KEY_ENABLED, enabled).commit()) throw PaymentStateWriteException()
     }
 
     /** True by default so notification text does not reveal amounts or addresses. */
@@ -72,8 +76,11 @@ object PaymentNotifier {
 
     /** Saves the privacy switch. */
     fun setPrivacyEnabled(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit(commit = true) { putBoolean(KEY_PRIVACY, enabled) }
+        setPrivacyEnabled(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE), enabled)
+    }
+
+    internal fun setPrivacyEnabled(store: SharedPreferences, enabled: Boolean) {
+        if (!store.edit().putBoolean(KEY_PRIVACY, enabled).commit()) throw PaymentStateWriteException()
     }
 
     /** True when Android allows this app to show payment notifications and the channel is not blocked. */

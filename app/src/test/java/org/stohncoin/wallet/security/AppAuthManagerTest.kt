@@ -281,6 +281,23 @@ class AppAuthManagerTest {
 
         assertEquals(AppAuthManager.PinVerdict.Success, AppAuthManager.submitPin(store, "1234", NOW))
         assertTrue("a legacy short PIN must prompt for an upgrade", AppAuthManager.hasLegacyPin(store))
+        assertFalse("a checked short PIN is no longer unverified", AppAuthManager.hasUnverifiedPin(store))
+    }
+
+    @Test
+    fun `a stored PIN without a check marker needs review before a PIN unlock`() {
+        store.edit()
+            .putString(AppAuthManager.KEY_UNLOCK_PIN, PinHasher.hash("123456".toCharArray()))
+            .putBoolean(AppAuthManager.KEY_APP_LOCK_ENABLED, true)
+            .commit()
+
+        assertTrue("an upgraded PIN must be reviewed after biometric-only unlock", AppAuthManager.hasUnverifiedPin(store))
+        assertFalse(AppAuthManager.hasLegacyPin(store))
+
+        assertEquals(AppAuthManager.PinVerdict.Success, AppAuthManager.submitPin(store, "123456", NOW))
+
+        assertFalse("a successful PIN check classifies the PIN", AppAuthManager.hasUnverifiedPin(store))
+        assertFalse("a six-digit PIN unlock must not flag it as legacy", AppAuthManager.hasLegacyPin(store))
     }
 
     @Test
@@ -303,6 +320,7 @@ class AppAuthManagerTest {
         AppAuthManager.setPin(store, "123456")
 
         assertFalse("the upgrade flag must clear after the new PIN is saved", AppAuthManager.hasLegacyPin(store))
+        assertFalse("a newly set PIN has been checked under the six-digit rule", AppAuthManager.hasUnverifiedPin(store))
     }
 
     @Test
@@ -315,7 +333,9 @@ class AppAuthManagerTest {
         AppAuthManager.clearPin(store)
 
         assertFalse(AppAuthManager.hasLegacyPin(store))
+        assertFalse(AppAuthManager.hasUnverifiedPin(store))
         assertFalse(store.getBoolean(AppAuthManager.KEY_LEGACY_PIN, false))
+        assertFalse(store.getBoolean(AppAuthManager.KEY_PIN_CHECKED, false))
     }
 
     @Test
@@ -323,6 +343,7 @@ class AppAuthManagerTest {
         store.edit().putBoolean(AppAuthManager.KEY_LEGACY_PIN, true).commit()
 
         assertFalse(AppAuthManager.hasLegacyPin(store))
+        assertFalse(AppAuthManager.hasUnverifiedPin(store))
     }
 
     @Test
@@ -357,6 +378,7 @@ class AppAuthManagerTest {
         assertEquals("unlock_elapsed_stale", AppAuthManager.KEY_ELAPSED_STALE)
         assertEquals("lock_grace_millis", AppAuthManager.KEY_LOCK_GRACE)
         assertEquals("legacy_pin_in_use", AppAuthManager.KEY_LEGACY_PIN)
+        assertEquals("pin_floor_checked", AppAuthManager.KEY_PIN_CHECKED)
     }
 
 
