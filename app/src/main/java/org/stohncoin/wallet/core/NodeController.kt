@@ -1137,7 +1137,7 @@ class NodeController private constructor(context: Context) : SendGateway {
         if (wasRunning) stopCoreInPlace("Switching network…")
         val networkEditor = prefs.edit().putString(KEY_NETWORK, network.name)
         if (!networkEditor.commit()) {
-            throw IllegalStateException("Could not save the network; try again")
+            error("Could not save the network; try again")
         }
         activeNetwork = network
         cachedPinnedPeers = null
@@ -1227,7 +1227,7 @@ class NodeController private constructor(context: Context) : SendGateway {
         val modeEditor = prefs.edit().putString(KEY_PRUNE_MODE, mode.name)
         if (!modeEditor.commit()) {
             if (wasRunning) start()
-            throw IllegalStateException("Could not save the storage mode; try again")
+            error("Could not save the storage mode; try again")
         }
         if (wasRunning) start()
         freed
