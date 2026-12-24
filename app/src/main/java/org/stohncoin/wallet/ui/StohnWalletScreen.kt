@@ -173,6 +173,7 @@ fun StohnWalletScreen(
     // upgrade after unlock. The old PIN keeps working, so this never locks the user out. The flag
     // is re-read each composition, so setting a six-digit PIN clears it automatically.
     var legacyPinPromptDismissed by remember { mutableStateOf(false) }
+    var openPinDialog by remember { mutableStateOf(false) }
     val showLegacyPinPrompt = AppAuthManager.hasLegacyPin(context) && !legacyPinPromptDismissed
     val homeScanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
         val raw = result.contents?.trim().orEmpty()
@@ -516,6 +517,7 @@ fun StohnWalletScreen(
             confirmButton = {
                 TextButton(onClick = {
                     legacyPinPromptDismissed = true
+                    openPinDialog = true
                     route = "security"
                 }) { Text("Upgrade now") }
             },
@@ -848,7 +850,9 @@ fun StohnWalletScreen(
                                         .onSuccess { Toast.makeText(context, "Wallet locked", Toast.LENGTH_SHORT).show() }
                                         .onFailure { Toast.makeText(context, "Lock failed: ${it.message}", Toast.LENGTH_LONG).show() }
                                 }
-                            }
+                            },
+                            openPinDialogOnStart = openPinDialog,
+                            onPinDialogOpened = { openPinDialog = false }
                         )
                         "backup" -> BackupPage(
                             password = backupPassword,

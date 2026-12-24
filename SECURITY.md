@@ -280,14 +280,18 @@ The controls above describe what the source does, not what has been proven. The 
   the send flow against a fake RPC. They have not run on a physical device. Unlock with Keystore,
   biometric and restore are not exercised end to end on hardware. The remaining device-level
   checks for RPC/P2P isolation, lock-screen behaviour and real-node recovery are listed in
-  `docs/DEVICE_SECURITY_CHECKLIST.md`; none have been run on a physical device yet. Storage-full
-  (ENOSPC) and sync recovery are also unverified on a phone: S1–S11 in
-  `docs/DEVICE_SECURITY_CHECKLIST.md` cover real chain size and free space, disk full during sync
-  and at startup, wallet and send writes, payment checks, prune mode changes, settings and
-  network writes, backup/restore/import, and recovery. JVM tests use fake RPC failures, and the
-  app matches storage errors by their message text. A Core that keeps answering status while its
-  chain write fails can stay in SYNCING, and some settings writes do not check whether the
-  preference commit succeeded.
+  `docs/DEVICE_SECURITY_CHECKLIST.md`; none have been run on a physical device yet. The legacy
+  PIN upgrade prompt is also unverified on a phone: L11–L15 cover the upgrade install over an
+  older build, four-digit unlock, prompt text and dismissal, **Upgrade now** and the six-digit
+  change, failed-PIN throttle, and biometric-only unlock. The legacy flag is written only when
+  a PIN is checked successfully, so a user who unlocks only with biometrics sees the prompt
+  only after the first legacy PIN unlock. Storage-full (ENOSPC) and sync recovery are also
+  unverified on a phone: S1–S11 in `docs/DEVICE_SECURITY_CHECKLIST.md` cover real chain size and
+  free space, disk full during sync and at startup, wallet and send writes, payment checks, prune
+  mode changes, settings and network writes, backup/restore/import, and recovery. JVM tests use
+  fake RPC failures, and the app matches storage errors by their message text. A Core that keeps
+  answering status while its chain write fails can stay in SYNCING, and some settings writes do
+  not check whether the preference commit succeeded.
 - The runtime update path (`RuntimeManifestTransport` plus `SignedRuntimeManifest`) is live:
   `RELEASE_PUBLIC_KEY` is published and `MANIFEST_URL` points at the signed v2 manifest
   (`runtime/manifest.txt`). At app start the app fetches it over HTTPS, verifies its ECDSA P-256

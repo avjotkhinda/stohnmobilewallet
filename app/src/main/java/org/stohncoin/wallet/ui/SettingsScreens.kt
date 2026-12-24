@@ -489,9 +489,17 @@ fun SecurityPage(
     onBackup: () -> Unit,
     onChangePasskey: () -> Unit,
     onLock: () -> Unit,
-    seams: SecuritySettingsSeams = rememberSecuritySettingsSeams()
+    seams: SecuritySettingsSeams = rememberSecuritySettingsSeams(),
+    openPinDialogOnStart: Boolean = false,
+    onPinDialogOpened: () -> Unit = {}
 ) {
     var showPinDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(openPinDialogOnStart) {
+        if (openPinDialogOnStart) {
+            showPinDialog = true
+            onPinDialogOpened()
+        }
+    }
     var appLockEnabled by remember { mutableStateOf(seams.isAppLockEnabled()) }
     var biometricEnabled by remember { mutableStateOf(seams.isBiometricEnabled()) }
     var hasPin by remember { mutableStateOf(seams.hasPin()) }

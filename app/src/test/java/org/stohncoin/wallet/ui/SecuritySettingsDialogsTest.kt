@@ -83,6 +83,31 @@ class SecuritySettingsDialogsTest {
     }
 
     @Test
+    fun `SecurityPage opens the PIN dialog directly when asked`() {
+        val fake = FakeSeams().apply {
+            pin = currentPin
+            hasPin = true
+            appLock = true
+        }
+        var consumed = false
+        compose.setContent {
+            SecurityPage(
+                info = null,
+                onBackup = {},
+                onChangePasskey = {},
+                onLock = {},
+                seams = fake.seams,
+                openPinDialogOnStart = true,
+                onPinDialogOpened = { consumed = true }
+            )
+        }
+
+        compose.onNodeWithText("Change App Lock PIN").assertIsDisplayed()
+        compose.onNode(hasSetTextAction() and hasText("Current PIN")).assertIsDisplayed()
+        assertTrue("the one-shot open request must be consumed", consumed)
+    }
+
+    @Test
     fun `changing the PIN fails on a wrong current PIN`() {
         val saved = mutableListOf<String>()
         compose.setContent {

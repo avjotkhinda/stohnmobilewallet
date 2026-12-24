@@ -20,7 +20,19 @@ what was done in code and what still needs a device or a test to prove.
 - **AUTH-03 — Legacy short PINs.** `AppAuthManager` records `KEY_LEGACY_PIN` when a short PIN
   unlocks the app, clears it when a six-digit PIN is set, and exposes `hasLegacyPin()`. The
   `StohnWalletScreen` shows an upgrade prompt after unlock when `hasLegacyPin()` is true; the
-  old PIN keeps working, so there is no lockout risk.
+  old PIN keeps working, so there is no lockout risk. Unit tests cover only the flag lifecycle.
+  **Still needs device validation:** L11–L15 in `docs/DEVICE_SECURITY_CHECKLIST.md`:
+  - L11: install the current build over an older build with a four-digit PIN, without clearing
+    data; the four-digit PIN must unlock and the prompt must not show before unlock.
+  - L12: prompt text, **Later**/Back/outside dismissal, `FLAG_SECURE` while open, and return after
+    a new unlock, rotation or process restart.
+  - L13: **Upgrade now** opens the **Change App Lock PIN** dialog directly; the current legacy
+    PIN is required; wrong current PIN hits the throttle; new PIN must be six digits and match;
+    the old four-digit PIN is then refused and the prompt stays gone.
+  - L14: legacy PIN throttle, force-stop and reboot behaviour still hold on the upgraded build.
+  - L15: record biometric-only unlock after upgrade. The flag is written only by a successful
+    PIN check, so a user who unlocks only with biometrics does not see the prompt until the
+    first PIN unlock. Decide whether this limitation is acceptable.
 - **NODE-02 — ENOSPC handling.** `NodeStorage.measure()` no longer aborts on an unreadable
   entry; mode changes stage chain directories before deleting them and abort the mode switch
   (preserving the chain and wallet) when a delete or the mode write fails; sync surfaces a
@@ -59,6 +71,8 @@ what was done in code and what still needs a device or a test to prove.
 
 ## Validation-only gaps (not code-addressable here)
 
+- **AUTH-03** — Legacy-PIN upgrade prompt and related security checks on a physical device
+  (L11–L15), including the biometric-only limitation in L15.
 - **NODE-02** — ENOSPC and sync recovery on a physical device (S1–S11), including real Core
   error wording, disk-full sync detection, unchecked settings writes and backup/import failures.
 - **NS-02** — Verify RPC isolation on a physical device (R1–R7).

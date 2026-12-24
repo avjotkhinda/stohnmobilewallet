@@ -33,6 +33,7 @@ class NodeControllerStorageFailureTest {
 
     private inner class FakeNode(
         var listTransactionsFailure: Throwable? = null,
+        var failTransactionsFromCall: Int? = null,
         var newAddressFailure: Throwable? = null,
         var fundedPsbtFailure: Throwable? = null,
         var signingFailure: Throwable? = null,
@@ -41,12 +42,19 @@ class NodeControllerStorageFailureTest {
         var broadcasts = 0
         var finalized = 0
         var newAddressCalls = 0
+        var listTransactionsCalls = 0
+        var statusCalls = 0
+        var stops = 0
 
         override val dataDir: File = File("/tmp/fake-storage")
         override val rpcPort: Int = 10810
         override fun corePath(file: File): String = file.absolutePath
         override suspend fun start() = Unit
-        override suspend fun stop() = Unit
+        override suspend fun stop() { stops++ }
+        override suspend fun status(): RuntimeBackend.NodeInfo {
+            statusCalls++
+            return RuntimeBackend.NodeInfo(blocks = 1, headers = 1, peers = 1, ibd = false)
+        }
         override fun runWalletTool(
             workspace: File,
             walletName: String,
@@ -101,6 +109,10 @@ class NodeControllerStorageFailureTest {
         override suspend fun rpcArray(method: String, params: JSONArray, walletName: String?): JSONArray =
             when (method) {
                 "listtransactions" -> {
+                    listTransactionsCalls++
+                    if (failTransactionsFromCall?.let { listTransactionsCalls >= it } == true) {
+                        throw CoreRpcException("database or disk is full")
+                    }
                     listTransactionsFailure?.let { throw it }
                     JSONArray()
                 }
@@ -205,6 +217,50 @@ class NodeControllerStorageFailureTest {
         assertTrue("message must name storage", failure!!.message.orEmpty().contains("storage"))
         assertEquals(NodeController.Status.ERROR, stateFlow.value.status)
         assertTrue("state must report storage", stateFlow.value.message.contains("storage"))
+    }
+
+    @Test
+    fun `a periodic payment check storage failure ends the sync poll in ERROR`() {
+        val fake = FakeNode(failTransactionsFromCall = 2)
+        backendField.set(node, null)
+
+        node.startCoreFromService(
+            install = {},
+            resolvePins = { error("pins are not needed for this test") },
+            createBackend = { _, _, _, _, _ -> fake }
+        )
+        try {
+            val deadline = System.currentTimeMillis() + 5_000
+            while ((stateFlow.value.status != NodeController.Status.ERROR || backendField.get(node) != null) &&
+                System.currentTimeMillis() < deadline
+            ) {
+                Thread.sleep(20)
+            }
+
+            assertEquals(
+                "the periodic payment check must move the poll to ERROR",
+                NodeController.Status.ERROR,
+                stateFlow.value.status
+            )
+            assertTrue("state must report storage: ${stateFlow.value.message}", stateFlow.value.message.contains("storage"))
+            assertEquals("one startup check plus one periodic check", 2, fake.listTransactionsCalls)
+            assertEquals("the failed run must stop its backend", 1, fake.stops)
+
+            val statusCallsAtError = fake.statusCalls
+            Thread.sleep(3_500)
+
+            assertEquals("the poll must not make another status call", statusCallsAtError, fake.statusCalls)
+            assertEquals("ERROR must stay after the poll stops", NodeController.Status.ERROR, stateFlow.value.status)
+            assertEquals("the stopped run must stay stopped", 1, fake.stops)
+            assertEquals("the stopped run must drop its backend", null, backendField.get(node))
+        } finally {
+            node.stopCoreFromService()
+            // This start writes the first receiving address and notification baseline into the
+            // controller's preferences; clear them so later tests in this class start empty.
+            val prefs = NodeController::class.java.getDeclaredField("prefs")
+                .apply { isAccessible = true }.get(node) as android.content.SharedPreferences
+            prefs.edit().clear().commit()
+        }
     }
 
     @Test

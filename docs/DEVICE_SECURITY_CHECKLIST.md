@@ -4,7 +4,9 @@ The audit recommends checks that a JVM unit test cannot prove: RPC isolation on 
 lock-screen behaviour, and recovery of real payments and backups when the node or app is killed.
 This page is the plan for those checks and the results table. **None of these checks have been run
 on a physical device yet.** Until they pass, `SECURITY.md` keeps them as known gaps. This includes
-the storage-full (ENOSPC) and sync-recovery checks S1–S11: their JVM tests use fake RPC errors and
+the legacy-PIN upgrade prompt (AUTH-03): its flag lifecycle is covered by JVM tests, but the
+upgrade install, prompt and PIN-change flow have not run on a phone. It also includes the
+storage-full (ENOSPC) and sync-recovery checks S1–S11: their JVM tests use fake RPC errors and
 Robolectric preferences, not real Core, SQLite or Android storage.
 
 The existing lock-screen and biometric plans are still the detailed reference for those areas:
@@ -76,6 +78,11 @@ pass for the behaviour the audit names.
 | L8 | Reboot before first unlock | Run B9 in `docs/BIOMETRIC_ON_DEVICE_CHECKLIST.md`: reboot, unlock the phone's own lock screen, open the wallet. | Wallet stays locked until the app's own unlock succeeds. |
 | L9 | Unencrypted wallet blocks normal use | Fresh install, open the wallet setup. The dialog says the wallet is not encrypted and has only **Set wallet passkey**. Try to dismiss it with Back, tap outside, and try to send. | Dialog cannot be dismissed without setting a passkey; the controller also refuses a send from an unencrypted wallet. |
 | L10 | Passkey change locks the wallet | Set or change the wallet passkey, then try to send without unlocking. | The old unlocked session is gone; the next send requires the new passkey. |
+| L11 | Legacy four-digit PIN still unlocks after upgrade | Install an older build, set a four-digit PIN, then install the current build over it without clearing data. Enter the four-digit PIN on the lock screen. | The four-digit PIN is accepted and opens the wallet. No upgrade prompt appears on the lock screen, and no wallet data is visible before unlock. |
+| L12 | Legacy-PIN prompt appears after unlock and can be dismissed | Unlock with the legacy PIN and check the prompt text, buttons, dismissal and return after force-stop. | Prompt says the PIN is shorter than six digits, the current PIN still works and the user will not be locked out. **Later**, Back and tapping outside dismiss it. The old PIN still works. The prompt returns after a new unlock, activity recreation or process restart. |
+| L13 | Upgrade now opens the six-digit PIN dialog and enforces the current PIN and six-digit rule | Tap **Upgrade now**, then test a wrong current PIN, short/mismatched new PINs and a valid six-digit change. | The **Change App Lock PIN** dialog opens directly and the prompt is dismissed. A wrong current PIN is refused and counts toward the throttle. New PIN must be six digits and match. A valid change saves the new PIN, clears the prompt, and the old four-digit PIN is refused. |
+| L14 | Legacy PIN throttle still applies after upgrade | On the upgraded build before changing the PIN, enter a wrong four-digit PIN until blocked; force-stop during the block; then unlock with the correct legacy PIN after the block ends. | Five free wrong attempts, the sixth blocks; force-stop does not clear the block; correct legacy PIN works after the delay. A block is not bypassed by reopening the app. |
+| L15 | Biometric-only unlock after upgrade (record behaviour) | Upgrade a build with a legacy four-digit PIN and biometric unlock on. Unlock only with biometric first, then lock and unlock with the legacy PIN. | Record whether the prompt appears after biometric-only unlock. From the code it does not appear until the first successful PIN unlock, because the legacy flag is written only by PIN verification. `SECURITY.md` treats this as a known limitation to decide. |
 
 ### Lock-screen results
 
@@ -91,6 +98,100 @@ pass for the behaviour the audit names.
 | L8 Reboot |  |  |  |
 | L9 Encrypted-wallet gate |  |  |  |
 | L10 Passkey change |  |  |  |
+| L11 Legacy PIN unlocks after upgrade |  |  |  |
+| L12 Prompt text and dismissal |  |  |  |
+| L13 Upgrade now and PIN change |  |  |  |
+| L14 Legacy PIN throttle |  |  |  |
+| L15 Biometric-only upgrade behaviour |  |  |  |
+
+### Legacy-PIN upgrade checks — exact procedure
+
+These checks cover AUTH-03. The unit tests pin the flag lifecycle only; they do not prove that an
+older wallet upgrades in place, that the Keystore store survives the install, or that the Compose
+dialog and Settings flow work on a phone.
+
+Setup for L11–L14:
+
+1. Build an older debug APK from 0ace1c9 up to just before `94789eb` (the last build with the
+   four-digit PIN floor and the current salted PBKDF2 record), with the same debug signing key.
+   Build the current debug APK from `main`. Write down both commits and `versionName` values.
+2. Install the older APK, set the app-lock PIN to `1234` through Settings → Security → App Lock
+   (PIN), and confirm that `1234` unlocks the app. Do not clear app data.
+3. Install the current APK over it: `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
+4. Force-stop the app: `adb shell am force-stop org.stohncoin.wallet`. Open it again. The lock
+   screen must be the first screen.
+
+L11:
+
+1. On the lock screen, confirm the Unlock button enables with four digits. A prompt must not be
+   visible before unlock, and no balance, address or transaction may be visible.
+2. Enter `1234` and unlock. Record the result.
+3. **Pass:** the lock screen accepts four digits and `1234` opens the wallet. **FAIL:** a legacy
+   four-digit PIN is refused, or the prompt or wallet data appears before unlock.
+
+L12:
+
+1. After the legacy PIN unlock, record the dialog title and text. **Pass:** title is **Upgrade
+   your PIN**; the text says the PIN was set by an older version, is shorter than six digits,
+   the current PIN still works until changed, and the user will not be locked out.
+2. Press **Later**. **Pass:** the dialog closes, the wallet home screen is usable, and the legacy
+   PIN still unlocks after locking the app.
+3. Check that a screenshot is blocked and the recents preview hides wallet content while the
+   prompt is open (the same `FLAG_SECURE` as L3).
+4. Force-stop and relaunch, then unlock with `1234`. Also rotate the device after dismissing the
+   prompt, if rotation is enabled. **Pass:** the prompt returns after the new unlock, after
+   activity recreation and after process restart; dismissal is not stored permanently.
+5. Background the app past the re-lock grace and return. **Pass:** the lock screen appears and the
+   prompt is not shown until the app is unlocked again.
+6. Repeat dismissal with Back and by tapping outside the dialog. **Pass:** each dismisses the
+   prompt for that screen without changing the stored PIN.
+
+L13:
+
+1. Unlock with `1234`, then tap **Upgrade now** on the prompt. **Pass:** the prompt closes and
+   the **Change App Lock PIN** dialog opens directly; Settings → Security is behind it.
+2. Check the dialog title is **Change App Lock PIN** and it shows **Current PIN**, **New PIN (6
+   digits)** and **Confirm PIN**. Cancel it and confirm the Security page is still open and the
+   prompt does not return on its own.
+3. Enter a wrong current PIN such as `0000` and a valid new PIN `123456` twice, then tap **Change
+   PIN**. **Pass:** the dialog shows **Incorrect current PIN**, the PIN is not changed, and `1234`
+   still unlocks. Five wrong current PINs must lead to **Too many attempts. Try again in N
+   seconds.** and no change. After this block, wait for the delay or clear app data if you restart
+   the whole pass.
+4. Unlock again and open the same dialog. Enter the legacy current PIN `1234`. Try a five-digit
+   new PIN, a seven-digit new PIN, mismatched entries, and letters or symbols. **Pass:** the
+   fields accept digits only and stop at six digits; a short, long or mismatched new PIN shows
+   **PINs must match and be 6 digits** and the PIN is not changed.
+5. Enter current PIN `1234` and new PIN `654321` twice, then tap **Change PIN**. **Pass:** toast
+   **PIN changed successfully**, the dialog closes, the App Lock row shows **Enabled · PIN
+   ••••**, and the prompt does not return while the screen stays open.
+6. Force-stop, reopen and try `1234`. **Pass:** the four-digit PIN is refused. Try `654321`.
+   **Pass:** the new PIN unlocks, no **Upgrade your PIN** prompt appears, and it still does not
+   appear after one more force-stop and unlock.
+
+L14:
+
+1. Start again from the upgraded build with the legacy four-digit PIN still active. On the lock
+   screen enter a wrong four-digit PIN until the app blocks. **Pass:** five attempts show
+   **Incorrect PIN**, the sixth shows **Too many attempts** with a delay of about 30 seconds.
+2. Force-stop during the block and reopen. Enter `1234`. **Pass:** the correct legacy PIN is
+   refused while the block remains, and works only after the block ends.
+3. Do the clock and reboot steps from L4 once with the legacy PIN if the build supports them.
+   **Pass:** the block is not shortened by a clock change or reboot, as in L4.
+
+L15:
+
+1. On the older build set PIN `1234`, turn Biometric Unlock on, and confirm biometric unlock
+   works. Install the current build over it without clearing data.
+2. Force-stop and unlock using only biometrics. Record whether **Upgrade your PIN** appears.
+   **Expected from code:** it does not appear, because `KEY_LEGACY_PIN` is written only when a
+   PIN is submitted successfully, and the older build did not write the key.
+3. Lock, choose the PIN fallback, and unlock with `1234`. **Pass for the check:** the legacy PIN
+   works and the prompt appears after this PIN unlock. Then lock and unlock with biometrics again
+   and record whether the prompt appears now that the flag is set.
+4. Do not mark L15 PASS or FAIL on the missing first prompt alone; record the result as a known
+   limitation. A follow-up must decide whether the prompt should also detect legacy PINs after a
+   biometric-only unlock.
 
 ## Part 3 — Real-node recovery scenarios
 
@@ -208,8 +309,9 @@ adb shell run-as org.stohncoin.wallet rm -f files/fill.bin
 
 ## Release rule
 
-Run R1–R7, L1–L10, N1–N12 and S1–S11 on at least one arm64 physical device (and the second device
-for R3, R6 and R7). A FAIL in R1–R3 means stop: the RPC endpoint or P2P listener is exposed. A FAIL in N2,
+Run R1–R7, L1–L15, N1–N12 and S1–S11 on at least one arm64 physical device (and the second device
+for R3, R6 and R7). A FAIL in L11 or L13 means stop: a legacy PIN can lock the user out or the new
+six-digit rule is not enforced. A FAIL in R1–R3 means stop: the RPC endpoint or P2P listener is exposed. A FAIL in N2,
 N3, N4, N7, N8 or N9 means stop: the wallet can lose or duplicate payment evidence. A FAIL in S4 or
 S5 means stop: a storage failure can change wallet data or hide a payment. Any test that
 could not be produced on the real chain (for example a reorg) stays `NOT RUN` until a controlled
