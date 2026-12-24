@@ -108,7 +108,22 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const nonceStore = createNonceStore(config.nonceTtlSeconds);
   const app = createApp({ googleClient, config, nonceStore });
   const port = Number(process.env.PORT || 8080);
-  app.listen(port, () => {
-    console.log(`play-integrity-verifier listening on ${port}`);
-  });
+  const keyPath = process.env.TLS_KEY_PATH;
+  const certPath = process.env.TLS_CERT_PATH;
+  if (keyPath && certPath) {
+    const { readFileSync } = await import("node:fs");
+    const https = await import("node:https");
+    const server = https.createServer(
+      { key: readFileSync(keyPath), cert: readFileSync(certPath) },
+      app
+    );
+    server.listen(port, () => {
+      console.log(`play-integrity-verifier listening on https://0.0.0.0:${port}`);
+    });
+  } else {
+    console.warn("TLS_KEY_PATH/TLS_CERT_PATH not set: listening over HTTP (dev only)");
+    app.listen(port, () => {
+      console.log(`play-integrity-verifier listening on http://0.0.0.0:${port}`);
+    });
+  }
 }
