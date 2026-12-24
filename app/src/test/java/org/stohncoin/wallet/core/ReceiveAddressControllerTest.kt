@@ -57,7 +57,7 @@ class ReceiveAddressControllerTest {
             return address
         }
 
-        override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject =
+        override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?, readTimeoutMillis: Int): JSONObject =
             when (method) {
                 "getaddressinfo" -> JSONObject().put("ischange", params.optString(0) in changeAddresses)
                 else -> JSONObject()

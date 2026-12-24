@@ -11,7 +11,14 @@ import java.net.URL
  * It lives outside the backend classes so the glibc and native runtimes talk to Core through
  * exactly one client — one place to audit, one place to fix.
  */
-internal class LocalRpc(private val dataDir: File, private val rpcPort: Int, private val walletName: String? = null) {
+internal class LocalRpc(
+    private val dataDir: File,
+    private val rpcPort: Int,
+    private val walletName: String? = null,
+    // Defaults to the five-second read timeout used by every other RPC. Only loadwallet passes a
+    // longer value, because opening a large wallet can take longer than that on a slow device.
+    private val readTimeoutMillis: Int = 5000
+) {
     private fun request(method: String, params: org.json.JSONArray): org.json.JSONObject = request(method) { guarded ->
         org.json.JSONObject().apply {
             put("jsonrpc", "1.0")
@@ -46,7 +53,7 @@ internal class LocalRpc(private val dataDir: File, private val rpcPort: Int, pri
             connection.requestMethod = "POST"
             connection.doOutput = true
             connection.connectTimeout = 2500
-            connection.readTimeout = 5000
+            connection.readTimeout = readTimeoutMillis
             connection.setRequestProperty("Authorization", authorizationHeader(cookie.readBytes()))
             connection.setRequestProperty("Content-Type", "application/json")
             val body = buildBody(guardedMethod)

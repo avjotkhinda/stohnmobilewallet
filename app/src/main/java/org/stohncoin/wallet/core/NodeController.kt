@@ -341,7 +341,11 @@ class NodeController private constructor(context: Context) : SendGateway {
                 // install. Leave the saved name and every wallet file exactly where they are.
                 try {
                     guardStorage("Opening the saved wallet '$savedName'") {
-                        node.rpcCall("loadwallet", org.json.JSONArray().put(savedName))
+                        node.rpcCall(
+                            "loadwallet",
+                            org.json.JSONArray().put(savedName),
+                            readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
+                        )
                     }
                 } catch (t: Throwable) {
                     Log.e("NodeController", "Saved wallet could not be opened: $savedName", t)
@@ -375,7 +379,11 @@ class NodeController private constructor(context: Context) : SendGateway {
         }
         chooseWalletName(directoryNames)?.let { name ->
             guardStorage("Opening the only wallet on disk") {
-                node.rpcCall("loadwallet", org.json.JSONArray().put(name))
+                node.rpcCall(
+                    "loadwallet",
+                    org.json.JSONArray().put(name),
+                    readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
+                )
             }
             setActiveWalletName(name)
             return
@@ -1025,7 +1033,11 @@ class NodeController private constructor(context: Context) : SendGateway {
     walletMutex.withLock {
         val result = guardStorage("Importing the wallet") {
             val imported = CoreWalletMigration(node()).import(source, destination)
-            node().rpcCall("loadwallet", org.json.JSONArray().put(destination.name))
+            node().rpcCall(
+                "loadwallet",
+                org.json.JSONArray().put(destination.name),
+                readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
+            )
             imported
         }
         setActiveWalletName(destination.name)
@@ -1100,7 +1112,11 @@ class NodeController private constructor(context: Context) : SendGateway {
 
     internal suspend fun loadRestoredWallet(walletName: String): Boolean {
         val loaded = runCatching {
-            node().rpcCall("loadwallet", org.json.JSONArray().put(walletName))
+            node().rpcCall(
+                "loadwallet",
+                org.json.JSONArray().put(walletName),
+                readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
+            )
         }.isSuccess
         if (loaded) {
             setActiveWalletName(walletName)

@@ -73,7 +73,7 @@ class NodeControllerStorageFailureTest {
             walletName: String?
         ) = Unit
 
-        override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject =
+        override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?, readTimeoutMillis: Int): JSONObject =
             when (method) {
                 "getwalletinfo" -> JSONObject().put("balance", 0.0).put("unlocked_until", 1L)
                 "walletcreatefundedpsbt" -> {

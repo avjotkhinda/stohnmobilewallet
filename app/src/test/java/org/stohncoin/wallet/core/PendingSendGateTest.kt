@@ -109,7 +109,7 @@ class PendingSendGateTest {
             if (method == "walletpassphrase" && unlockDelayMillis > 0L) delay(unlockDelayMillis)
         }
 
-        override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject =
+        override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?, readTimeoutMillis: Int): JSONObject =
             when (method) {
                 "getwalletinfo" -> JSONObject().put("balance", 0.0).put("unlocked_until", 1L)
                 "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
@@ -224,7 +224,7 @@ class PendingSendGateTest {
                 dumpFile: File?,
                 walletFormat: String?
             ): RuntimeBackend.ToolResult = RuntimeBackend.ToolResult(0, "", "")
-            override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject =
+            override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?, readTimeoutMillis: Int): JSONObject =
                 when (method) {
                     "getwalletinfo" -> JSONObject().put("balance", 0.0)
                     "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")

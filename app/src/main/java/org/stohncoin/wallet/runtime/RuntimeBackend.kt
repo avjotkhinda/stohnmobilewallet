@@ -79,8 +79,19 @@ interface RuntimeBackend {
         info
     }
 
-    suspend fun rpcCall(method: String, params: org.json.JSONArray = org.json.JSONArray(), walletName: String? = null): org.json.JSONObject =
-        withContext(Dispatchers.IO) { LocalRpc(dataDir, rpcPort, walletName).objectResult(method, params) }
+    suspend fun rpcCall(
+        method: String,
+        params: org.json.JSONArray = org.json.JSONArray(),
+        walletName: String? = null,
+        // Per-call read timeout. Defaults to the five-second value used by every RPC. Callers that
+        // know an RPC can take longer (loadwallet on a slow device or a large wallet database) pass
+        // a larger value here instead of relying on a retry, which risked an "already loaded"
+        // failure if Core finished between the timeout and the retry.
+        readTimeoutMillis: Int = 5000
+    ): org.json.JSONObject =
+        withContext(Dispatchers.IO) {
+            LocalRpc(dataDir, rpcPort, walletName, readTimeoutMillis).objectResult(method, params)
+        }
 
     suspend fun rpcString(method: String, params: org.json.JSONArray = org.json.JSONArray(), walletName: String? = null): String =
         withContext(Dispatchers.IO) { LocalRpc(dataDir, rpcPort, walletName).stringResult(method, params) }
@@ -150,6 +161,9 @@ interface RuntimeBackend {
         }
 
     companion object {
+        /** Read timeout for `loadwallet`, which can take longer than the default five seconds. */
+        const val LOAD_WALLET_READ_TIMEOUT_MILLIS = 30000
+
         /** The node data directory, shared with the controller so both sides measure the same tree. */
         fun dataDirectory(context: Context): File = File(File(context.filesDir, "fullmode"), "stohn-data")
 

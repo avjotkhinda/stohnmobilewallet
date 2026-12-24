@@ -230,7 +230,8 @@ class NodeControllerNetworkTest {
             override suspend fun rpcCall(
                 method: String,
                 params: JSONArray,
-                walletName: String?
+                walletName: String?,
+                readTimeoutMillis: Int
             ): JSONObject = when (method) {
                 "loadwallet" -> error("wallet not found")
                 "listwalletdir" -> JSONObject().put("wallets", JSONArray())
@@ -282,7 +283,8 @@ class NodeControllerNetworkTest {
             override suspend fun rpcCall(
                 method: String,
                 params: JSONArray,
-                walletName: String?
+                walletName: String?,
+                readTimeoutMillis: Int
             ): JSONObject = when (method) {
                 "loadwallet" -> { loaded = params.optString(0); JSONObject() }
                 "createwallet" -> { created = true; JSONObject() }
@@ -612,7 +614,7 @@ class NodeControllerNetworkTest {
             ) {
                 if (method == "walletpassphrase") unlocked += passphrases[0].concatToString()
             }
-            override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject =
+            override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?, readTimeoutMillis: Int): JSONObject =
                 when (method) {
                     "getwalletinfo" -> JSONObject().put("balance", 0.0).put("unlocked_until", 1L)
                     "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
@@ -718,7 +720,7 @@ class NodeControllerNetworkTest {
                 trailing: List<Any?>,
                 walletName: String?
             ) = Unit
-            override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject =
+            override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?, readTimeoutMillis: Int): JSONObject =
                 when (method) {
                     "getwalletinfo" -> JSONObject().put("balance", 0.0).put("unlocked_until", 1L)
                     "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
@@ -772,7 +774,7 @@ class NodeControllerNetworkTest {
             override suspend fun stop() = Unit
             override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
                 RuntimeBackend.ToolResult(0, "", "")
-            override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject {
+            override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?, readTimeoutMillis: Int): JSONObject {
                 if (method == "loadwallet") throw org.stohncoin.wallet.runtime.CoreRpcException("Wallet file corrupt")
                 return JSONObject()
             }
@@ -811,7 +813,7 @@ class NodeControllerNetworkTest {
                     trailing: List<Any?>,
                     walletName: String?
                 ) = Unit
-                override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject =
+                override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?, readTimeoutMillis: Int): JSONObject =
                     when (method) {
                         "getwalletinfo" -> JSONObject().put("balance", 0.0).put("unlocked_until", 1L)
                         "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
@@ -870,7 +872,7 @@ class NodeControllerNetworkTest {
             override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
                 RuntimeBackend.ToolResult(0, "", "")
             override suspend fun rpcVoid(method: String, params: JSONArray, walletName: String?) = Unit
-            override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject =
+            override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?, readTimeoutMillis: Int): JSONObject =
                 when (method) {
                     "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
                     "finalizepsbt" -> JSONObject().put("hex", "01000000" + "01" + "00".repeat(32) + "00000000" + "00" + "ffffffff" + "01" + "0000000000000000" + "00" + "00000000").put("complete", true)
@@ -944,7 +946,7 @@ class NodeControllerNetworkTest {
             override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
                 RuntimeBackend.ToolResult(0, "", "")
             override suspend fun rpcVoid(method: String, params: JSONArray, walletName: String?) = Unit
-            override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject = JSONObject()
+            override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?, readTimeoutMillis: Int): JSONObject = JSONObject()
             override suspend fun rpcString(method: String, params: JSONArray, walletName: String?): String = ""
             override suspend fun rpcArray(method: String, params: JSONArray, walletName: String?): JSONArray = JSONArray()
         }

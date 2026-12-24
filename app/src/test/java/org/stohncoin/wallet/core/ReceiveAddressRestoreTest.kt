@@ -63,7 +63,7 @@ class ReceiveAddressRestoreTest {
             return RuntimeBackend.ToolResult(0, "", "")
         }
 
-        override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject =
+        override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?, readTimeoutMillis: Int): JSONObject =
             JSONObject()
 
         override suspend fun rpcString(method: String, params: JSONArray, walletName: String?): String = ""

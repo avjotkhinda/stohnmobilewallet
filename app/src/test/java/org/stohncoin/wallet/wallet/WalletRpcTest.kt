@@ -50,7 +50,7 @@ class WalletRpcTest {
             walletFormat: String?
         ): RuntimeBackend.ToolResult = error("WalletRpc must not shell out to the wallet tool")
 
-        override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?): JSONObject {
+        override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?, readTimeoutMillis: Int): JSONObject {
             record(method, params, walletName)
             return objectReply(method)
         }
