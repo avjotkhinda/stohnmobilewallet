@@ -52,9 +52,14 @@ internal object ProcessRunner {
                 (field.get(process) as? Number)?.toLong()
             }.getOrNull()
             if (pid != null) {
+                // Kill the whole descendant tree, not just the parent or its process group:
+                // a tool may have reparented or moved into its own group, which would let a
+                // negative-pid kill miss it. Walking /proc catches every descendant by parent
+                // pid, and a follow-up group kill covers the common case where the tree was
+                // never split. A failure here only leaves descendants to the OS; the parent is
+                // still destroyed below.
+                runCatching { killTree(pid) }
                 runCatching {
-                    // Kill the whole process group: the tool's descendants share the group when
-                    // they do not call setpgid, and a negative pid targets that group.
                     Runtime.getRuntime().exec(arrayOf("kill", "-KILL", "-$pid"))
                 }
                 runCatching { Runtime.getRuntime().exec(arrayOf("kill", "-KILL", pid.toString())) }
@@ -68,6 +73,39 @@ internal object ProcessRunner {
         stdoutDrain.join(2_000)
         stderrDrain.join(2_000)
         return RuntimeBackend.ToolResult(process.exitValue(), stdout.toString(), stderr.toString())
+    }
+
+    /**
+     * Sends SIGKILL to [root] and every process whose parent chain reaches it, discovered by
+     * walking /proc. Best-effort: missing /proc entries or read failures are ignored, so a process
+     * that exits between the listing and the kill does not abort the cleanup.
+     */
+    private fun killTree(root: Long) {
+        val targets = mutableListOf<Long>()
+        val visited = mutableSetOf<Long>()
+        fun collect(parent: Long) {
+            if (!visited.add(parent)) return
+            targets += parent
+            val procDir = File("/proc")
+            val entries = procDir.listFiles() ?: return
+            for (entry in entries) {
+                val pid = entry.name.toLongOrNull() ?: continue
+                if (pid in visited) continue
+                val stat = runCatching { File(entry, "stat").readText() }.getOrNull() ?: continue
+                // /proc/<pid>/stat: pid (comm) state ppid ... — comm may contain spaces and
+                // parentheses, so read ppid from the last field before the trailing ones by
+                // splitting on the final ')'.
+                val afterComm = stat.substringAfterLast(')')
+                val fields = afterComm.trim().split(Regex("\\s+"))
+                // fields[0] is state, fields[1] is ppid
+                val ppid = fields.getOrNull(1)?.toLongOrNull() ?: continue
+                if (ppid == parent) collect(pid)
+            }
+        }
+        collect(root)
+        for (pid in targets) {
+            runCatching { Runtime.getRuntime().exec(arrayOf("kill", "-KILL", pid.toString())) }
+        }
     }
 
     /**

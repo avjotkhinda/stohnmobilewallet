@@ -373,6 +373,19 @@ request to `main`, and on demand. It builds the Android app and uploads the resu
 fail the run, they are recorded in the repository's **Security** tab, which is where a new one is
 read.
 
+## Runtime-manifest signing key
+
+The runtime-manifest signing key is a trust anchor: a compromised private key lets an attacker
+publish a correctly signed manifest redirecting runtime downloads to attacker-controlled content
+with attacker-selected hashes, and signature verification cannot compensate for that. The key is
+therefore kept outside the repository and outside ordinary CI logs, signing runs only from a
+protected environment with approval gates, and its invocations are audited. Key backup, rotation,
+revocation and emergency response, together with how a client receives a replacement trust
+anchor, are documented in the release runbook. Rotation is not automatic: the built-in manifest
+version floor and the stored high-water mark keep a downgraded or replayed document from being
+accepted, and a replacement anchor reaches clients only through a signed update they can verify
+against the previous one.
+
 ## Reporting
 
 Please do not publish exploitable wallet vulnerabilities as public issues. Contact the project maintainers privately with a concise description, affected version or commit, and reproduction steps. No formal security response SLA is currently established.
