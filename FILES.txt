@@ -141,6 +141,7 @@
 ./app/src/test/java/org/stohncoin/wallet/ui/DatFileNameTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/DiagnosticsSkippedPeerTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/LockScreenTest.kt
+./app/src/test/java/org/stohncoin/wallet/ui/MainActivityCrashHandlerTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/ModeDialogCloseTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/NodeDiagnosticsShareReproTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/NodeStatusPageTest.kt
