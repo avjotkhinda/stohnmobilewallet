@@ -235,13 +235,13 @@ jobs:
     # the token needs actions: read; without this it inherits the repository default and the check
     # fails on scope instead of on a missing commit. Artifact upload uses the runner's own runtime
     # token, so it does not need actions: write here.
-    # The record is pushed with STOHN_RELEASE_RECORD_TOKEN, not the runner's own token: a push
-    # made with GITHUB_TOKEN starts no workflow run, so the commit could not trigger the
-    # required checks. When STOHN_RELEASE_RECORD_TOKEN is unset the last step prints a warning
-    # and exits cleanly, leaving the emitted baseline uncommitted. pull-requests: write stays
-    # declared for the fallback path that opens a record pull request with the runner's token.
+    # The record is pushed to main with STOHN_RELEASE_RECORD_TOKEN when it is set: a push made with
+    # GITHUB_TOKEN starts no workflow run, so the commit could not trigger the required checks.
+    # When that token is unset, the record is committed on a release-record/ branch with the
+    # runner's token and offered as a pull request, so contents: write and pull-requests: write are
+    # needed for the branch push and the pull request. Every other job declares contents: read.
     permissions:
-      contents: read
+      contents: write
       actions: read
       pull-requests: write
     outputs:
@@ -403,13 +403,16 @@ jobs:
 
       # The emitted baseline is the only record of this release: the next release compares the
       # committed runtime/release-baseline.json against this run's artifact, so a record left
-      # uncommitted fails the next run. main takes reviewed, signed commits only, so the record is
-      # committed on a branch and offered as a pull request: the three required checks run on it
-      # like on any other change, and a maintainer decides the merge.
+      # uncommitted fails the next run. With STOHN_RELEASE_RECORD_TOKEN the record is pushed to main
+      # directly. Without it, the record is committed on a release-record/ branch with the runner's
+      # token and offered as a pull request, so the record still lands when a maintainer merges it.
       - name: Offer the emitted release record as a pull request
         if: steps.signing.outputs.configured == 'true'
         env:
           STOHN_RELEASE_RECORD_TOKEN: ${{ secrets.STOHN_RELEASE_RECORD_TOKEN }}
+          RUNNER_TOKEN: ${{ github.token }}
+          # The record token when there is one, the runner's own token otherwise.
+          GH_TOKEN: ${{ secrets.STOHN_RELEASE_RECORD_TOKEN || github.token }}
         run: |
           set -euo pipefail
           # The record is built on top of the current main on every attempt: another push can finish
@@ -424,12 +427,12 @@ jobs:
             python3 -c "import json,sys; print(int(json.load(open(sys.argv[1], encoding='utf-8')).get('versionCode', 0)))" "$1"
           }
           emitted_code=$(version_code "$emitted")
+          record_token="${STOHN_RELEASE_RECORD_TOKEN:-${RUNNER_TOKEN:-}}"
           if [ -z "${STOHN_RELEASE_RECORD_TOKEN:-}" ]; then
-            echo "::warning title=Release record not pushed::STOHN_RELEASE_RECORD_TOKEN is not set; the emitted baseline was not committed."
-            exit 0
+            echo "::notice title=Release record offered as a pull request::STOHN_RELEASE_RECORD_TOKEN is not set; the record is pushed to a release-record branch and offered as a pull request."
           fi
           for attempt in 1 2 3; do
-            git remote set-url origin "https://x-access-token:${STOHN_RELEASE_RECORD_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            git remote set-url origin "https://x-access-token:${record_token}@github.com/${GITHUB_REPOSITORY}.git"
             git fetch origin main
             git reset --hard origin/main
             main_code=$(version_code runtime/release-baseline.json)
@@ -454,11 +457,29 @@ jobs:
               -m "The release job emitted runtime/release-baseline.json and appended the same release to runtime/release-history.json, and the next push compares that committed copy against this run's artifact, so a record left uncommitted fails the next run." \
               -m "🤖 Generated with Codebuff" \
               -m "Co-Authored-By: Codebuff <noreply@codebuff.com>"
-            if git push origin HEAD:main; then
-              exit 0
+            if [ -n "${STOHN_RELEASE_RECORD_TOKEN:-}" ]; then
+              if git push origin HEAD:main; then
+                exit 0
+              fi
+              continue
             fi
+            branch="release-record/${version_name}-${emitted_code}"
+            if ! git push --force origin "HEAD:refs/heads/${branch}"; then
+              continue
+            fi
+            pr_url=$(gh pr list --head "$branch" --base main --state open --json url --jq '.[0].url // empty')
+            if [ -z "$pr_url" ]; then
+              pr_url=$(gh pr create --base main --head "$branch" \
+                --title "Record the ${record} release baseline" \
+                --body "The release job emitted \`runtime/release-baseline.json\` and appended the same release to \`runtime/release-history.json\`. Run: ${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}")
+            fi
+            echo "opened the pull request for ${record}: ${pr_url}"
+            # A branch pushed and a pull request opened with GITHUB_TOKEN start no workflow run, so
+            # the required checks stay pending until a maintainer closes and reopens the request.
+            echo "::warning title=Record pull request will not run its checks::opened with the runner's GITHUB_TOKEN. Close and reopen the pull request once to start build, release-smoke and 'Verification metadata is minimal and complete', or set STOHN_RELEASE_RECORD_TOKEN so they run by themselves."
+            exit 0
           done
-          echo "::error title=Release record not committed::the emitted baseline could not be pushed to main after 3 attempts"
+          echo "::error title=Release record not committed::the emitted baseline could not be pushed after 3 attempts"
           exit 1
 
       - name: Remove the release signing key
