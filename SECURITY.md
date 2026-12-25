@@ -373,6 +373,38 @@ request to `main`, and on demand. It builds the Android app and uploads the resu
 fail the run, they are recorded in the repository's **Security** tab, which is where a new one is
 read.
 
+CodeQL analyses the Kotlin files that `:app:assembleDebug` compiles, which is the whole
+`app/src/main` source set: 56 files. That set is the shipped app, and it is where every
+security-sensitive path lives, so all of it is scanned:
+
+- `security/` (7): `AddressBookKey`, `AppAuthManager`, `BiometricKey`, `LockGate`, `PinHasher`,
+  `PinThrottle`, `Utf8Chars`.
+- `wallet/` (15): backup crypto, manifest, verifier, backup manager, address book, address
+  poisoning, amounts, scrypt, storage failures, migration, RPC (`WalletRpc`).
+- `runtime/` (16): core log/shutdown, embedded Linux runtime, key export guard, local RPC,
+  native runtime, process runner, runtime backend/installer/manifest/transport/temp, signed
+  manifest, stale core, testnet peer, wallet tool args.
+- `core/` (9): app update, node controller/service/storage, payment notifier, pending send,
+  seed connection self-test, send gateway, sync progress.
+- `ui/` (8): coins, lock, node status, send/receive, settings, main screen, transactions,
+  common UI helpers.
+- `MainActivity` (1).
+
+The remaining 98 Kotlin files in the repository are not compiled by `assembleDebug` and are
+expected exclusions:
+
+- 92 files under `app/src/test/` (unit tests, including Robolectric tests).
+- 3 files under `app/src/androidTest/` (instrumented tests).
+- 3 Gradle build scripts (`build.gradle.kts`, `app/build.gradle.kts`, `settings.gradle.kts`).
+
+These are not shipped code: they are compiled only by the test tasks or by Gradle itself, and
+they are covered by the test suites, detekt and the verification tasks instead. No
+security-sensitive path is skipped by this, because all of it lives in `app/src/main`; the check
+above (every one of the 56 main files produces a class in `compileDebugKotlin`) confirms that.
+No CodeQL config or build change is needed for coverage. Native libraries under
+`app/src/main/jniLibs` and the shell scripts under `scripts/` and `tools/` are outside CodeQL's
+`java-kotlin` language and are covered by their own pins and verification scripts.
+
 ## Runtime-manifest signing key
 
 The runtime-manifest signing key is a trust anchor: a compromised private key lets an attacker

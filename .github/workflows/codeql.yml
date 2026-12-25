@@ -55,7 +55,10 @@ jobs:
           languages: java-kotlin
           build-mode: manual
       # Debug, not release: the extractor only needs the compiled classes, and the debug variant
-      # needs no signing configuration.
+      # needs no signing configuration. This compiles the whole app/src/main source set (56 Kotlin
+      # files), which is the shipped app and holds every security-sensitive path. The 92 unit-test
+      # files, 3 androidTest files and 3 Gradle .kts scripts are not compiled here and are expected
+      # exclusions; see SECURITY.md "Code scanning".
       - name: Build the debug APK for extraction
         run: ./gradlew :app:assembleDebug
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
