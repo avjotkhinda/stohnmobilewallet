@@ -1081,33 +1081,43 @@ fun ReceivePage(
                     ReceiveAction(
                         label = "Share",
                         icon = Icons.Default.Share,
-                        onClick = {
-                            val intent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, currentAddress)
+                                                    onClick = {
+                            runCatching {
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, currentAddress)
+                                }
+                                context.startActivity(Intent.createChooser(intent, "Share Stohn address"))
+                            }.onFailure { t ->
+                                android.util.Log.e("StohnWallet", "share address failed", t)
+                                toast(context, "Could not share address: ${t.message ?: "unknown error"}", short = true)
                             }
-                            context.startActivity(Intent.createChooser(intent, "Share Stohn address"))
                         },
                         modifier = Modifier.weight(1f)
                     )
                     ReceiveAction(
                         label = "QR Image",
                         icon = Icons.Default.QrCode2,
-                        onClick = {
-                            val png = bitmap?.let { b -> shareableQrImage(context, b) }
-                            if (png == null) {
-                                toast(context, "Unable to build the QR image", short = true)
-                                return@ReceiveAction
+                                                    onClick = {
+                            runCatching {
+                                val png = bitmap?.let { b -> shareableQrImage(context, b) }
+                                if (png == null) {
+                                    toast(context, "Unable to build the QR image", short = true)
+                                    return@runCatching
+                                }
+                                val uri = androidx.core.content.FileProvider.getUriForFile(
+                                    context, context.packageName + ".fileprovider", png
+                                )
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "image/png"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(intent, "Share Stohn QR code"))
+                            }.onFailure { t ->
+                                android.util.Log.e("StohnWallet", "share QR failed", t)
+                                toast(context, "Could not share QR code: ${t.message ?: "unknown error"}", short = true)
                             }
-                            val uri = androidx.core.content.FileProvider.getUriForFile(
-                                context, context.packageName + ".fileprovider", png
-                            )
-                            val intent = Intent(Intent.ACTION_SEND).apply {
-                                type = "image/png"
-                                putExtra(Intent.EXTRA_STREAM, uri)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(Intent.createChooser(intent, "Share Stohn QR code"))
                         },
                         modifier = Modifier.weight(1f)
                     )
