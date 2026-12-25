@@ -408,6 +408,21 @@ fun shareableQrImage(context: Context, bitmap: android.graphics.Bitmap): File? =
 }.getOrNull()
 
 
+/**
+ * Most text a share Intent may carry inline. Every Intent extra goes through Binder, whose
+ * transaction buffer is about 1 MiB on Android; a multi-megabyte log in EXTRA_TEXT crashed the
+ * app with TransactionTooLargeException when the chooser started.
+ */
+internal const val MAX_INLINE_SHARE_CHARS = 64 * 1024
+
+/**
+ * EXTRA_TEXT for a shared file: the text itself while it is small, and only a note naming the
+ * attached file once it is larger. The file still goes along as EXTRA_STREAM, which has no size
+ * limit, so the recipient gets every byte of a big log without the Intent exceeding Binder.
+ */
+internal fun shareInlineText(text: String, filename: String): String =
+    if (text.length <= MAX_INLINE_SHARE_CHARS) text else "$filename is attached."
+
 /** Writes a plain-text file into the cache share folder and launches a chooser to send it as text/plain. */
 fun shareTextFile(
     context: Context,
@@ -426,7 +441,7 @@ fun shareTextFile(
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_STREAM, uri)
-        putExtra(Intent.EXTRA_TEXT, text)
+        putExtra(Intent.EXTRA_TEXT, shareInlineText(text, filename))
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     context.startActivity(Intent.createChooser(intent, title))
