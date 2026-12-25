@@ -463,7 +463,13 @@ fun shareTextFile(
  * Shares a crash log built from the app-private ring buffer via the system share chooser.
  */
 fun shareCrashLog(context: Context, chooserTitle: String): Throwable? =
-    shareTextFile(context, redactDiagnostics(CrashLogCapture.buildLog()), chooserTitle, filename = "stohn-crash-log.txt")
+    runCatching {
+        shareTextFile(context, redactDiagnostics(CrashLogCapture.buildLog()), chooserTitle, filename = "stohn-crash-log.txt")
+    }.getOrElse { t ->
+        android.util.Log.e("StohnWallet", "shareCrashLog failed", t)
+        toast(context, "Could not share crash log: ${t.message ?: "unknown error"}")
+        t
+    }
 
 /** Masks addresses, transaction ids and other sensitive values before a log is shared. */
 fun redactDiagnostics(text: String): String {
