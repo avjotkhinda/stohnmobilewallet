@@ -49,7 +49,7 @@ fun CoinsPage(
         try {
             utxos = withContext(Dispatchers.IO) { node.unspent() }
         } catch (t: Throwable) {
-            error = t.message ?: "Could not load coins"
+            error = "${t.message ?: "Could not load coins"} (${failureCause(t)})"
         } finally {
             loading = false
         }

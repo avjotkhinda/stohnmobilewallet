@@ -263,7 +263,7 @@ fun StohnWalletScreen(
                     Toast.makeText(context, "Imported ${info.format} wallet.dat", Toast.LENGTH_LONG).show()
                     refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi }
                 }.onFailure {
-                    Toast.makeText(context, "Import failed: ${it.message ?: "wallet could not be migrated"}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, "Import failed: ${it.message ?: "wallet could not be migrated"} (${failureCause(it)})", Toast.LENGTH_LONG).show()
                 }
             } finally {
                 staged.delete()
@@ -447,7 +447,7 @@ fun StohnWalletScreen(
                 verifySource = staged
             } catch (t: Throwable) {
                 backupVerification = null
-                backupVerifyError = t.message ?: "The backup could not be verified"
+                backupVerifyError = "${t.message ?: "The backup could not be verified"} (${failureCause(t)})"
                 verifySource?.delete()
                 verifySource = null
                 staged.delete()
@@ -806,7 +806,7 @@ fun StohnWalletScreen(
                                                 freeSpace = node.freeBytes()
                                                 Toast.makeText(context, "Storage mode set to ${mode.label}", Toast.LENGTH_LONG).show()
                                             }
-                                            .onFailure { Toast.makeText(context, "Storage mode unchanged: ${it.message}", Toast.LENGTH_LONG).show() }
+                                            .onFailure { Toast.makeText(context, "Storage mode unchanged: ${failureCause(it)}", Toast.LENGTH_LONG).show() }
                                         busy = false
                                     }
                                 },
@@ -815,7 +815,7 @@ fun StohnWalletScreen(
                                         busy = true
                                         runCatching { node.applyNetwork(network) }
                                             .onSuccess { Toast.makeText(context, "Network set to ${network.label}", Toast.LENGTH_LONG).show() }
-                                            .onFailure { Toast.makeText(context, "Network unchanged: ${it.message}", Toast.LENGTH_LONG).show() }
+                                            .onFailure { Toast.makeText(context, "Network unchanged: ${failureCause(it)}", Toast.LENGTH_LONG).show() }
                                         busy = false
                                     }
                                 },
@@ -847,7 +847,7 @@ fun StohnWalletScreen(
                                         busy = false
                                     }
                                 },
-                                loadPeers = { node.peers() }
+                                loadPeers = { runCatching { node.peers() }.getOrDefault(emptyList()) }
                             )
                         )
                         "security" -> SecurityPage(

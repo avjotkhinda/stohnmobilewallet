@@ -244,7 +244,7 @@ fun SettingsPage(
                             }
                         }
                         .onFailure {
-                            toast(context, it.message ?: "Could not save the payment notification setting", short = false)
+                            toast(context, "${it.message ?: "Could not save the payment notification setting"} (${failureCause(it)})", short = false)
                         }
                 }
             )
@@ -293,7 +293,7 @@ fun SettingsPage(
                     runCatching { PaymentNotifier.setPrivacyEnabled(context, enabled) }
                         .onSuccess { notificationPrivacy = enabled }
                         .onFailure {
-                            toast(context, it.message ?: "Could not save the notification privacy setting", short = false)
+                            toast(context, "${it.message ?: "Could not save the notification privacy setting"} (${failureCause(it)})", short = false)
                         }
                 }
             )
@@ -395,7 +395,7 @@ fun DiagnosticsPage(
                                 toast(context, "Seed self-test finished", short = true)
                             } catch (t: Throwable) {
                                 NodeController.appendDiagnostic(context, "SeedSelfTest", "failed", t)
-                                toast(context, "Seed self-test failed: ${t.message ?: "unknown error"}")
+                                toast(context, "Seed self-test failed: ${failureCause(t)}")
                             } finally {
                                 content = readNodeDiagnostics(context, maxBytes)
                                 runningSelfTest = false
@@ -1036,6 +1036,9 @@ fun SecurityDialog(node: NodeController, info: WalletRpc.WalletInfoSnapshot?, on
 }
 
 suspend fun refresh(node: NodeController, apply: (Long, List<WalletRpc.WalletTransaction>, WalletRpc.WalletInfoSnapshot) -> Unit) {
-    val info = node.walletInfo()
-    apply(info.balanceSatoshis, node.transactions(), info)
+    // A stopped node has no RPC to answer; keep the last known balance on screen instead of
+    // throwing during composition. Other failures degrade the same way.
+    val info = runCatching { node.walletInfo() }.getOrNull() ?: return
+    val transactions = runCatching { node.transactions() }.getOrDefault(emptyList())
+    apply(info.balanceSatoshis, transactions, info)
 }

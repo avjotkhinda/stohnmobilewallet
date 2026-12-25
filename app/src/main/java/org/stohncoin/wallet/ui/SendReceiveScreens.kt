@@ -402,7 +402,7 @@ fun SendPage(
                     scope.launch {
                         onBusy(true)
                         runCatching { estimate = node.estimateFee(address, amount, subtractFee, confTarget, selectedInputs) }
-                            .onFailure { toast(context, "Fee estimate failed: ${it.message}") }
+                            .onFailure { toast(context, "Fee estimate failed: ${failureCause(it)}") }
                         onBusy(false)
                     }
                 },
@@ -1090,7 +1090,9 @@ fun ReceivePage(
                                 context.startActivity(Intent.createChooser(intent, "Share Stohn address"))
                             }.onFailure { t ->
                                 android.util.Log.e("StohnWallet", "share address failed", t)
-                                toast(context, "Could not share address: ${t.message ?: "unknown error"}", short = true)
+                                NodeController.appendDiagnostic(context, "ShareAddress", "share address failed", t)
+                                runCatching { CrashLogCapture.append("share address failed: ${failureCause(t)}") }
+                                toast(context, "Could not share address: ${failureCause(t)}", short = true)
                             }
                         },
                         modifier = Modifier.weight(1f)
@@ -1116,7 +1118,9 @@ fun ReceivePage(
                                 context.startActivity(Intent.createChooser(intent, "Share Stohn QR code"))
                             }.onFailure { t ->
                                 android.util.Log.e("StohnWallet", "share QR failed", t)
-                                toast(context, "Could not share QR code: ${t.message ?: "unknown error"}", short = true)
+                                NodeController.appendDiagnostic(context, "ShareQr", "share QR failed", t)
+                                runCatching { CrashLogCapture.append("share QR failed: ${failureCause(t)}") }
+                                toast(context, "Could not share QR code: ${failureCause(t)}", short = true)
                             }
                         },
                         modifier = Modifier.weight(1f)

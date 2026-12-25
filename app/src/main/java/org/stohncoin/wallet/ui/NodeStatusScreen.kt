@@ -345,7 +345,7 @@ fun NodeStatusPage(
                                             NodeController.appendDiagnostic(context, "SeedSelfTest", SeedConnectionSelfTest.report(result))
                                         } catch (t: Throwable) {
                                             if (episode == zeroPeerEpisode) {
-                                                connectionTest = "Connection test failed: ${t.message ?: "unknown error"}"
+                                                connectionTest = "Connection test failed: ${t.message ?: "unknown error"} (${failureCause(t)})"
                                             }
                                             NodeController.appendDiagnostic(context, "SeedSelfTest", "failed", t)
                                         } finally {
@@ -522,7 +522,7 @@ internal fun CustomPeerDialogBody(network: RuntimeBackend.Network, state: Custom
                             }
                         }
                     } catch (t: Throwable) {
-                        state.checkResult = "Reachability check failed: ${t.message ?: "unknown error"}"
+                        state.checkResult = "Reachability check failed: ${t.message ?: "unknown error"} (${failureCause(t)})"
                     } finally {
                         state.checking = false
                     }
@@ -579,7 +579,7 @@ private fun ConnectedPeersSection(running: Boolean, peerCount: Int, loadPeers: s
             error = null
         } catch (t: Throwable) {
             // Keep the last good list on screen; only a first failure replaces it with an error.
-            if (peers == null) error = t.message ?: "Stohn Core did not return its peers"
+            if (peers == null) error = "${t.message ?: "Stohn Core did not return its peers"} (${failureCause(t)})"
         } finally {
             refreshing = false
         }

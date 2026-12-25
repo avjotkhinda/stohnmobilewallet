@@ -349,14 +349,27 @@ fun runOnMainSafe(context: Context, action: () -> Unit, failurePrefix: String = 
     android.os.Handler(android.os.Looper.getMainLooper()).post {
         runCatching(action).onFailure { t ->
             android.util.Log.e("StohnWallet", "runOnMainSafe failed", t)
-            toast(context, "$failurePrefix: ${t.message ?: "unknown error"}", short = true)
+            toast(context, "$failurePrefix: ${failureCause(t)}", short = true)
         }
     }
 }
 
 fun copy(context: Context, text: String) {
+    val clipboard = clipboardOrNull(context)
+    if (clipboard == null) {
+        // The lookup itself failed or returned nothing, so the copy cannot proceed. Recover the
+        // original throw when there is one, otherwise report a missing clipboard service, and keep
+        // the reason in diagnostics so it can be reported instead of disappearing.
+        val failure = runCatching { context.getSystemService(ClipboardManager::class.java) }.exceptionOrNull()
+            ?: IllegalStateException("clipboard unavailable")
+        android.util.Log.e("StohnWallet", "copy failed", failure)
+        NodeController.appendDiagnostic(context, "Copy", "copy failed", failure)
+        runCatching { CrashLogCapture.append("copy failed: ${failureCause(failure)}") }
+        runCatching { CrashLogCapture.appendException(failure) }
+        toast(context, "Could not copy: ${failureCause(failure)}", short = true)
+        return
+    }
     runCatching {
-        val clipboard = clipboardOrNull(context) ?: return
         clipboard.setPrimaryClip(addressClip(text))
         // Drop the copied value from the clipboard shortly after, so it does not linger for other apps.
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
@@ -369,7 +382,10 @@ fun copy(context: Context, text: String) {
         Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
     }.onFailure { t ->
         android.util.Log.e("StohnWallet", "copy failed", t)
-        toast(context, "Could not copy: ${t.message ?: "unknown error"}", short = true)
+        NodeController.appendDiagnostic(context, "Copy", "copy failed", t)
+        runCatching { CrashLogCapture.append("copy failed: ${failureCause(t)}") }
+        runCatching { CrashLogCapture.appendException(t) }
+        toast(context, "Could not copy: ${failureCause(t)}", short = true)
     }
 }
 
@@ -472,7 +488,10 @@ fun shareTextFile(
         context.startActivity(Intent.createChooser(intent, title))
     }.onFailure { t ->
         android.util.Log.e("StohnWallet", "shareTextFile failed", t)
-        toast(context, "Could not share: ${t.message ?: "unknown error"}")
+        NodeController.appendDiagnostic(context, "Share", "shareTextFile failed", t)
+        runCatching { CrashLogCapture.append("shareTextFile failed: ${failureCause(t)}") }
+        runCatching { CrashLogCapture.appendException(t) }
+        toast(context, "Could not share: ${failureCause(t)}")
     }
 }
 
@@ -485,7 +504,10 @@ fun shareCrashLog(context: Context, chooserTitle: String) {
         shareTextFile(context, redactDiagnostics(CrashLogCapture.buildLog()), chooserTitle, filename = "stohn-crash-log.txt")
     }.onFailure { t ->
         android.util.Log.e("StohnWallet", "shareCrashLog failed", t)
-        toast(context, "Could not share crash log: ${t.message ?: "unknown error"}")
+        NodeController.appendDiagnostic(context, "ShareCrashLog", "shareCrashLog failed", t)
+        runCatching { CrashLogCapture.append("shareCrashLog failed: ${failureCause(t)}") }
+        runCatching { CrashLogCapture.appendException(t) }
+        toast(context, "Could not share crash log: ${failureCause(t)}")
     }
 }
 
@@ -799,6 +821,28 @@ const val MAX_BACKUP_BYTES = 600L * 1024 * 1024
  * coroutine that can resume on another thread; posting keeps a result message from replacing the
  * outcome with a crash.
  */
+/** True when [t] (or one of its causes) means the node is not running. */
+fun Throwable.isNodeDownFailure(): Boolean {
+    var current: Throwable? = this
+    while (current != null) {
+        val message = current.message?.lowercase(java.util.Locale.ROOT).orEmpty()
+        if (message.contains("node is not running") ||
+            message.contains("full mode node") ||
+            message.contains("node is down") ||
+            message.contains("node is stopped") ||
+            message.contains("node not running")
+        ) {
+            return true
+        }
+        current = current.cause
+    }
+    return false
+}
+
+/** Says whether [t] is due to the node being down or a device issue. */
+fun failureCause(t: Throwable?): String =
+    if (t?.isNodeDownFailure() == true) "due to the node being down" else "due to a device issue"
+
 fun toast(context: Context, message: String, short: Boolean = false) {
     val duration = if (short) Toast.LENGTH_SHORT else Toast.LENGTH_LONG
     Handler(Looper.getMainLooper()).post {

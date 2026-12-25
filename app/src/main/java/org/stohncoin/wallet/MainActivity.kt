@@ -30,6 +30,7 @@ import org.stohncoin.wallet.security.AppAuthManager
 import org.stohncoin.wallet.security.LockGate
 import org.stohncoin.wallet.ui.LockScreen
 import org.stohncoin.wallet.ui.StohnWalletScreen
+import org.stohncoin.wallet.ui.failureCause
 import org.stohncoin.wallet.ui.toast
 
 class MainActivity : FragmentActivity() {
@@ -122,6 +123,17 @@ class MainActivity : FragmentActivity() {
         )
     }
 
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        return try {
+            super.dispatchTouchEvent(ev)
+        } catch (t: Throwable) {
+            NodeController.appendDiagnostic(applicationContext, "Uncaught", "thread=${Thread.currentThread()}", t)
+            runCatching { android.util.Log.e("StohnWallet", "Touch dispatch failed", t) }
+            toast(applicationContext, "Something went wrong: ${failureCause(t)}")
+            true
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -148,7 +160,18 @@ class MainActivity : FragmentActivity() {
                     NodeController.appendDiagnostic(context, "Uncaught", "thread=$thread", throwable)
                     // Best effort: ask Core to flush and close the wallet before the process dies.
                     runCatching { NodeController.requestGracefulStopOnCrash(context) }
-                    previousHandler?.uncaughtException(thread, throwable)
+                    // Compose onClick handlers run on the main thread. Swallow an unhandled throw
+                    // there so one bad action shows a message instead of killing the app. The
+                    // diagnostic above is already recorded, so the failure is not lost. Background
+                    // threads keep the previous handler, so real background bugs still surface.
+                    if (thread === android.os.Looper.getMainLooper().thread) {
+                        runCatching {
+                            android.util.Log.e("StohnWallet", "Uncaught throwable on main thread", throwable)
+                            toast(context, "Something went wrong: ${failureCause(throwable)}")
+                        }
+                    } else {
+                        previousHandler?.uncaughtException(thread, throwable)
+                    }
                 }
                 crashHandlerInstalled = true
             }

@@ -950,7 +950,18 @@ class NodeController private constructor(context: Context) : SendGateway {
         }
 
     /** Peers Core is connected to, for the Node Status peer list. Node-level, so no wallet lock. */
-    suspend fun peers(): List<WalletRpc.PeerInfo> = walletRpc().peerInfo()
+    suspend fun peers(): List<WalletRpc.PeerInfo> {
+        // A stopped node has no RPC to answer; degrade to an empty list instead of throwing.
+        if (!_state.value.isRunning) return emptyList()
+        return try {
+            walletRpc().peerInfo()
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            android.util.Log.w("NodeController", "peers() failed", t)
+            emptyList()
+        }
+    }
     suspend fun unspent(): List<WalletRpc.Utxo> = walletMutex.withLock {
         guardStorage("Loading spendable coins") { walletRpc().unspent() }
     }
