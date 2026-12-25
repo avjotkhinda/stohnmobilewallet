@@ -1105,7 +1105,7 @@ internal fun WalletHome(
                     }
                     if (state.isRunning) skippedPeer?.let { peer -> IgnoredPeerWarning(peer) }
                     if (state.canStart) {
-                        OutlinedButton(onClick = { node.start() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Start node") }
+                        OutlinedButton(onClick = { runCatching { node.start() } }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Start node") }
                     }
                 }
             }

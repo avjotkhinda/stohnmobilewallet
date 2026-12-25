@@ -337,15 +337,22 @@ fun EmptyCard(text: String) {
 
 
 fun copy(context: Context, text: String) {
-    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
-    clipboard.setPrimaryClip(addressClip(text))
-    // Drop the copied value from the clipboard shortly after, so it does not linger for other apps.
-    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-        if (clipboard.hasPrimaryClip() && clipboard.primaryClip?.getItemAt(0)?.text?.toString() == text) {
-            clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
-        }
-    }, 30_000L)
-    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+    runCatching {
+        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+        clipboard.setPrimaryClip(addressClip(text))
+        // Drop the copied value from the clipboard shortly after, so it does not linger for other apps.
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            runCatching {
+                if (clipboard.hasPrimaryClip() && clipboard.primaryClip?.getItemAt(0)?.text?.toString() == text) {
+                    clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
+                }
+            }
+        }, 30_000L)
+        Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+    }.onFailure { t ->
+        android.util.Log.e("StohnWallet", "copy failed", t)
+        toast(context, "Could not copy: ${t.message ?: "unknown error"}", short = true)
+    }
 }
 
 
