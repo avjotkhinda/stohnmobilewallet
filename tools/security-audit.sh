@@ -159,8 +159,10 @@ readonly_jobs=$(grep -c '^      contents: read$' "$WORKFLOW" || true)
 # record branch and opens the record pull request with the runner's token. No other job may write.
 writable_jobs=$(grep -c '^      contents: write$' "$WORKFLOW" || true)
 (( writable_jobs == 1 )) || fail "$writable_jobs jobs ask for contents: write; only the release job may, for the record branch"
-awk '/^  [A-Za-z0-9_-]+:$/ { in_release = ($0 == "  release:") } in_release' "$WORKFLOW" \
-  | grep -q '^      contents: write$' \
+# The block is read into a variable first: "awk | grep -q" lets grep exit early, and pipefail then
+# turns awk's SIGPIPE into a failure that depends on timing rather than on the file.
+release_block=$(awk '/^  [A-Za-z0-9_-]+:$/ { in_release = ($0 == "  release:") } in_release' "$WORKFLOW")
+grep -q '^      contents: write$' <<<"$release_block" \
   || fail "contents: write is not on the release job, which needs it only for the record branch"
 # The new gates (doc names and script modes) are only effective if the workflow still runs them;
 # a step dropped from android-build.yml would let a renamed or non-executable script land uncaught.
