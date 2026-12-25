@@ -1,6 +1,8 @@
 package org.stohncoin.wallet.runtime
 
+import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -46,5 +48,96 @@ class ProcessRunnerTest {
 
         assertEquals(7, result.exitCode)
         assertEquals("", result.stdout)
+    }
+
+    private fun fakeTool(): File {
+        val url = javaClass.getResource("/org/stohncoin/wallet/runtime/fake_descendant_tool.sh")
+            ?: error("missing fake_descendant_tool.sh resource")
+        val target = File.createTempFile("fake_descendant_tool", ".sh")
+        target.deleteOnExit()
+        url.openStream().use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+        target.setExecutable(true)
+        return target
+    }
+
+    private fun alive(pid: Long): Boolean = File("/proc/$pid").exists()
+
+    @Test
+    fun `a timed out parent takes its descendant with it`() {
+        val tool = fakeTool()
+        val pidFile = File.createTempFile("descendant", ".pid")
+        pidFile.deleteOnExit()
+
+        var thrown = false
+        try {
+            ProcessRunner.run(listOf("/bin/sh", tool.absolutePath, pidFile.absolutePath), label = "probe", timeoutSeconds = 1)
+        } catch (e: IllegalStateException) {
+            thrown = true
+            assertTrue("timeout must be reported", e.message?.contains("timed out") == true)
+        }
+        assertTrue("ProcessRunner must throw on timeout", thrown)
+
+        val childPid = pidFile.readText().trim().toLong()
+        // Give the OS a moment to reap the killed processes.
+        var attempts = 0
+        while (attempts < 20 && alive(childPid)) {
+            Thread.sleep(50)
+            attempts++
+        }
+        assertFalse("descendant $childPid survived the timeout", alive(childPid))
+    }
+
+    @Test
+    fun `a cancelled run kills its descendant`() {
+        val tool = fakeTool()
+        val pidFile = File.createTempFile("descendant", ".pid")
+        pidFile.deleteOnExit()
+
+        val worker = Thread {
+            try {
+                ProcessRunner.run(listOf("/bin/sh", tool.absolutePath, pidFile.absolutePath), label = "probe", timeoutSeconds = 60)
+            } catch (e: Throwable) {
+                // expected: cancelled or interrupted
+            }
+        }
+        worker.start()
+        // Wait for the descendant to be spawned.
+        var waited = 0
+        while (waited < 50 && !pidFile.exists()) { Thread.sleep(20); waited++ }
+        Thread.sleep(200)
+        worker.interrupt()
+        worker.join(5000)
+
+        val childPid = pidFile.readText().trim().toLong()
+        var attempts = 0
+        while (attempts < 20 && alive(childPid)) {
+            Thread.sleep(50)
+            attempts++
+        }
+        assertFalse("descendant $childPid survived cancellation", alive(childPid))
+    }
+
+    @Test
+    fun `a completed run leaves no descendant behind`() {
+        val tool = fakeTool()
+        val pidFile = File.createTempFile("descendant", ".pid")
+        pidFile.deleteOnExit()
+        // Make the descendant exit quickly by overriding the sleep with a short one: instead,
+        // drive a tiny script that spawns a child that exits at once.
+        val script = File.createTempFile("short_tool", ".sh")
+        script.deleteOnExit()
+        script.writeText("#!/bin/sh\nsleep 0 &\nchild=\$!\necho \$child > \"\$1\"\nwait \$child\n")
+        script.setExecutable(true)
+
+        val result = ProcessRunner.run(listOf("/bin/sh", script.absolutePath, pidFile.absolutePath), label = "probe", timeoutSeconds = 5)
+        assertEquals(0, result.exitCode)
+
+        val childPid = pidFile.readText().trim().toLong()
+        var attempts = 0
+        while (attempts < 20 && alive(childPid)) {
+            Thread.sleep(50)
+            attempts++
+        }
+        assertFalse("descendant $childPid survived a normal exit", alive(childPid))
     }
 }

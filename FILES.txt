@@ -184,6 +184,7 @@
 ./app/src/test/java/org/stohncoin/wallet/wallet/WalletBackupVerifierTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/WalletRpcTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/WalletToolArgsTest.kt
+./app/src/test/resources/org/stohncoin/wallet/runtime/fake_descendant_tool.sh
 ./app/src/test/resources/robolectric.properties
 ./app/src/test/resources/wallets/wallet-bdb-encrypted.dat
 ./app/src/test/resources/wallets/wallet-bdb.dat

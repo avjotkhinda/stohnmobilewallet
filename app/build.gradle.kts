@@ -231,6 +231,9 @@ val copyRobolectricRuntime by tasks.registering(CopyRobolectricRuntimeTask::clas
 
 tasks.withType<Test>().configureEach {
     dependsOn(copyRobolectricRuntime)
+    // ProcessRunner reads the child's pid reflectively; the module system hides java.lang internals
+    // by default on JDK 9+, so open them for the test JVM.
+    jvmArgs("--add-opens", "java.base/java.lang=ALL-UNNAMED")
     // No runtime download: the jar is already unpacked under the name Robolectric asks for.
     systemProperty("robolectric.offline", "true")
     systemProperty("robolectric.dependency.dir", robolectricRuntimeDir.get().asFile.absolutePath)
