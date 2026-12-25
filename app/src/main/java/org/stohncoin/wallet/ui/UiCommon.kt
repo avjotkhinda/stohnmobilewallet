@@ -336,9 +336,27 @@ fun EmptyCard(text: String) {
 }
 
 
+/** Returns the clipboard service, or null when the device does not provide one. */
+/** Returns a shareable content URI for [file], or null when the provider is unavailable. */
+fun fileProviderUri(context: Context, file: java.io.File): Uri? =
+    runCatching { androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file) }.getOrNull()
+
+fun clipboardOrNull(context: Context): ClipboardManager? =
+    runCatching { context.getSystemService(ClipboardManager::class.java) }.getOrNull()
+
+/** Runs [action] on the main thread, catching any throw and reporting it via toast. */
+fun runOnMainSafe(context: Context, action: () -> Unit, failurePrefix: String = "Could not complete action") {
+    android.os.Handler(android.os.Looper.getMainLooper()).post {
+        runCatching(action).onFailure { t ->
+            android.util.Log.e("StohnWallet", "runOnMainSafe failed", t)
+            toast(context, "$failurePrefix: ${t.message ?: "unknown error"}", short = true)
+        }
+    }
+}
+
 fun copy(context: Context, text: String) {
     runCatching {
-        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+        val clipboard = clipboardOrNull(context) ?: return
         clipboard.setPrimaryClip(addressClip(text))
         // Drop the copied value from the clipboard shortly after, so it does not linger for other apps.
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
@@ -444,11 +462,7 @@ fun shareTextFile(
         val dir = File(context.cacheDir, "qr-share").apply { mkdirs() }
         val file = File(dir, filename)
         file.outputStream().use { it.write(text.toByteArray(Charsets.UTF_8)) }
-        val uri = androidx.core.content.FileProvider.getUriForFile(
-            context,
-            context.packageName + ".fileprovider",
-            file
-        )
+        val uri = fileProviderUri(context, file) ?: error("file provider unavailable")
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_STREAM, uri)
