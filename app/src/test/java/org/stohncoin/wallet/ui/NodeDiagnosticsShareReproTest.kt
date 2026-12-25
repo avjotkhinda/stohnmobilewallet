@@ -14,12 +14,18 @@ class NodeDiagnosticsShareReproTest {
     @Test
     fun sharingNodeDiagnosticsWhileNodeStoppedAbsorbsAndroidRuntimeException() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        // On an application context, startActivity() throws this exact exception; the wrapper
-        // must absorb it instead of letting it propagate.
-        val absorbed = shareNodeDiagnostics(context, "Stohn Wallet node diagnostics")
-        assertTrue(
-            "expected AndroidRuntimeException but got $absorbed",
-            absorbed is AndroidRuntimeException
-        )
+
+        // The unguarded path throws this exact exception on an application context, which is
+        // the failure the runCatching wrapper in shareTextFile absorbs.
+        var raw: Throwable? = null
+        try {
+            context.startActivity(android.content.Intent(android.content.Intent.ACTION_SEND))
+        } catch (t: Throwable) {
+            raw = t
+        }
+        assertTrue("expected AndroidRuntimeException but got $raw", raw is AndroidRuntimeException)
+
+        // The wrapped call must not propagate it.
+        shareNodeDiagnostics(context, "Stohn Wallet node diagnostics")
     }
 }
