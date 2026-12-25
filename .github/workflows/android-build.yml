@@ -428,9 +428,6 @@ jobs:
           }
           emitted_code=$(version_code "$emitted")
           record_token="${STOHN_RELEASE_RECORD_TOKEN:-${RUNNER_TOKEN:-}}"
-          if [ -z "${STOHN_RELEASE_RECORD_TOKEN:-}" ]; then
-            echo "::notice title=Release record offered as a pull request::STOHN_RELEASE_RECORD_TOKEN is not set; the record is pushed to a release-record branch and offered as a pull request."
-          fi
           for attempt in 1 2 3; do
             git remote set-url origin "https://x-access-token:${record_token}@github.com/${GITHUB_REPOSITORY}.git"
             git fetch origin main
@@ -457,21 +454,23 @@ jobs:
               -m "The release job emitted runtime/release-baseline.json and appended the same release to runtime/release-history.json, and the next push compares that committed copy against this run's artifact, so a record left uncommitted fails the next run." \
               -m "🤖 Generated with Codebuff" \
               -m "Co-Authored-By: Codebuff <noreply@codebuff.com>"
-            if [ -n "${STOHN_RELEASE_RECORD_TOKEN:-}" ]; then
-              if git push origin HEAD:main; then
-                exit 0
-              fi
-              continue
+            # main takes the record directly with whichever token this job has. Only a main that
+            # refuses the push (a protected branch) needs a pull request, and a pull request made
+            # with GITHUB_TOKEN needs the repository setting that lets Actions open one.
+            if git push origin HEAD:main; then
+              exit 0
             fi
+            echo "::notice title=Release record offered as a pull request::main refused the record push; it is pushed to a release-record branch and offered as a pull request."
             branch="release-record/${version_name}-${emitted_code}"
             if ! git push --force origin "HEAD:refs/heads/${branch}"; then
               continue
             fi
             pr_url=$(gh pr list --head "$branch" --base main --state open --json url --jq '.[0].url // empty')
-            if [ -z "$pr_url" ]; then
-              pr_url=$(gh pr create --base main --head "$branch" \
-                --title "Record the ${record} release baseline" \
-                --body "The release job emitted \`runtime/release-baseline.json\` and appended the same release to \`runtime/release-history.json\`. Run: ${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}")
+            if [ -z "$pr_url" ] && ! pr_url=$(gh pr create --base main --head "$branch" \
+              --title "Record the ${record} release baseline" \
+              --body "The release job emitted \`runtime/release-baseline.json\` and appended the same release to \`runtime/release-history.json\`. Run: ${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"); then
+              echo "::error title=Release record not offered::main refused the record push and the pull request could not be opened. The record is on branch ${branch}. Turn on the repository setting that lets GitHub Actions create pull requests, or set STOHN_RELEASE_RECORD_TOKEN."
+              exit 1
             fi
             echo "opened the pull request for ${record}: ${pr_url}"
             # A branch pushed and a pull request opened with GITHUB_TOKEN start no workflow run, so
