@@ -429,11 +429,12 @@ fun shareTextFile(
     text: String,
     title: String,
     filename: String = "stohn-crash-log.txt"
-) {
+): Throwable? {
     // Sharing touches the file system, the content provider and the system share sheet, any of
     // which can throw when the node is down or the device has no share target. Keep a failure
-    // here from crashing the app: log it and tell the user instead.
-    runCatching {
+    // here from crashing the app: log it and tell the user instead. The caught throwable is
+    // returned so callers (and tests) can see which failure was absorbed.
+    return runCatching {
         val dir = File(context.cacheDir, "qr-share").apply { mkdirs() }
         val file = File(dir, filename)
         file.outputStream().use { it.write(text.toByteArray(Charsets.UTF_8)) }
@@ -449,9 +450,11 @@ fun shareTextFile(
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, title))
-    }.onFailure { t ->
+        null
+    }.getOrElse { t ->
         android.util.Log.e("StohnWallet", "shareTextFile failed", t)
         toast(context, "Could not share: ${t.message ?: "unknown error"}")
+        t
     }
 }
 
@@ -459,9 +462,8 @@ fun shareTextFile(
 /**
  * Shares a crash log built from the app-private ring buffer via the system share chooser.
  */
-fun shareCrashLog(context: Context, chooserTitle: String) {
+fun shareCrashLog(context: Context, chooserTitle: String): Throwable? =
     shareTextFile(context, redactDiagnostics(CrashLogCapture.buildLog()), chooserTitle, filename = "stohn-crash-log.txt")
-}
 
 /** Masks addresses, transaction ids and other sensitive values before a log is shared. */
 fun redactDiagnostics(text: String): String {
@@ -538,14 +540,9 @@ fun clearNodeDiagnostics(context: Context) {
 
 
 /** Shares the persistent `node_diagnostics.log`, or says so when nothing has been recorded yet. */
-fun shareNodeDiagnostics(context: Context, chooserTitle: String) {
-    runCatching {
-        val text = readNodeDiagnostics(context).ifBlank { "No node diagnostics have been recorded yet." }
-        shareTextFile(context, redactDiagnostics(text), chooserTitle, filename = "node-diagnostics.txt")
-    }.onFailure { t ->
-        android.util.Log.e("StohnWallet", "shareNodeDiagnostics failed", t)
-        toast(context, "Could not share node diagnostics: ${t.message ?: "unknown error"}")
-    }
+fun shareNodeDiagnostics(context: Context, chooserTitle: String): Throwable? {
+    val text = readNodeDiagnostics(context).ifBlank { "No node diagnostics have been recorded yet." }
+    return shareTextFile(context, redactDiagnostics(text), chooserTitle, filename = "node-diagnostics.txt")
 }
 
 

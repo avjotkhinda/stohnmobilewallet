@@ -1,6 +1,7 @@
 package org.stohncoin.wallet.ui
 
 import android.content.Context
+import android.util.AndroidRuntimeException
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -11,18 +12,14 @@ import org.robolectric.RobolectricTestRunner
 class NodeDiagnosticsShareReproTest {
 
     @Test
-    fun sharingNodeDiagnosticsWhileNodeStoppedDoesNotCrash() {
+    fun sharingNodeDiagnosticsWhileNodeStoppedAbsorbsAndroidRuntimeException() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        // No node is running in this test process, so any code that assumes a live node must
-        // not throw. shareNodeDiagnostics must absorb the failure instead of crashing.
-        // The underlying failure reproduced here is an AndroidRuntimeException from
-        // startActivity() without an Activity context; it is caught by runCatching.
-        var thrown: Throwable? = null
-        try {
-            shareNodeDiagnostics(context, "Stohn Wallet node diagnostics")
-        } catch (t: Throwable) {
-            thrown = t
-        }
-        assertTrue("shareNodeDiagnostics threw: $thrown", thrown == null)
+        // On an application context, startActivity() throws this exact exception; the wrapper
+        // must absorb it instead of letting it propagate.
+        val absorbed = shareNodeDiagnostics(context, "Stohn Wallet node diagnostics")
+        assertTrue(
+            "expected AndroidRuntimeException but got $absorbed",
+            absorbed is AndroidRuntimeException
+        )
     }
 }
