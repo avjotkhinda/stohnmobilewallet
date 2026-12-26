@@ -61,7 +61,8 @@ class NodeControllerStorageFailureTest {
             walletName: String,
             command: String,
             dumpFile: File?,
-            walletFormat: String?
+            walletFormat: String?,
+            network: RuntimeBackend.Network?
         ): RuntimeBackend.ToolResult = RuntimeBackend.ToolResult(0, "", "")
 
         override suspend fun rpcVoid(method: String, params: JSONArray, walletName: String?) = Unit

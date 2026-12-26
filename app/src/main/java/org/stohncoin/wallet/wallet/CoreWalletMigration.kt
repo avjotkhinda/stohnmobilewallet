@@ -6,21 +6,59 @@ import kotlinx.coroutines.withContext
 import org.stohncoin.wallet.runtime.RuntimeBackend
 import java.io.File
 
-/**
- * Migration boundary around the official Stohn Core wallet tool.
+/** Migration boundary around the official Stohn Core wallet tool.
  * No Berkeley DB/SQLite records are parsed by Android code. Only `info`, `dump` (encrypted key
  * records) and `createfromdump` reach Core; plaintext key export is refused by
  * [org.stohncoin.wallet.runtime.KeyExportGuard].
  */
 class CoreWalletMigration(private val runtime: RuntimeBackend) : WalletMigration {
+    private val runtimeNetwork: RuntimeBackend.Network get() = runtime.network()
+
+    /** Where Core looks for a wallet file on this network: flat for mainnet, a subdir otherwise. */
+    private fun networkSubdir(network: RuntimeBackend.Network): String =
+        when (network) {
+            RuntimeBackend.Network.MAINNET -> ""
+            RuntimeBackend.Network.TESTNET -> "testnet3"
+        }
+
+    private fun walletFile(workspace: File, network: RuntimeBackend.Network): File {
+        val subdir = networkSubdir(network)
+        val dir = if (subdir.isEmpty()) workspace else File(workspace, subdir).apply { mkdirs() }
+        return File(dir, "wallet.dat")
+    }
+
     override suspend fun inspect(source: File): WalletInfo = withContext(Dispatchers.IO) {
         val staged = requireReadable(source)
         val workspace = runtime.createWalletToolWorkspace("inspect")
         try {
-            val sourceCopy = File(workspace, "wallet.dat")
+            val sourceCopy = walletFile(workspace, runtimeNetwork)
             staged.copyTo(sourceCopy)
-            val result = runtime.runWalletTool(workspace, "wallet.dat", "info")
-            check(result.exitCode == 0) { "wallet info failed: ${combinedToolOutput(result)}" }
+            val result = runtime.runWalletTool(workspace, "wallet.dat", "info", network = runtimeNetwork)
+            if (result.exitCode != 0) {
+                val combined = combinedToolOutput(result)
+                // A wallet created on another network is rejected by Core as "not in recognized
+                // format"; try the other network so the user gets a precise mismatch message
+                // instead of a cryptic format error.
+                if (combined.contains("not in recognized format", ignoreCase = true)) {
+                    val other = otherNetwork(runtimeNetwork)
+                    val otherWorkspace = runtime.createWalletToolWorkspace("inspect")
+                    try {
+                        val otherCopy = walletFile(otherWorkspace, other)
+                        staged.copyTo(otherCopy)
+                        val otherResult = runtime.runWalletTool(otherWorkspace, "wallet.dat", "info", network = other)
+                        if (otherResult.exitCode == 0) {
+                            throw IllegalStateException(
+                                "This wallet was created on ${other.label}, but this app is configured for ${runtimeNetwork.label}."
+                            )
+                        }
+                    } finally {
+                        if (!otherWorkspace.deleteRecursively()) {
+                            Log.w("CoreWalletMigration", "migration workspace cleanup failed for ${otherWorkspace.name}")
+                        }
+                    }
+                }
+                check(false) { "wallet info failed: $combined" }
+            }
             parseInfo(result.stdout + "\n" + result.stderr)
         } finally {
             if (!workspace.deleteRecursively()) {
@@ -48,9 +86,9 @@ class CoreWalletMigration(private val runtime: RuntimeBackend) : WalletMigration
                 // Core's record dump preserves encrypted key records. Ask Core to create a modern
                 // SQLite wallet even when the source was Berkeley DB; Android never decrypts keys.
                 val dump = File(workspace, "wallet.dump")
-                val sourceCopy = File(workspace, "wallet.dat")
+                val sourceCopy = walletFile(workspace, runtimeNetwork)
                 staged.copyTo(sourceCopy)
-                val dumpResult = runtime.runWalletTool(workspace, "wallet.dat", "dump", dump)
+                val dumpResult = runtime.runWalletTool(workspace, "wallet.dat", "dump", dump, network = runtimeNetwork)
                 check(dumpResult.exitCode == 0) { "wallet dump failed: ${combinedToolOutput(dumpResult)}" }
                 check(dump.isFile && dump.length() > 0) { "Core produced no wallet dump" }
 
@@ -60,7 +98,8 @@ class CoreWalletMigration(private val runtime: RuntimeBackend) : WalletMigration
                     migratedName,
                     "createfromdump",
                     dump,
-                    walletFormat = "sqlite"
+                    walletFormat = "sqlite",
+                    network = runtimeNetwork
                 )
                 val newWallet = File(workspace, migratedName)
                 check(createResult.exitCode == 0) {
@@ -76,6 +115,9 @@ class CoreWalletMigration(private val runtime: RuntimeBackend) : WalletMigration
                 }
             }
         }
+
+    private fun otherNetwork(network: RuntimeBackend.Network): RuntimeBackend.Network =
+        if (network == RuntimeBackend.Network.MAINNET) RuntimeBackend.Network.TESTNET else RuntimeBackend.Network.MAINNET
 
     private fun combinedToolOutput(result: RuntimeBackend.ToolResult): String {
         val streams = listOf(result.stderr, result.stdout)

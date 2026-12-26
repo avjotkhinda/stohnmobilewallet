@@ -43,7 +43,7 @@ class NodeControllerNetworkTest {
             override fun corePath(file: java.io.File): String = file.absolutePath
             override suspend fun start() = Unit
             override suspend fun stop() { throw kotlinx.coroutines.CancellationException("cancelled") }
-            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
+            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?, network: RuntimeBackend.Network?): RuntimeBackend.ToolResult =
                 RuntimeBackend.ToolResult(0, "", "")
         }
         val backendField = NodeController::class.java.getDeclaredField("backend")
@@ -251,7 +251,8 @@ class NodeControllerNetworkTest {
                 walletName: String,
                 command: String,
                 dumpFile: File?,
-                walletFormat: String?
+                walletFormat: String?,
+            network: RuntimeBackend.Network?
             ): RuntimeBackend.ToolResult = RuntimeBackend.ToolResult(0, "", "")
         }
 
@@ -309,7 +310,8 @@ class NodeControllerNetworkTest {
                 walletName: String,
                 command: String,
                 dumpFile: File?,
-                walletFormat: String?
+                walletFormat: String?,
+            network: RuntimeBackend.Network?
             ): RuntimeBackend.ToolResult = RuntimeBackend.ToolResult(0, "", "")
         }
 
@@ -603,7 +605,7 @@ class NodeControllerNetworkTest {
             override fun corePath(file: java.io.File): String = file.absolutePath
             override suspend fun start() = Unit
             override suspend fun stop() = Unit
-            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
+            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?, network: RuntimeBackend.Network?): RuntimeBackend.ToolResult =
                 RuntimeBackend.ToolResult(0, "", "")
             override suspend fun rpcVoid(method: String, params: JSONArray, walletName: String?) = Unit
             override suspend fun rpcPassphraseVoid(
@@ -710,7 +712,7 @@ class NodeControllerNetworkTest {
             override fun corePath(file: java.io.File): String = file.absolutePath
             override suspend fun start() = Unit
             override suspend fun stop() = Unit
-            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
+            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?, network: RuntimeBackend.Network?): RuntimeBackend.ToolResult =
                 RuntimeBackend.ToolResult(0, "", "")
             // The unlock and lock calls go through here; without this the fake would dial a real node.
             override suspend fun rpcVoid(method: String, params: JSONArray, walletName: String?) = Unit
@@ -772,7 +774,7 @@ class NodeControllerNetworkTest {
             override fun corePath(file: java.io.File): String = file.absolutePath
             override suspend fun start() = Unit
             override suspend fun stop() = Unit
-            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
+            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?, network: RuntimeBackend.Network?): RuntimeBackend.ToolResult =
                 RuntimeBackend.ToolResult(0, "", "")
             override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?, readTimeoutMillis: Int): JSONObject {
                 if (method == "loadwallet") throw org.stohncoin.wallet.runtime.CoreRpcException("Wallet file corrupt")
@@ -804,7 +806,7 @@ class NodeControllerNetworkTest {
                 override fun corePath(file: java.io.File): String = file.absolutePath
                 override suspend fun start() = Unit
                 override suspend fun stop() = Unit
-                override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
+                override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?, network: RuntimeBackend.Network?): RuntimeBackend.ToolResult =
                     RuntimeBackend.ToolResult(0, "", "")
                 override suspend fun rpcVoid(method: String, params: JSONArray, walletName: String?) = Unit
                 override suspend fun rpcPassphraseVoid(
@@ -869,7 +871,7 @@ class NodeControllerNetworkTest {
             override fun corePath(file: java.io.File): String = file.absolutePath
             override suspend fun start() = Unit
             override suspend fun stop() = Unit
-            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
+            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?, network: RuntimeBackend.Network?): RuntimeBackend.ToolResult =
                 RuntimeBackend.ToolResult(0, "", "")
             override suspend fun rpcVoid(method: String, params: JSONArray, walletName: String?) = Unit
             override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?, readTimeoutMillis: Int): JSONObject =
@@ -943,7 +945,7 @@ class NodeControllerNetworkTest {
             override fun corePath(file: java.io.File): String = file.absolutePath
             override suspend fun start() = Unit
             override suspend fun stop() = Unit
-            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
+            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?, network: RuntimeBackend.Network?): RuntimeBackend.ToolResult =
                 RuntimeBackend.ToolResult(0, "", "")
             override suspend fun rpcVoid(method: String, params: JSONArray, walletName: String?) = Unit
             override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?, readTimeoutMillis: Int): JSONObject = JSONObject()
@@ -993,7 +995,7 @@ class NodeControllerNetworkTest {
             override fun corePath(file: java.io.File): String = file.absolutePath
             override suspend fun start() = Unit
             override suspend fun stop() = Unit
-            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?): RuntimeBackend.ToolResult =
+            override fun runWalletTool(workspace: java.io.File, walletName: String, command: String, dumpFile: java.io.File?, walletFormat: String?, network: RuntimeBackend.Network?): RuntimeBackend.ToolResult =
                 RuntimeBackend.ToolResult(0, "", "")
             // The node stays silent, so only the window can retire a record here.
             override suspend fun rpcArray(method: String, params: JSONArray, walletName: String?): JSONArray =

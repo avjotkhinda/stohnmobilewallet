@@ -65,7 +65,8 @@ class WalletBackupManagerTest {
             walletName: String,
             command: String,
             dumpFile: File?,
-            walletFormat: String?
+            walletFormat: String?,
+            network: RuntimeBackend.Network?
         ): RuntimeBackend.ToolResult {
             val call = ToolCall(walletName, command, dumpFile, walletFormat)
             toolCalls += call

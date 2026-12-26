@@ -67,7 +67,8 @@ class BackupHeapFootprintTest {
             walletName: String,
             command: String,
             dumpFile: File?,
-            walletFormat: String?
+            walletFormat: String?,
+            network: RuntimeBackend.Network?
         ): RuntimeBackend.ToolResult = when (command) {
             "info" -> RuntimeBackend.ToolResult(0, "Format: sqlite, encrypted with mkey", "")
             "dump" -> {

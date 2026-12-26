@@ -73,7 +73,8 @@ class NodeStartLockRecoveryTest {
             walletName: String,
             command: String,
             dumpFile: File?,
-            walletFormat: String?
+            walletFormat: String?,
+            network: RuntimeBackend.Network?
         ): RuntimeBackend.ToolResult = RuntimeBackend.ToolResult(0, "", "")
     }
 

@@ -32,6 +32,7 @@ class EmbeddedLinuxRuntime(
     private val coreBin = File(runtime, "bin/stohncoind")
     private val walletTool = File(runtime, "bin/stohncoin-wallet")
     override val dataDir: File = RuntimeBackend.dataDirectory(context)
+    override fun network(): RuntimeBackend.Network = network
     private val conf = File(dataDir, "stohn.conf")
     private var process: Process? = null
     private var reader: Thread? = null
@@ -314,7 +315,8 @@ class EmbeddedLinuxRuntime(
         walletName: String,
         command: String,
         dumpFile: File?,
-        walletFormat: String?
+        walletFormat: String?,
+        network: RuntimeBackend.Network?
     ): RuntimeBackend.ToolResult {
         check(walletTool.isFile) { "Official stohncoin-wallet tool is not installed in the runtime" }
         check(workspace.isDirectory) { "Wallet migration workspace is missing" }
@@ -334,7 +336,7 @@ class EmbeddedLinuxRuntime(
             command = command,
             dumpFile = dumpFile?.let { "$linuxWorkspace/${it.name}" },
             walletFormat = walletFormat,
-            network = network
+            network = network ?: this.network
         )
         // The wallet tool runs through the same PRoot launcher, so it shares the scoped temp dir.
         val tmp = RuntimeTemp.prepare(context.cacheDir)

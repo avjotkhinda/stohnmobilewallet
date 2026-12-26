@@ -35,6 +35,7 @@ class NativeRuntime(
     private val core = File(nativeDir, NativeLaunch.CORE_LIB)
     private val walletTool = File(nativeDir, NativeLaunch.WALLET_TOOL_LIB)
     override val dataDir: File = RuntimeBackend.dataDirectory(context)
+    override fun network(): RuntimeBackend.Network = network
     private val conf = File(dataDir, "stohn.conf")
     private var process: Process? = null
     private var reader: Thread? = null
@@ -107,7 +108,8 @@ class NativeRuntime(
         walletName: String,
         command: String,
         dumpFile: File?,
-        walletFormat: String?
+        walletFormat: String?,
+        network: RuntimeBackend.Network?
     ): RuntimeBackend.ToolResult {
         check(walletTool.isFile) { "Native stohncoin-wallet tool is not installed in this build" }
         check(workspace.isDirectory) { "Wallet migration workspace is missing" }
@@ -119,7 +121,7 @@ class NativeRuntime(
             command = command,
             dumpFile = dumpFile?.absolutePath,
             walletFormat = walletFormat,
-            network = network
+            network = network ?: this.network
         )
         return ProcessRunner.run(command = args, directory = workspace, label = "stohncoin-wallet")
     }

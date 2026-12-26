@@ -34,6 +34,9 @@ interface RuntimeBackend {
     /** The loopback port Core was started on; 0 until [start] has chosen one. */
     val rpcPort: Int
 
+    /** Which chain this backend is configured for. Defaults to mainnet for backends that do not track it. */
+    fun network(): Network = Network.MAINNET
+
     /**
      * True while the Core process [start] launched is still running. A backend that never launched
      * one answers false, so a start that gives up can tell "Core is still initializing" apart from
@@ -145,7 +148,8 @@ interface RuntimeBackend {
         walletName: String,
         command: String,
         dumpFile: File? = null,
-        walletFormat: String? = null
+        walletFormat: String? = null,
+        network: Network? = null
     ): ToolResult
 
     /** Asks Core to snapshot the wallet it has loaded, and returns where the snapshot landed. */

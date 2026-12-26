@@ -49,7 +49,8 @@ class WalletBackupManagerContextTest {
             walletName: String,
             command: String,
             dumpFile: File?,
-            walletFormat: String?
+            walletFormat: String?,
+            network: RuntimeBackend.Network?
         ): RuntimeBackend.ToolResult {
             when (command) {
                 "info" -> return RuntimeBackend.ToolResult(0, "Format: sqlite, encrypted with mkey", "")

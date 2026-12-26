@@ -119,7 +119,8 @@ class WalletBackupVerifierTest {
             walletName: String,
             command: String,
             dumpFile: File?,
-            walletFormat: String?
+            walletFormat: String?,
+            network: RuntimeBackend.Network?
         ): RuntimeBackend.ToolResult {
             infoCalls++
             return RuntimeBackend.ToolResult(0, infoOutput, "")

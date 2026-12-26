@@ -56,7 +56,8 @@ class CoreWalletMigrationImportTest {
             walletName: String,
             command: String,
             dumpFile: File?,
-            walletFormat: String?
+            walletFormat: String?,
+            network: RuntimeBackend.Network?
         ): RuntimeBackend.ToolResult {
             commands += command
             return when (command) {
