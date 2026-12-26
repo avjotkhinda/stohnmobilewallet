@@ -20,7 +20,7 @@ class CoreWalletMigration(private val runtime: RuntimeBackend) : WalletMigration
             val sourceCopy = File(workspace, "wallet.dat")
             staged.copyTo(sourceCopy)
             val result = runtime.runWalletTool(workspace, "wallet.dat", "info")
-            check(result.exitCode == 0) { "wallet info failed: ${result.stderr.ifBlank { result.stdout }}" }
+            check(result.exitCode == 0) { "wallet info failed: ${combinedToolOutput(result)}" }
             parseInfo(result.stdout + "\n" + result.stderr)
         } finally {
             if (!workspace.deleteRecursively()) {
@@ -51,7 +51,7 @@ class CoreWalletMigration(private val runtime: RuntimeBackend) : WalletMigration
                 val sourceCopy = File(workspace, "wallet.dat")
                 staged.copyTo(sourceCopy)
                 val dumpResult = runtime.runWalletTool(workspace, "wallet.dat", "dump", dump)
-                check(dumpResult.exitCode == 0) { "wallet dump failed: ${dumpResult.stderr.ifBlank { dumpResult.stdout }}" }
+                check(dumpResult.exitCode == 0) { "wallet dump failed: ${combinedToolOutput(dumpResult)}" }
                 check(dump.isFile && dump.length() > 0) { "Core produced no wallet dump" }
 
                 val migratedName = "migrated-wallet"
@@ -64,7 +64,7 @@ class CoreWalletMigration(private val runtime: RuntimeBackend) : WalletMigration
                 )
                 val newWallet = File(workspace, migratedName)
                 check(createResult.exitCode == 0) {
-                    "wallet createfromdump failed: ${createResult.stderr.ifBlank { createResult.stdout }}"
+                    "wallet createfromdump failed: ${combinedToolOutput(createResult)}"
                 }
                 check(newWallet.exists()) { "Core did not create the migrated wallet" }
                 check(!destination.exists()) { "Migration destination was created unexpectedly" }
@@ -76,6 +76,13 @@ class CoreWalletMigration(private val runtime: RuntimeBackend) : WalletMigration
                 }
             }
         }
+
+    private fun combinedToolOutput(result: RuntimeBackend.ToolResult): String {
+        val streams = listOf(result.stderr, result.stdout)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        return streams.joinToString(" | ").ifBlank { "no output" }
+    }
 
     private fun requireReadable(source: File): File {
         require(source.isFile && source.canRead()) { "wallet.dat is not readable" }

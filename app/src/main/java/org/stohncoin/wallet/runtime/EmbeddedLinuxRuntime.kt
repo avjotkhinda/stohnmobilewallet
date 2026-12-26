@@ -324,6 +324,7 @@ class EmbeddedLinuxRuntime(
             "-r", rootfs.absolutePath,
             "-b", workspace.absolutePath + ":" + linuxWorkspace,
             "-b", runtime.absolutePath + ":/opt/stohn",
+            "-w", linuxWorkspace,
             "/opt/stohn/bin/stohncoin-wallet"
         )
         // The key-export guard lives in WalletToolArgs, so both backends refuse the same commands.
@@ -339,7 +340,7 @@ class EmbeddedLinuxRuntime(
         val tmp = RuntimeTemp.prepare(context.cacheDir)
         return ProcessRunner.run(
             command = args,
-            directory = workspace,
+            directory = rootfs,
             environment = mapOf(
                 "PROOT_LOADER" to loader.absolutePath,
                 "PROOT_TMP_DIR" to tmp.absolutePath,
