@@ -52,7 +52,7 @@ class CoreWalletMigration(private val runtime: RuntimeBackend) : WalletMigration
                         staged.copyTo(otherCopy)
                         val otherResult = runtime.runWalletTool(otherWorkspace, "wallet.dat", "info", network = other)
                         if (otherResult.exitCode == 0) {
-                            throw IllegalStateException(
+                            error(
                                 "This wallet was created on ${other.label}, but this app is configured for ${runtimeNetwork.label}."
                             )
                         }
