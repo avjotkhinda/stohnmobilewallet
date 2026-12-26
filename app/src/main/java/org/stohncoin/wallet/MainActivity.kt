@@ -112,6 +112,14 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
+        // Returning from a system picker or dialog we launched for a result stays open no matter
+        // how long the user spent in it, so picking a wallet file never asks for the PIN again.
+        val fromSystemDialog = systemDialogInFlight
+        systemDialogInFlight = false
+        if (fromSystemDialog) {
+            locked = false
+            return
+        }
         // The decision itself is pure (LockGate) so the cold-start/resume transitions are unit
         // tested: re-lock once the configured grace has passed, stay open for a short trip into a
         // system dialog, and never gate when no PIN is configured.
@@ -121,7 +129,24 @@ class MainActivity : FragmentActivity() {
             now = android.os.SystemClock.elapsedRealtime(),
             graceMillis = AppAuthManager.lockGraceMillis(this)
         )
+        startedOnce = true
     }
+
+    /** True once the activity has reached STARTED at least once in this process. */
+    private var startedOnce = false
+
+    /** Marks the next background trip as a system picker/dialog, so it never re-locks. */
+    override fun startActivityForResult(intent: android.content.Intent, requestCode: Int) {
+        if (startedOnce) systemDialogInFlight = true
+        super.startActivityForResult(intent, requestCode)
+    }
+
+    override fun startActivityForResult(intent: android.content.Intent, requestCode: Int, options: android.os.Bundle?) {
+        if (startedOnce) systemDialogInFlight = true
+        super.startActivityForResult(intent, requestCode, options)
+    }
+
+
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
         return try {
@@ -147,7 +172,10 @@ class MainActivity : FragmentActivity() {
         super.onStop()
     }
 
-    internal companion object {
+    companion object {
+        /** True while a system picker/dialog launched for a result is on screen; such a trip must not re-lock. */
+        @Volatile var systemDialogInFlight: Boolean = false
+
         @Volatile private var crashHandlerInstalled = false
 
         /** Installs the persistent handler once per process, never once per activity recreation. */
