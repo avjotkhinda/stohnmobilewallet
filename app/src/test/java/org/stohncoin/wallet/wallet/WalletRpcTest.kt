@@ -406,6 +406,59 @@ class WalletRpcTest {
     }
 
     @Test
+    fun `prepareFeeBump refuses a blank transaction id before any RPC`() {
+        expectFailure("Transaction ID is required") {
+            runBlocking { WalletRpc(runtime).prepareFeeBump("   ") }
+        }
+        assertTrue("a rejected bump must not reach Core", runtime.calls.isEmpty())
+    }
+
+    @Test
+    fun `prepareFeeBump refuses a missing replacement PSBT`() {
+        runtime.objectReply = { JSONObject().put("origfee", 0.00001000).put("fee", 0.00003000) }
+
+        expectFailure("Core did not return a replacement transaction") {
+            runBlocking { WalletRpc(runtime).prepareFeeBump("txid-stuck") }
+        }
+    }
+
+    @Test
+    fun `prepareFeeBump refuses invalid old and new fees from Core`() {
+        runtime.objectReply = { JSONObject().put("psbt", "psbt-replacement").put("fee", 0.00003000) }
+        expectFailure("Core did not return the original transaction fee") {
+            runBlocking { WalletRpc(runtime).prepareFeeBump("txid-stuck") }
+        }
+        runtime.objectReply = { JSONObject().put("psbt", "psbt-replacement").put("origfee", -0.00001000).put("fee", 0.00003000) }
+        expectFailure("Core did not return the original transaction fee") {
+            runBlocking { WalletRpc(runtime).prepareFeeBump("txid-stuck") }
+        }
+        runtime.objectReply = { JSONObject().put("psbt", "psbt-replacement").put("origfee", 0.00001000) }
+        expectFailure("Core did not return the new transaction fee") {
+            runBlocking { WalletRpc(runtime).prepareFeeBump("txid-stuck") }
+        }
+        runtime.objectReply = { JSONObject().put("psbt", "psbt-replacement").put("origfee", 0.00001000).put("fee", -0.00003000) }
+        expectFailure("Core did not return the new transaction fee") {
+            runBlocking { WalletRpc(runtime).prepareFeeBump("txid-stuck") }
+        }
+    }
+
+    @Test
+    fun `finalizeFeeBump refuses a quote that has no replacement transaction`() {
+        expectFailure("No replacement transaction to send") {
+            runBlocking {
+                WalletRpc(runtime).finalizeFeeBump(WalletRpc.FeeBumpQuote("txid-stuck", "  ", 1_000L, 3_000L))
+            }
+        }
+        assertTrue("nothing may reach Core without a replacement PSBT", runtime.calls.isEmpty())
+    }
+
+    @Test
+    fun `custom fee rate must be positive`() {
+        expectFailure("Fee rate must be positive") { Amounts.feeRateSatPerKbToSatPerVb(0L) }
+        expectFailure("Fee rate must be positive") { Amounts.feeRateSatPerKbToSatPerVb(-1L) }
+    }
+
+    @Test
     fun `sendFeeBump signs and broadcasts exactly the replacement PSBT`() = runBlocking {
         runtime.objectReply = { method ->
             when (method) {
