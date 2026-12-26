@@ -27,6 +27,11 @@ class CoreWalletMigration(private val runtime: RuntimeBackend) : WalletMigration
         return File(dir, "wallet.dat")
     }
 
+    private fun migratedWalletLocation(workspace: File, network: RuntimeBackend.Network, name: String): File {
+        val subdir = networkSubdir(network)
+        return if (subdir.isEmpty()) File(workspace, name) else File(File(workspace, subdir), name)
+    }
+
     override suspend fun inspect(source: File): WalletInfo = withContext(Dispatchers.IO) {
         val staged = requireReadable(source)
         val workspace = runtime.createWalletToolWorkspace("inspect")
@@ -101,7 +106,9 @@ class CoreWalletMigration(private val runtime: RuntimeBackend) : WalletMigration
                     walletFormat = "sqlite",
                     network = runtimeNetwork
                 )
-                val newWallet = File(workspace, migratedName)
+                // Core creates the migrated wallet under the network subdir for non-mainnet
+                // networks, so look there first and fall back to the flat (mainnet) location.
+                val newWallet = migratedWalletLocation(workspace, runtimeNetwork, migratedName)
                 check(createResult.exitCode == 0) {
                     "wallet createfromdump failed: ${combinedToolOutput(createResult)}"
                 }
