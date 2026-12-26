@@ -261,13 +261,13 @@ fun StohnWalletScreen(
                         } ?: error("Unable to read wallet.dat")
                     }
                     val info = node.inspectWalletDat(staged)
-                    // Place the migrated wallet where Core looks for it on this network:
-                    // flat under stohn-data on mainnet, under stohn-data/testnet3 on testnet.
-                    val networkSubdir = if (node.network() == RuntimeBackend.Network.TESTNET) "testnet3" else ""
-                    val destination = if (networkSubdir.isEmpty())
-                        File(context.filesDir, "fullmode/stohn-data/migrated-wallet")
+                    // Place the migrated wallet where Core looks for it on this network: at the
+                    // data dir root on mainnet, under testnet3/wallets on testnet (Core creates
+                    // that subdir as the testnet walletdir on daemon start).
+                    val destination = if (node.network() == RuntimeBackend.Network.TESTNET)
+                        File(context.filesDir, "fullmode/stohn-data/testnet3/wallets/migrated-wallet")
                     else
-                        File(context.filesDir, "fullmode/stohn-data/$networkSubdir/migrated-wallet")
+                        File(context.filesDir, "fullmode/stohn-data/migrated-wallet")
                     require(!destination.exists()) { "A migrated wallet already exists" }
                     node.importWalletDat(staged, destination)
                     Toast.makeText(context, "Imported ${info.format} wallet.dat", Toast.LENGTH_LONG).show()
