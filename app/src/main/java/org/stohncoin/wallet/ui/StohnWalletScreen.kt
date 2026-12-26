@@ -52,6 +52,7 @@ import kotlinx.coroutines.withContext
 import org.stohncoin.wallet.R
 import org.stohncoin.wallet.core.NodeController
 import org.stohncoin.wallet.core.NodeStorage
+import org.stohncoin.wallet.runtime.RuntimeBackend
 import org.stohncoin.wallet.core.PendingSend
 import org.stohncoin.wallet.wallet.Amounts
 import org.stohncoin.wallet.wallet.BackupReminder
@@ -260,7 +261,13 @@ fun StohnWalletScreen(
                         } ?: error("Unable to read wallet.dat")
                     }
                     val info = node.inspectWalletDat(staged)
-                    val destination = File(context.filesDir, "fullmode/stohn-data/migrated-wallet")
+                    // Place the migrated wallet where Core looks for it on this network:
+                    // flat under stohn-data on mainnet, under stohn-data/testnet3 on testnet.
+                    val networkSubdir = if (node.network() == RuntimeBackend.Network.TESTNET) "testnet3" else ""
+                    val destination = if (networkSubdir.isEmpty())
+                        File(context.filesDir, "fullmode/stohn-data/migrated-wallet")
+                    else
+                        File(context.filesDir, "fullmode/stohn-data/$networkSubdir/migrated-wallet")
                     require(!destination.exists()) { "A migrated wallet already exists" }
                     node.importWalletDat(staged, destination)
                     Toast.makeText(context, "Imported ${info.format} wallet.dat", Toast.LENGTH_LONG).show()
