@@ -27,6 +27,37 @@ class CoreWalletMigration(private val runtime: RuntimeBackend) : WalletMigration
         return File(dir, "wallet.dat")
     }
 
+    /** True when [file] is a single-file SQLite wallet (e.g. a `backupwallet` copy or a
+     *  copied `wallet.dat`), as opposed to a Berkeley DB file or a full wallet directory. */
+    private fun isSqliteWallet(file: File): Boolean {
+        if (!file.isFile || file.length() < 16) return false
+        val header = ByteArray(16)
+        file.inputStream().use { stream ->
+            var read = 0
+            while (read < header.size) {
+                val n = stream.read(header, read, header.size - read)
+                if (n < 0) return false
+                read += n
+            }
+        }
+        val magic = "SQLite format 3\u0000"
+        return header.contentEquals(magic.toByteArray(Charsets.US_ASCII))
+    }
+
+    /** Copies [staged] into the slot Core's wallet tool reads ([destination], which is always
+     *  named `wallet.dat`) for [network]. A single-file SQLite wallet is stored as a directory
+     *  named `wallet.dat` containing `wallet.dat`, because Core v3.2's wallet tool only recognises
+     *  SQLite wallets in that directory form; Berkeley DB files are copied as-is. */
+    private fun stageWallet(staged: File, destination: File) {
+        if (isSqliteWallet(staged)) {
+            destination.mkdirs()
+            staged.copyTo(File(destination, "wallet.dat"))
+        } else {
+            destination.parentFile?.mkdirs()
+            staged.copyTo(destination)
+        }
+    }
+
     private fun migratedWalletLocation(workspace: File, network: RuntimeBackend.Network, name: String): File {
         val subdir = networkSubdir(network)
         return if (subdir.isEmpty()) File(workspace, name) else File(File(workspace, subdir), name)
@@ -37,7 +68,7 @@ class CoreWalletMigration(private val runtime: RuntimeBackend) : WalletMigration
         val workspace = runtime.createWalletToolWorkspace("inspect")
         try {
             val sourceCopy = walletFile(workspace, runtimeNetwork)
-            staged.copyTo(sourceCopy)
+            stageWallet(staged, sourceCopy)
             val result = runtime.runWalletTool(workspace, "wallet.dat", "info", network = runtimeNetwork)
             if (result.exitCode != 0) {
                 val combined = combinedToolOutput(result)
@@ -49,7 +80,7 @@ class CoreWalletMigration(private val runtime: RuntimeBackend) : WalletMigration
                     val otherWorkspace = runtime.createWalletToolWorkspace("inspect")
                     try {
                         val otherCopy = walletFile(otherWorkspace, other)
-                        staged.copyTo(otherCopy)
+                        stageWallet(staged, otherCopy)
                         val otherResult = runtime.runWalletTool(otherWorkspace, "wallet.dat", "info", network = other)
                         if (otherResult.exitCode == 0) {
                             error(
@@ -92,7 +123,7 @@ class CoreWalletMigration(private val runtime: RuntimeBackend) : WalletMigration
                 // SQLite wallet even when the source was Berkeley DB; Android never decrypts keys.
                 val dump = File(workspace, "wallet.dump")
                 val sourceCopy = walletFile(workspace, runtimeNetwork)
-                staged.copyTo(sourceCopy)
+                stageWallet(staged, sourceCopy)
                 val dumpResult = runtime.runWalletTool(workspace, "wallet.dat", "dump", dump, network = runtimeNetwork)
                 check(dumpResult.exitCode == 0) { "wallet dump failed: ${combinedToolOutput(dumpResult)}" }
                 check(dump.isFile && dump.length() > 0) { "Core produced no wallet dump" }

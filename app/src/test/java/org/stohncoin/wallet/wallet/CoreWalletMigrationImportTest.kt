@@ -35,6 +35,8 @@ class CoreWalletMigrationImportTest {
         var createWallet = true
         /** Runs at createfromdump time, for the case where something appears at the destination. */
         var whileCreating: (File) -> Unit = {}
+        /** Optional hook that answers `info` from the staged workspace layout instead of [info]. */
+        var infoFromWorkspace: ((File) -> RuntimeBackend.ToolResult)? = null
 
         val commands = mutableListOf<String>()
         val workspaces = mutableListOf<File>()
@@ -63,7 +65,8 @@ class CoreWalletMigrationImportTest {
         ): RuntimeBackend.ToolResult {
             commands += command
             return when (command) {
-                "info" -> if (network != null && network != RuntimeBackend.Network.MAINNET && infoForOtherNetwork != null) infoForOtherNetwork!! else info
+                "info" -> infoFromWorkspace?.invoke(workspace)
+                    ?: if (network != null && network != RuntimeBackend.Network.MAINNET && infoForOtherNetwork != null) infoForOtherNetwork!! else info
                 "dump" -> {
                     dumpBytes?.let { bytes -> dumpFile?.writeBytes(bytes) }
                     dump
@@ -327,6 +330,55 @@ class CoreWalletMigrationImportTest {
             "a workspace from the mismatch probe survived: ${runtime.workspaces.map { it.name }}",
             runtime.workspaces.none { it.exists() }
         )
+    }
+
+    @Test
+    fun `a single-file SQLite wallet is staged as a wallet directory`() {
+        // Core v3.2's wallet tool only recognises SQLite wallets as a directory named `wallet.dat`
+        // that contains `wallet.dat`. A single SQLite file (a backupwallet copy, or a copied
+        // wallet.dat) fails `info` with "Data is not in recognized format" when staged flat.
+        val sqliteSource = File(temporaryFolder.root, "new testable.dat").apply {
+            writeBytes("SQLite format 3\u0000".toByteArray(Charsets.US_ASCII) + ByteArray(240))
+        }
+        val runtime = runtime().apply {
+            infoFromWorkspace = { workspace ->
+                val staged = File(workspace, "wallet.dat")
+                val inner = File(staged, "wallet.dat")
+                if (staged.isDirectory && inner.isFile) {
+                    RuntimeBackend.ToolResult(0, "Wallet info\nFormat: sqlite\n", "")
+                } else {
+                    RuntimeBackend.ToolResult(1, "Failed to load database path '/workspace/wallet.dat'. Data is not in recognized format.", "")
+                }
+            }
+        }
+        val to = destination()
+
+        import(runtime, sqliteSource, to)
+
+        assertTrue(to.isFile)
+        assertEquals(listOf("info", "dump", "createfromdump"), runtime.commands)
+    }
+
+    @Test
+    fun `a single Berkeley DB wallet is still staged as a flat file`() {
+        // A BDB wallet file is recognised flat, and wrapping it would break it.
+        val bdbSource = File(temporaryFolder.root, "legacy.dat").apply {
+            writeBytes(ByteArray(256) { (it % 251).toByte() })
+        }
+        val runtime = runtime().apply {
+            infoFromWorkspace = { workspace ->
+                val staged = File(workspace, "wallet.dat")
+                if (staged.isFile) {
+                    RuntimeBackend.ToolResult(0, "Wallet info\nFormat: bdb\n", "")
+                } else {
+                    RuntimeBackend.ToolResult(1, "Failed to load database path '/workspace/wallet.dat'. Path does not exist.", "")
+                }
+            }
+        }
+
+        import(runtime, bdbSource, destination())
+
+        assertEquals(listOf("info", "dump", "createfromdump"), runtime.commands)
     }
 
     @Test
