@@ -113,8 +113,10 @@ JVM.
    notes. Nothing is installed until the user taps **Restore**.
 4. The app decrypts into app-private cache, checks the archive entry allowlist and size limits,
    then imports the wallet through Core's official migration path into
-   `filesDir/fullmode/stohn-data/restored-wallet`. That destination must not exist yet, and the live
-   wallet is not changed unless the import succeeds.
+   `filesDir/fullmode/stohn-data/restored-wallet` on mainnet, or
+   `filesDir/fullmode/stohn-data/testnet3/wallets/restored-wallet` on testnet, so a running node on
+   that network can load it. That destination must not exist yet, and the live wallet is not changed
+   unless the import succeeds.
 5. Address-book labels from the backup are merged with existing labels after the import. The backup
    wins for the same address; labels saved after the backup for other addresses are kept. The
    saved receive address list from the backup is merged into the restored wallet's list too, so

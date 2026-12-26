@@ -62,7 +62,7 @@ import org.stohncoin.wallet.security.AppAuthManager
 import java.io.File
 
 /** A backup file that has been checked against its manifest and is waiting for confirmation. */
-private data class PendingRestore(val file: File, val verification: BackupVerification)
+private data class PendingRestore(val file: File, val verification: BackupVerification, val destination: File)
 
 /**
  * The mandatory gate for a wallet with no passkey. It has no dismiss action: the only button opens
@@ -319,7 +319,13 @@ fun StohnWalletScreen(
         scope.launch {
             if (rejectBadDat(uri, DatFileKind.BACKUP, MAX_BACKUP_BYTES)) return@launch
             val staged = File(context.cacheDir, "stohn-backup-import-${System.currentTimeMillis()}.dat")
-            val destination = File(context.filesDir, "fullmode/stohn-data/restored-wallet")
+            // Place the restored wallet where Core looks for it on this network: at the data dir
+            // root on mainnet, under testnet3/wallets on testnet (Core creates that subdir as the
+            // testnet walletdir on daemon start).
+            val destination = if (node.network() == RuntimeBackend.Network.TESTNET)
+                File(context.filesDir, "fullmode/stohn-data/testnet3/wallets/restored-wallet")
+            else
+                File(context.filesDir, "fullmode/stohn-data/restored-wallet")
             busy = true
             try {
                 withContext(Dispatchers.IO) {
@@ -343,7 +349,7 @@ fun StohnWalletScreen(
                 val verifyChars = backupPassword.toCharArray()
                 // Read the manifest before installing anything: the user sees which wallet this
                 // file says it holds, and can still walk away.
-                pendingRestore = PendingRestore(staged, node.verifyWalletBackup(staged, verifyChars))
+                pendingRestore = PendingRestore(staged, node.verifyWalletBackup(staged, verifyChars), destination)
                 verifyChars.fill('\u0000')
             } catch (t: Throwable) {
                 staged.delete()
@@ -356,7 +362,9 @@ fun StohnWalletScreen(
 
     fun installPendingRestore(pending: PendingRestore) {
         scope.launch {
-            val destination = File(context.filesDir, "fullmode/stohn-data/restored-wallet")
+            // Use the destination checked when the backup was picked, so a network change in
+            // between cannot silently move the wallet to a different path.
+            val destination = pending.destination
             busy = true
             val restoreChars = backupPassword.toCharArray()
             try {
