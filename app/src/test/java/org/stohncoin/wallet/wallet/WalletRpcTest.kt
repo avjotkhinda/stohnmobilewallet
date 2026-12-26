@@ -315,6 +315,25 @@ class WalletRpcTest {
     }
 
     @Test
+    fun `estimateFee sends a custom fee rate in sat per vbyte and drops conf target`() = runBlocking {
+        runtime.objectReply = { JSONObject().put("fee", 0.00001).put("psbt", "psbt-quoted") }
+
+        WalletRpc(runtime).estimateFee(address, 50_000L, subtractFeeFromAmount = false, confTarget = 6, feeRateSatPerKb = 100_000L)
+
+        val options = runtime.params().getJSONObject(3)
+        assertEquals("100", options.getString("fee_rate"))
+        assertFalse("a custom rate replaces the confirmation target", options.has("conf_target"))
+        assertFalse("a custom rate is not mixed with an estimate mode", options.has("estimate_mode"))
+    }
+
+    @Test
+    fun `custom fee rates convert from sat per kB to sat per vbyte without rounding`() {
+        assertEquals("100", Amounts.feeRateSatPerKbToSatPerVb(100_000L))
+        assertEquals("1.5", Amounts.feeRateSatPerKbToSatPerVb(1_500L))
+        assertEquals("0.001", Amounts.feeRateSatPerKbToSatPerVb(1L))
+    }
+
+    @Test
     fun `estimateFee rejects a blank address before any RPC happens`() {
         expectFailure("Recipient address is required") {
             runBlocking { WalletRpc(runtime).estimateFee("  ", 1_000L, subtractFeeFromAmount = false) }
@@ -353,6 +372,61 @@ class WalletRpcTest {
         expectFailure("Amount is too small to cover the transaction fee") {
             runBlocking { WalletRpc(runtime).estimateFee(address, 2_000L, subtractFeeFromAmount = true) }
         }
+    }
+
+    // ---- increasing the fee of a stuck payment -------------------------------------------
+
+    @Test
+    fun `prepareFeeBump asks Core for a replacement PSBT and reports both fees`() = runBlocking {
+        runtime.objectReply = { method ->
+            if (method == "psbtbumpfee") {
+                JSONObject().put("psbt", "psbt-replacement").put("origfee", 0.00001000).put("fee", 0.00003000)
+            } else {
+                JSONObject()
+            }
+        }
+
+        val quote = WalletRpc(runtime).prepareFeeBump("  txid-stuck  ")
+
+        assertEquals("psbtbumpfee", runtime.method())
+        assertEquals("txid-stuck", runtime.params().getString(0))
+        assertTrue(runtime.params().getJSONObject(1).getBoolean("replaceable"))
+        assertEquals("psbt-replacement", quote.psbt)
+        assertEquals(1_000L, quote.oldFeeSatoshis)
+        assertEquals(3_000L, quote.newFeeSatoshis)
+    }
+
+    @Test
+    fun `prepareFeeBump refuses a replacement that does not raise the fee`() {
+        runtime.objectReply = { JSONObject().put("psbt", "psbt-replacement").put("origfee", 0.00003000).put("fee", 0.00001000) }
+
+        expectFailure("Core did not return a higher fee") {
+            runBlocking { WalletRpc(runtime).prepareFeeBump("txid-stuck") }
+        }
+    }
+
+    @Test
+    fun `sendFeeBump signs and broadcasts exactly the replacement PSBT`() = runBlocking {
+        runtime.objectReply = { method ->
+            when (method) {
+                "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
+                "finalizepsbt" -> JSONObject().put("hex", "rawhex").put("complete", true)
+                else -> JSONObject()
+            }
+        }
+        runtime.stringReply = "txid-new"
+        val quote = WalletRpc.FeeBumpQuote("txid-stuck", "psbt-replacement", 1_000L, 3_000L)
+
+        val txid = WalletRpc(runtime).sendFeeBump(quote)
+
+        assertEquals("txid-new", txid)
+        assertEquals(
+            listOf("walletprocesspsbt", "finalizepsbt", "sendrawtransaction"),
+            runtime.calls.map { it.method }
+        )
+        assertEquals("psbt-replacement", runtime.calls[0].params.getString(0))
+        assertEquals("psbt-signed", runtime.calls[1].params.getString(0))
+        assertEquals("rawhex", runtime.calls[2].params.getString(0))
     }
 
     // ---- sending -------------------------------------------------------------------------

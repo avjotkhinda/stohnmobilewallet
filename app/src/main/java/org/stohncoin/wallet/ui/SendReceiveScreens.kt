@@ -122,6 +122,7 @@ fun SendPage(
     var passphrase by remember { mutableStateOf("") }
     var estimate by remember { mutableStateOf<WalletRpc.FeeEstimate?>(null) }
     var feePreset by rememberSaveable { mutableStateOf(FeePreset.Automatic.name) }
+    var customFeeText by rememberSaveable { mutableStateOf("") }
     var showConfirm by remember { mutableStateOf(false) }
     // Payments Core may have accepted without a reply. Loaded once per visit; a send refreshes it.
     var pending by remember { mutableStateOf<List<PendingSend>>(emptyList()) }
@@ -140,7 +141,11 @@ fun SendPage(
         retired = runCatching { node.retiredSends() }.getOrDefault(emptyList())
         corrupt = node.isPendingSendsCorrupt()
     }
-    val confTarget = FeePreset.of(feePreset).confTarget
+    val preset = FeePreset.of(feePreset)
+    val customFeeRateSatPerKb = if (preset == FeePreset.Custom) Amounts.parse(customFeeText) else null
+    val customFeeProblem = if (preset == FeePreset.Custom && customFeeText.isNotBlank() && customFeeRateSatPerKb == null) {
+        "Enter a fee rate in STOHN per kB"
+    } else null
     val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
         val raw = result.contents?.trim().orEmpty()
         if (raw.isEmpty()) return@rememberLauncherForActivityResult
@@ -351,19 +356,36 @@ fun SendPage(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Tune, null, tint = Electric)
                         Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) { Text("Network Fee", fontWeight = FontWeight.SemiBold, fontSize = 12.sp); Text(FeePreset.of(feePreset).label, color = DarkMuted, fontSize = 10.sp) }
+                        Column(Modifier.weight(1f)) { Text("Network Fee", fontWeight = FontWeight.SemiBold, fontSize = 12.sp); Text(preset.label, color = DarkMuted, fontSize = 10.sp) }
                     }
-                    listOf(FeePreset.entries.take(2), FeePreset.entries.drop(2)).forEach { chunk ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            chunk.forEach { preset ->
-                                FilterChip(
-                                    selected = feePreset == preset.name,
-                                    onClick = { feePreset = preset.name; estimate = null },
-                                    label = { Text(preset.name, fontSize = 11.sp) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FeePreset.entries.forEach { option ->
+                            FilterChip(
+                                selected = feePreset == option.name,
+                                onClick = { feePreset = option.name; estimate = null },
+                                label = { Text(option.name, fontSize = 11.sp) },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
+                    }
+                    if (preset == FeePreset.Custom) {
+                        OutlinedTextField(
+                            value = customFeeText,
+                            onValueChange = { customFeeText = it.filter { ch -> ch.isDigit() || ch == '.' }; estimate = null },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Custom fee rate") },
+                            placeholder = { Text("STOHN per kB") },
+                            singleLine = true,
+                            isError = customFeeProblem != null,
+                            supportingText = {
+                                Text(
+                                    customFeeProblem ?: "Example: 0.001 STOHN per kB",
+                                    color = if (customFeeProblem != null) Danger else DarkMuted,
+                                    fontSize = 10.sp
+                                )
+                            },
+                            shape = RoundedCornerShape(15.dp)
+                        )
                     }
                 }
             }
@@ -401,12 +423,13 @@ fun SendPage(
                     if (amount == null || amount <= 0L || address.isBlank()) return@OutlinedButton
                     scope.launch {
                         onBusy(true)
-                        runCatching { estimate = node.estimateFee(address, amount, subtractFee, confTarget, selectedInputs) }
+                        runCatching { estimate = node.estimateFee(address, amount, subtractFee, null, selectedInputs, customFeeRateSatPerKb) }
                             .onFailure { toast(context, "Fee estimate failed: ${failureCause(it)}") }
                         onBusy(false)
                     }
                 },
-                enabled = !busy && address.isNotBlank() && (Amounts.parse(amountText) ?: 0L) > 0L,
+                enabled = !busy && address.isNotBlank() && (Amounts.parse(amountText) ?: 0L) > 0L &&
+                    (preset != FeePreset.Custom || customFeeRateSatPerKb != null),
                 modifier = Modifier.fillMaxWidth().height(48.dp),
                 shape = RoundedCornerShape(14.dp)
             ) { Text(if (estimate == null) "Estimate Fee" else "Update Fee Estimate") }
@@ -503,7 +526,10 @@ fun SendPage(
                     DetailRow("Amount", Amounts.formatFixed(confirmAmount) + " STOHN")
                     DetailRow("Network fee", estimate?.let { Amounts.formatFixed(it.feeSatoshis) + " STOHN" } ?: "Estimated above")
                     DetailRow("Wallet total", estimate?.let { Amounts.formatFixed(it.totalSatoshis) + " STOHN" } ?: "—")
-                    DetailRow("Fee target", FeePreset.of(feePreset).name)
+                    DetailRow("Fee mode", preset.name)
+                    if (preset == FeePreset.Custom) {
+                        customFeeRateSatPerKb?.let { DetailRow("Custom fee rate", Amounts.format(it) + " STOHN/kB") }
+                    }
                     DetailRow("Replaceable", "Yes (RBF): an unconfirmed payment can be replaced with a higher fee")
                     if (highFee) {
                         Text(
@@ -911,12 +937,10 @@ private fun persistLabel(dir: File, address: String, label: String, key: javax.c
 }
 
 
-/** Fee choices map to Core confirmation targets; Automatic keeps Core's own default path. */
-enum class FeePreset(val label: String, val confTarget: Int?) {
-    Automatic("Automatic · estimated by your node", null),
-    Economy("Economy · about 6 blocks", 6),
-    Normal("Normal · about 3 blocks", 3),
-    Priority("Priority · about 1 block", 1);
+/** Network fee choice: let Core estimate it, or set a custom rate in STOHN per kilobyte. */
+enum class FeePreset(val label: String) {
+    Automatic("Automatic · estimated by your node"),
+    Custom("Custom · set your own fee rate");
 
     companion object {
         fun of(name: String): FeePreset = entries.firstOrNull { it.name == name } ?: Automatic

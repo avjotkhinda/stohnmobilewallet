@@ -44,11 +44,14 @@ import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.launch
 import org.stohncoin.wallet.R
+import org.stohncoin.wallet.core.FeeBumpGateway
 import org.stohncoin.wallet.core.NodeController
 import org.stohncoin.wallet.wallet.AddressBook
 import org.stohncoin.wallet.wallet.AddressBookLoadState
 import org.stohncoin.wallet.wallet.Amounts
 import org.stohncoin.wallet.wallet.WalletRpc
+import org.stohncoin.wallet.wallet.isAmbiguousBroadcast
+import org.stohncoin.wallet.wallet.isPaymentAlreadyKnown
 import org.stohncoin.wallet.security.AppAuthManager
 import java.io.File
 
@@ -93,13 +96,37 @@ fun DetailRow(label: String, value: String) {
 
 
 @Composable
-fun TransactionDetailPage(tx: WalletRpc.WalletTransaction?) {
+fun TransactionDetailPage(
+    tx: WalletRpc.WalletTransaction?,
+    bumpGateway: FeeBumpGateway? = null,
+    walletInfo: WalletRpc.WalletInfoSnapshot? = null,
+    onBumped: (String) -> Unit = {}
+) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     if (tx == null) {
         Column(Modifier.fillMaxSize().padding(18.dp)) { EmptyCard("Transaction not found") }
         return
     }
     val received = tx.amountSatoshis >= 0
+    val canIncreaseFee = !received && tx.confirmations == 0 && !tx.conflictedOrAbandoned &&
+        tx.replaceable == true && bumpGateway != null
+    var bumpOpen by remember { mutableStateOf(false) }
+    var bumpQuote by remember { mutableStateOf<WalletRpc.FeeBumpQuote?>(null) }
+    var bumpError by remember { mutableStateOf<String?>(null) }
+    var bumpBusy by remember { mutableStateOf(false) }
+    var bumpPassphrase by remember { mutableStateOf("") }
+    var bumpAttempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(bumpOpen, bumpAttempt) {
+        if (!bumpOpen) return@LaunchedEffect
+        val gateway = bumpGateway ?: return@LaunchedEffect
+        bumpBusy = true
+        bumpError = null
+        runCatching { gateway.prepareFeeBump(tx.txid) }
+            .onSuccess { bumpQuote = it }
+            .onFailure { bumpError = "Could not build the higher fee: ${failureCause(it)}" }
+        bumpBusy = false
+    }
     val timestamp = remember(tx.time) {
         runCatching {
             java.text.SimpleDateFormat("dd MMM yyyy, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(tx.time * 1000))
@@ -135,6 +162,43 @@ fun TransactionDetailPage(tx: WalletRpc.WalletTransaction?) {
         if (tx.conflicts.isNotEmpty()) item {
             DetailCard("Conflicting transactions", tx.conflicts.joinToString("\n"))
         }
+        if (!received && tx.confirmations == 0 && !tx.conflictedOrAbandoned) item {
+            Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF0A1722)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1D2F3E))) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Stuck in pending?", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    when {
+                        canIncreaseFee -> {
+                            Text(
+                                "Replace this payment with the same recipient and amount, plus a higher network fee.",
+                                color = DarkMuted,
+                                fontSize = 11.sp
+                            )
+                            Button(
+                                onClick = {
+                                    bumpOpen = true
+                                    bumpQuote = null
+                                    bumpError = null
+                                    bumpPassphrase = ""
+                                    bumpAttempt++
+                                },
+                                modifier = Modifier.fillMaxWidth().height(46.dp),
+                                shape = RoundedCornerShape(13.dp)
+                            ) { Text("Increase fee") }
+                        }
+                        tx.replaceable == false -> Text(
+                            "This transaction is not marked replaceable, so its fee cannot be increased from here.",
+                            color = DarkMuted,
+                            fontSize = 11.sp
+                        )
+                        else -> Text(
+                            "This wallet cannot increase the fee of this transaction.",
+                            color = DarkMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+        }
         item { DetailCard("Amount", Amounts.formatFixed(tx.amountSatoshis) + " STOHN") }
         item { DetailCard("Fee", if (tx.feeSatoshis == 0L) "Included in transaction" else Amounts.formatFixed(tx.feeSatoshis) + " STOHN") }
         if (tx.address.isNotBlank()) item { DetailCard("Address", tx.address) }
@@ -161,6 +225,105 @@ fun TransactionDetailPage(tx: WalletRpc.WalletTransaction?) {
                 }
             }
         }
+    }
+    if (bumpOpen) {
+        val quote = bumpQuote
+        val needsPasskey = walletInfo?.encrypted == true
+        val closeDialog = {
+            if (!bumpBusy) {
+                bumpOpen = false
+                bumpPassphrase = ""
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { closeDialog() },
+            title = { Text("Increase transaction fee", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (bumpBusy && quote == null) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text("Checking the higher fee…", fontSize = 12.sp)
+                        }
+                    }
+                    bumpError?.let { Text(it, color = Danger, fontSize = 12.sp) }
+                    if (quote != null) {
+                        Text(
+                            "The recipient and amount stay the same. A replacement transaction with a higher fee takes the place of the pending one.",
+                            fontSize = 12.sp
+                        )
+                        HorizontalDivider(color = Color(0xFF1D2F3E))
+                        DetailRow("Current fee", Amounts.formatFixed(quote.oldFeeSatoshis) + " STOHN")
+                        DetailRow("New fee", Amounts.formatFixed(quote.newFeeSatoshis) + " STOHN")
+                        DetailRow("Increase", Amounts.formatFixed(quote.newFeeSatoshis - quote.oldFeeSatoshis) + " STOHN")
+                        Text(
+                            "The extra fee comes from the change output, or from other coins in your wallet if the change is not enough.",
+                            color = DarkMuted,
+                            fontSize = 10.sp
+                        )
+                        if (needsPasskey) {
+                            OutlinedTextField(
+                                value = bumpPassphrase,
+                                onValueChange = { bumpPassphrase = filterPasswordInput(it) },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Wallet passkey") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                    autoCorrect = false,
+                                    capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None
+                                ),
+                                shape = RoundedCornerShape(15.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (quote == null) {
+                    if (bumpError != null && !bumpBusy) {
+                        TextButton(onClick = { bumpError = null; bumpAttempt++ }) { Text("Try again") }
+                    }
+                } else {
+                    Button(
+                        enabled = !bumpBusy && (!needsPasskey || bumpPassphrase.isNotEmpty()),
+                        onClick = {
+                            val gateway = bumpGateway ?: return@Button
+                            scope.launch {
+                                bumpBusy = true
+                                bumpError = null
+                                val passChars = if (needsPasskey) bumpPassphrase.toCharArray() else null
+                                bumpPassphrase = ""
+                                try {
+                                    val newTxid = gateway.sendFeeBump(quote, passChars)
+                                    bumpOpen = false
+                                    bumpQuote = null
+                                    toast(context, "Fee increased. Replacement transaction sent.")
+                                    onBumped(newTxid)
+                                } catch (t: Throwable) {
+                                    when {
+                                        t.isPaymentAlreadyKnown() -> {
+                                            bumpOpen = false
+                                            bumpQuote = null
+                                            toast(context, "The replacement transaction is already on the network.")
+                                            onBumped("")
+                                        }
+                                        t.isAmbiguousBroadcast() -> {
+                                            bumpError = "Outcome unknown. Check Transactions before you try again (${failureCause(t)})."
+                                        }
+                                        else -> bumpError = "Could not increase the fee: ${t.message ?: failureCause(t)}"
+                                    }
+                                } finally {
+                                    passChars?.fill('\u0000')
+                                    bumpBusy = false
+                                }
+                            }
+                        }
+                    ) { Text(if (bumpBusy) "Increasing…" else "Send higher fee") }
+                }
+            },
+            dismissButton = { TextButton(onClick = { closeDialog() }) { Text("Cancel") } }
+        )
     }
 }
 

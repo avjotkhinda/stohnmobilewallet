@@ -62,6 +62,16 @@ object Amounts {
     /** Coin amount as text, used inside `stohn:` payment requests. */
     fun toCoinString(satoshis: Long): String = toJsonCoin(satoshis).toPlainString()
 
+    /**
+     * Converts a fee rate in satoshis per kilobyte (as the send screen collects it) into the
+     * satoshis-per-vbyte string Core's `fee_rate` option expects. Exact decimal division by 1000:
+     * 100,000 sat/kB becomes "100" sat/vB, and 1,500 sat/kB becomes "1.5" sat/vB.
+     */
+    fun feeRateSatPerKbToSatPerVb(satoshisPerKb: Long): String {
+        require(satoshisPerKb > 0L) { "Fee rate must be positive" }
+        return BigDecimal.valueOf(satoshisPerKb, 3).stripTrailingZeros().toPlainString()
+    }
+
     fun buildUri(address: String, satoshis: Long? = null, label: String? = null): String {
         require(address.isNotBlank()) { "Address is required" }
         val query = buildList {

@@ -2,6 +2,8 @@ package org.stohncoin.wallet.ui
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.set
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
@@ -78,5 +80,35 @@ class QrTest {
         assertNull(parseScannedPayment("https://example.com/pay"))
         assertNull(parseScannedPayment("just some text"))
         assertNull(parseScannedPayment("   "))
+    }
+
+    @Test
+    fun scannerUsesThePortraitActivity() {
+        assertEquals(StohnScannerActivity::class.java, scanOptions("Scan a Stohn address").captureActivity)
+    }
+
+    @Test
+    fun galleryDecoderReadsQrCodesFromDrawnAndRotatedBitmaps() {
+        val payload = "stohncoin:StTestAddressForQr?amount=0.125"
+        val bitmap = requireNotNull(qr(payload, 720))
+        assertEquals(payload, decodeQr(bitmap))
+
+        val size = bitmap.width
+        val rotated = createBitmap(size, size)
+        for (x in 0 until size) for (y in 0 until size) rotated[x, y] = bitmap.getPixel(y, size - 1 - x)
+        assertEquals(payload, decodeQr(rotated))
+
+        val blank = createBitmap(64, 64)
+        for (x in 0 until 64) for (y in 0 until 64) blank[x, y] = Color.WHITE
+        assertNull(decodeQr(blank))
+    }
+
+    @Test
+    fun galleryImagesAreDownscaledBeforeDecoding() {
+        assertEquals(1, gallerySampleSize(720, 720))
+        assertEquals(1, gallerySampleSize(1600, 1200))
+        assertEquals(2, gallerySampleSize(3200, 2400))
+        assertEquals(8, gallerySampleSize(12000, 8000))
+        assertEquals(1, gallerySampleSize(0, 0))
     }
 }

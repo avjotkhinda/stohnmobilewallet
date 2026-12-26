@@ -186,6 +186,32 @@ class NodeControllerLockTest {
     }
 
     @Test
+    fun `a fee bump unlocks, broadcasts the replacement once, and locks the wallet`() = runBlocking {
+        val fake = LockNode(unlocked = true, rawTx = rawTx)
+        backendField.set(node, fake)
+        val quote = WalletRpc.FeeBumpQuote("txid-stuck", "psbt-replacement", 1_000L, 3_000L)
+
+        val txid = node.sendFeeBump(quote, "hunter2".toCharArray())
+
+        assertEquals(WalletRpc.transactionIdOf(rawTx), txid)
+        assertEquals("the replacement is broadcast once", 1, fake.broadcasts)
+        assertEquals("the wallet is locked after signing", 1, fake.lockCalls)
+        assertNull(node.lockWarning.value)
+    }
+
+    @Test
+    fun `a fee bump on an encrypted wallet refuses a missing passkey`() = runBlocking {
+        val fake = LockNode(unlocked = true, rawTx = rawTx)
+        backendField.set(node, fake)
+        val quote = WalletRpc.FeeBumpQuote("txid-stuck", "psbt-replacement", 1_000L, 3_000L)
+
+        val failure = runCatching { node.sendFeeBump(quote, null) }.exceptionOrNull()
+
+        assertTrue(failure?.message.orEmpty().contains("Wallet passkey is required"))
+        assertEquals("nothing is broadcast without the passkey", 0, fake.broadcasts)
+    }
+
+    @Test
     fun `a send clears an earlier warning once the lock is confirmed`() = runBlocking {
         val fake = LockNode(unlocked = true, rawTx = rawTx)
         backendField.set(node, fake)

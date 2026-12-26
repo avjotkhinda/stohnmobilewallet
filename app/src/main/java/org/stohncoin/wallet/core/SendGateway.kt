@@ -15,7 +15,8 @@ interface SendGateway {
         amountSatoshis: Long,
         subtractFeeFromAmount: Boolean,
         confTarget: Int? = null,
-        inputs: List<WalletRpc.Utxo> = emptyList()
+        inputs: List<WalletRpc.Utxo> = emptyList(),
+        feeRateSatPerKb: Long? = null
     ): WalletRpc.FeeEstimate
 
     /** Signs and broadcasts the exact funded transaction [estimate] quoted. */
@@ -71,6 +72,20 @@ interface SendGateway {
      * accident.
      */
     suspend fun discardCorruptPendingSends(): Boolean = false
+}
+
+/**
+ * The operations the transaction details screen performs to replace a stuck pending payment.
+ *
+ * Separate from [SendGateway] so a screen that only shows transactions does not need the send
+ * flow, and existing send test doubles do not have to model fee bumps.
+ */
+interface FeeBumpGateway {
+    /** Asks Core to build the replacement transaction and returns the old/new fee preview. */
+    suspend fun prepareFeeBump(txid: String): WalletRpc.FeeBumpQuote
+
+    /** Signs and broadcasts the previewed replacement transaction; returns its txid. */
+    suspend fun sendFeeBump(quote: WalletRpc.FeeBumpQuote, passphrase: CharArray?): String
 }
 
 /** A send was refused because the wallet has no passkey, so its file is not encrypted. */

@@ -682,7 +682,26 @@ fun StohnWalletScreen(
                             // the form it unblocks.
                             onSend = { pendingSendAddress = ""; pendingSendInputs = emptyList(); route = "send" }
                         )
-                        "txdetail" -> TransactionDetailPage(selectedTx)
+                        "txdetail" -> TransactionDetailPage(
+                            tx = selectedTx,
+                            bumpGateway = node,
+                            walletInfo = walletInfo,
+                            onBumped = { newTxid ->
+                                scope.launch {
+                                    var refreshed: List<WalletRpc.WalletTransaction> = emptyList()
+                                    runCatching {
+                                        refresh(node) { b, txs, wi ->
+                                            balance = b
+                                            transactions = txs
+                                            walletInfo = wi
+                                            refreshed = txs
+                                        }
+                                    }
+                                    val replacement = refreshed.firstOrNull { it.txid == newTxid }
+                                    if (replacement != null) selectedTx = replacement
+                                }
+                            }
+                        )
                         "settings" -> SettingsPage(
                             state = state,
                             info = walletInfo,

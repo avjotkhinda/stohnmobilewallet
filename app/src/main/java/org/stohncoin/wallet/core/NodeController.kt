@@ -49,7 +49,7 @@ import org.stohncoin.wallet.wallet.WalletRpc
 import java.io.File
 
 /** Process-wide owner for the single Full Mode node instance. */
-class NodeController private constructor(context: Context) : SendGateway {
+class NodeController private constructor(context: Context) : SendGateway, FeeBumpGateway {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val startMutex = Mutex()
@@ -661,12 +661,79 @@ class NodeController private constructor(context: Context) : SendGateway {
             prefs,
             ReceiveAddressBook.key(activeNetwork.name, activeWalletName ?: error("Wallet is still loading"))
         )
-    override suspend fun estimateFee(address: String, amountSatoshis: Long, subtractFeeFromAmount: Boolean, confTarget: Int?, inputs: List<WalletRpc.Utxo>): WalletRpc.FeeEstimate =
+    override suspend fun estimateFee(
+        address: String,
+        amountSatoshis: Long,
+        subtractFeeFromAmount: Boolean,
+        confTarget: Int?,
+        inputs: List<WalletRpc.Utxo>,
+        feeRateSatPerKb: Long?
+    ): WalletRpc.FeeEstimate =
         walletMutex.withLock {
             guardStorage("Estimating the payment fee") {
-                walletRpc().estimateFee(address, amountSatoshis, subtractFeeFromAmount, confTarget, inputs)
+                walletRpc().estimateFee(address, amountSatoshis, subtractFeeFromAmount, confTarget, inputs, feeRateSatPerKb)
             }
         }
+
+    override suspend fun prepareFeeBump(txid: String): WalletRpc.FeeBumpQuote = walletMutex.withLock {
+        guardStorage("Checking the higher fee") { walletRpc().prepareFeeBump(txid) }
+    }
+
+    override suspend fun sendFeeBump(quote: WalletRpc.FeeBumpQuote, passphrase: CharArray?): String {
+        val secret = passphrase?.takeIf { it.isNotEmpty() }
+        try {
+            return walletMutex.withLock {
+                val rpc = walletRpc()
+                val wallet = guardStorage("Checking the wallet before increasing the fee") { rpc.walletInfo() }
+                if (wallet.encrypted && secret == null) {
+                    error("Wallet passkey is required to increase the fee")
+                }
+                val attemptSecret = secret?.copyOf()
+                try {
+                    if (attemptSecret != null) {
+                        guardStorage("Unlocking the wallet for fee increase") { rpc.unlock(attemptSecret) }
+                        attemptSecret.fill('\u0000')
+                    }
+                    val hex = guardStorage("Signing the replacement transaction") { rpc.finalizeFeeBump(quote) }
+                    val replacementTxid = runCatching { WalletRpc.transactionIdOf(hex) }.getOrDefault("")
+                    try {
+                        val sent = guardStorage("Broadcasting the replacement transaction") { rpc.broadcastHex(hex) }
+                        sent.ifBlank { replacementTxid }
+                    } catch (t: Throwable) {
+                        // Core already holding the replacement means it is on the network.
+                        if (t.isPaymentAlreadyKnown()) replacementTxid else throw t
+                    }
+                } finally {
+                    attemptSecret?.fill('\u0000')
+                    if (attemptSecret != null) {
+                        lockAfterSecretUse(rpc)
+                    }
+                }
+            }
+        } finally {
+            secret?.fill('\u0000')
+        }
+    }
+
+    /**
+     * Asks Core to lock the wallet after a signature, even when the operation was cancelled, and
+     * records a failed lock instead of swallowing it. The result is kept; an unlocked Core wallet
+     * could sign without a fresh passphrase, so the warning stays visible to the user.
+     */
+    private suspend fun lockAfterSecretUse(rpc: WalletRpc) {
+        val locked = withContext(NonCancellable) { lockAndConfirm(rpc) }
+        if (locked) {
+            clearLockWarning()
+        } else {
+            // The operation is already done, so restarting Core here would tear down the node
+            // mid-flight for a lock that Core's own unlock timeout already covers. Warn instead
+            // and leave the node running; the user can lock or restart from Node Status.
+            val message = "Core did not confirm the wallet lock after sending. " +
+                "Lock the wallet manually or restart the node."
+            _lockWarning.value = message
+            Log.w("NodeController", message)
+        }
+    }
 
     /**
      * Unlocks, then signs and broadcasts the exact funded transaction the user confirmed.
@@ -746,23 +813,7 @@ class NodeController private constructor(context: Context) : SendGateway {
                         sent
                     } finally {
                         if (attemptSecret != null) {
-                            // The lock must be asked for even when the send was cancelled, and a
-                            // failure must not be swallowed: an unlocked Core wallet could sign
-                            // without a fresh passphrase. The send result is kept; the failure is
-                            // recorded and shown.
-                            val locked = withContext(NonCancellable) { lockAndConfirm(rpc) }
-                            if (locked) {
-                                clearLockWarning()
-                            } else {
-                                // The payment has already gone out, so restarting Core here
-                                // would tear down the node mid-flight for a lock that Core's
-                                // own unlock timeout already covers. Warn instead and leave the
-                                // node running; the user can lock or restart from Node Status.
-                                val message = "Core did not confirm the wallet lock after sending. " +
-                                    "Lock the wallet manually or restart the node."
-                                _lockWarning.value = message
-                                Log.w("NodeController", message)
-                            }
+                            lockAfterSecretUse(rpc)
                         }
                     }
                 }

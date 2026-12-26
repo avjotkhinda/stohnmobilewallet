@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/scanner_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <com.journeyapps.barcodescanner.DecoratedBarcodeView
+        android:id="@+id/scanner_barcode_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        app:zxing_preview_scaling_strategy="centerCrop"
+        app:zxing_use_texture_view="false" />
+
+    <org.stohncoin.wallet.ui.ScannerOverlayView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no" />
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:paddingStart="10dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="10dp">
+
+        <ImageButton
+            android:id="@+id/scanner_close"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="start|center_vertical"
+            android:background="@drawable/scanner_circle_button"
+            android:contentDescription="Close scanner"
+            android:padding="13dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_scanner_close" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:maxLines="1"
+            android:text="Scan QR code"
+            android:textColor="#FFFFFFFF"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="end|center_vertical"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/scanner_gallery"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="@drawable/scanner_circle_button"
+                android:contentDescription="Scan QR code from gallery"
+                android:padding="12dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_scanner_gallery" />
+
+            <ImageButton
+                android:id="@+id/scanner_torch"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/scanner_circle_button"
+                android:contentDescription="Turn flashlight on"
+                android:padding="12dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_scanner_torch_off" />
+        </LinearLayout>
+    </FrameLayout>
+</FrameLayout>

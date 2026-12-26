@@ -42,7 +42,8 @@ class ActivityPageTest {
             amountSatoshis: Long,
             subtractFeeFromAmount: Boolean,
             confTarget: Int?,
-            inputs: List<WalletRpc.Utxo>
+            inputs: List<WalletRpc.Utxo>,
+            feeRateSatPerKb: Long?
         ): WalletRpc.FeeEstimate = error("the activity screen never estimates a fee")
 
         override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String =

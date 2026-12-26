@@ -46,6 +46,7 @@ class SendPageTest {
     private val recipient = "SRecipientAddressForTests0000000000000000"
 
     private var estimatedFor: Triple<String, Long, Boolean>? = null
+    private var requestedFeeRate: Long? = null
     private var submitted: Submission? = null
     private var completed = false
 
@@ -60,9 +61,11 @@ class SendPageTest {
             amountSatoshis: Long,
             subtractFeeFromAmount: Boolean,
             confTarget: Int?,
-            inputs: List<WalletRpc.Utxo>
+            inputs: List<WalletRpc.Utxo>,
+            feeRateSatPerKb: Long?
         ): WalletRpc.FeeEstimate {
             estimatedFor = Triple(address, amountSatoshis, subtractFeeFromAmount)
+            requestedFeeRate = feeRateSatPerKb
             return WalletRpc.FeeEstimate(
                 feeSatoshis = 1_000L,
                 totalSatoshis = amountSatoshis + 1_000L,
@@ -93,7 +96,8 @@ class SendPageTest {
                 amountSatoshis: Long,
                 subtractFeeFromAmount: Boolean,
                 confTarget: Int?,
-                inputs: List<WalletRpc.Utxo>
+                inputs: List<WalletRpc.Utxo>,
+                feeRateSatPerKb: Long?
                 ): WalletRpc.FeeEstimate = error("the notice must not need an estimate")
 
             override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String =
@@ -133,7 +137,8 @@ class SendPageTest {
                 amountSatoshis: Long,
                 subtractFeeFromAmount: Boolean,
                 confTarget: Int?,
-                inputs: List<WalletRpc.Utxo>
+                inputs: List<WalletRpc.Utxo>,
+                feeRateSatPerKb: Long?
                 ): WalletRpc.FeeEstimate {
                 estimatedFor = Triple(address, amountSatoshis, subtractFeeFromAmount)
                 return WalletRpc.FeeEstimate(1_000L, amountSatoshis + 1_000L, amountSatoshis, fundedPsbt = "psbt", address = address)
@@ -228,6 +233,36 @@ class SendPageTest {
 
         scrollTo("Review & Send")
         compose.onNodeWithText("Review & Send").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `automatic fee sends no custom rate`() {
+        render()
+        type("To", recipient)
+        type("Amount", "1")
+        requestEstimate()
+
+        assertNull(requestedFeeRate)
+    }
+
+    @Test
+    fun `custom fee accepts a rate in STOHN per kB and shows it before sending`() {
+        render()
+        type("To", recipient)
+        type("Amount", "1")
+        scrollTo("Custom")
+        compose.onNodeWithText("Custom").performClick()
+        scrollTo("Estimate Fee")
+        compose.onNodeWithText("Estimate Fee").assertIsNotEnabled()
+
+        type("Custom fee rate", "0.001")
+        requestEstimate()
+        assertEquals(100_000L, requestedFeeRate)
+
+        scrollTo("Review & Send")
+        compose.onNodeWithText("Review & Send").performClick()
+        compose.onNodeWithText("Fee mode").assertIsDisplayed()
+        compose.onNodeWithText("0.001 STOHN/kB").assertIsDisplayed()
     }
 
     /** A text field is addressed by its label, because the list scrolls fields in and out of composition. */
@@ -346,7 +381,8 @@ class SendPageTest {
                 amountSatoshis: Long,
                 subtractFeeFromAmount: Boolean,
                 confTarget: Int?,
-                inputs: List<WalletRpc.Utxo>
+                inputs: List<WalletRpc.Utxo>,
+                feeRateSatPerKb: Long?
                 ): WalletRpc.FeeEstimate {
                 estimateInputs = inputs
                 return WalletRpc.FeeEstimate(1_000L, amountSatoshis + 1_000L, amountSatoshis, fundedPsbt = "psbt-coin")
@@ -426,7 +462,8 @@ class SendPageTest {
                 amountSatoshis: Long,
                 subtractFeeFromAmount: Boolean,
                 confTarget: Int?,
-                inputs: List<WalletRpc.Utxo>
+                inputs: List<WalletRpc.Utxo>,
+                feeRateSatPerKb: Long?
                 ): WalletRpc.FeeEstimate {
                 estimatedFor = Triple(address, amountSatoshis, subtractFeeFromAmount)
                 return WalletRpc.FeeEstimate(
@@ -475,7 +512,8 @@ class SendPageTest {
                 amountSatoshis: Long,
                 subtractFeeFromAmount: Boolean,
                 confTarget: Int?,
-                inputs: List<WalletRpc.Utxo>
+                inputs: List<WalletRpc.Utxo>,
+                feeRateSatPerKb: Long?
                 ): WalletRpc.FeeEstimate {
                 estimatedFor = Triple(address, amountSatoshis, subtractFeeFromAmount)
                 return WalletRpc.FeeEstimate(1_000L, amountSatoshis + 1_000L, amountSatoshis, fundedPsbt = "psbt-pending", address = address)
@@ -520,7 +558,8 @@ class SendPageTest {
                 amountSatoshis: Long,
                 subtractFeeFromAmount: Boolean,
                 confTarget: Int?,
-                inputs: List<WalletRpc.Utxo>
+                inputs: List<WalletRpc.Utxo>,
+                feeRateSatPerKb: Long?
                 ): WalletRpc.FeeEstimate {
                 estimatedFor = Triple(address, amountSatoshis, subtractFeeFromAmount)
                 return WalletRpc.FeeEstimate(1_000L, amountSatoshis + 1_000L, amountSatoshis, fundedPsbt = "psbt", address = address)
@@ -552,7 +591,8 @@ class SendPageTest {
                 amountSatoshis: Long,
                 subtractFeeFromAmount: Boolean,
                 confTarget: Int?,
-                inputs: List<WalletRpc.Utxo>
+                inputs: List<WalletRpc.Utxo>,
+                feeRateSatPerKb: Long?
                 ): WalletRpc.FeeEstimate {
                 estimatedFor = Triple(address, amountSatoshis, subtractFeeFromAmount)
                 return WalletRpc.FeeEstimate(1_000L, amountSatoshis + 1_000L, amountSatoshis, fundedPsbt = "psbt", address = address)
@@ -586,7 +626,8 @@ class SendPageTest {
                 amountSatoshis: Long,
                 subtractFeeFromAmount: Boolean,
                 confTarget: Int?,
-                inputs: List<WalletRpc.Utxo>
+                inputs: List<WalletRpc.Utxo>,
+                feeRateSatPerKb: Long?
                 ): WalletRpc.FeeEstimate =
                 WalletRpc.FeeEstimate(1_000L, amountSatoshis + 1_000L, amountSatoshis, fundedPsbt = "psbt", address = address)
 
@@ -624,7 +665,8 @@ class SendPageTest {
                 amountSatoshis: Long,
                 subtractFeeFromAmount: Boolean,
                 confTarget: Int?,
-                inputs: List<WalletRpc.Utxo>
+                inputs: List<WalletRpc.Utxo>,
+                feeRateSatPerKb: Long?
                 ): WalletRpc.FeeEstimate {
                 estimatedFor = Triple(address, amountSatoshis, subtractFeeFromAmount)
                 return WalletRpc.FeeEstimate(1_000L, amountSatoshis + 1_000L, amountSatoshis, fundedPsbt = "psbt-pending", address = address)
@@ -695,7 +737,8 @@ class SendPageTest {
                 amountSatoshis: Long,
                 subtractFeeFromAmount: Boolean,
                 confTarget: Int?,
-                inputs: List<WalletRpc.Utxo>
+                inputs: List<WalletRpc.Utxo>,
+                feeRateSatPerKb: Long?
                 ): WalletRpc.FeeEstimate {
                 estimatedFor = Triple(address, amountSatoshis, subtractFeeFromAmount)
                 return WalletRpc.FeeEstimate(1_000L, amountSatoshis + 1_000L, amountSatoshis, fundedPsbt = "psbt-pending", address = address)
@@ -739,7 +782,8 @@ class SendPageTest {
                 amountSatoshis: Long,
                 subtractFeeFromAmount: Boolean,
                 confTarget: Int?,
-                inputs: List<WalletRpc.Utxo>
+                inputs: List<WalletRpc.Utxo>,
+                feeRateSatPerKb: Long?
                 ): WalletRpc.FeeEstimate {
                 estimatedFor = Triple(address, amountSatoshis, subtractFeeFromAmount)
                 return WalletRpc.FeeEstimate(1_000L, amountSatoshis + 1_000L, amountSatoshis, fundedPsbt = "psbt-pending", address = address)

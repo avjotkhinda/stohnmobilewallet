@@ -89,13 +89,25 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
         val address: String = ""
     )
 
+    /**
+     * A replacement transaction Core built for a stuck payment. The PSBT and both fees come from
+     * `psbtbumpfee`, so the preview the user confirms is the transaction that gets signed.
+     */
+    data class FeeBumpQuote(
+        val txid: String,
+        val psbt: String,
+        val oldFeeSatoshis: Long,
+        val newFeeSatoshis: Long
+    )
+
     /** Uses Core's wallet coin-selection/funding path; never treats a fee-rate as a fee. */
     suspend fun estimateFee(
         address: String,
         amountSatoshis: Long,
         subtractFeeFromAmount: Boolean,
         confTarget: Int? = null,
-        inputs: List<Utxo> = emptyList()
+        inputs: List<Utxo> = emptyList(),
+        feeRateSatPerKb: Long? = null
     ): FeeEstimate {
         require(address.isNotBlank()) { "Recipient address is required" }
         require(amountSatoshis in 1..Amounts.MAX_SATOSHIS) { "Amount must be a positive number of satoshis" }
@@ -108,9 +120,12 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
         // Every funding request asks Core for a replaceable (RBF) transaction.
         val options = JSONObject().put("replaceable", true).put("lockUnspents", false)
         if (subtractFeeFromAmount) options.put("subtractFeeFromOutputs", JSONArray().put(0))
-        // conf_target asks Core to fund against its own feerate estimate for a confirmation target;
-        // it is the documented way to express "economy" vs "priority" without inventing a rate.
-        if (confTarget != null && confTarget > 0) {
+        // A custom rate is sent as Core's documented fee_rate option in sat/vB, converted exactly
+        // from satoshis per kB. It replaces conf_target, so Core will not mix an estimate with it.
+        if (feeRateSatPerKb != null) {
+            options.put("fee_rate", Amounts.feeRateSatPerKbToSatPerVb(feeRateSatPerKb))
+        } else if (confTarget != null && confTarget > 0) {
+            // conf_target asks Core to fund against its own feerate estimate for a confirmation target.
             options.put("conf_target", confTarget)
             options.put("estimate_mode", "conservative")
         }
@@ -163,6 +178,41 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
     suspend fun finalize(estimate: FeeEstimate): String {
         val psbt = estimate.fundedPsbt
         require(psbt.isNotBlank()) { "No funded transaction to send; estimate the fee again" }
+        return finalizePsbt(psbt)
+    }
+
+    /**
+     * Asks Core for a replacement PSBT of a stuck outgoing payment. Core chooses the higher fee
+     * from its own estimate, keeps the recipient and amount, and reports both fees.
+     */
+    suspend fun prepareFeeBump(txid: String): FeeBumpQuote {
+        val original = txid.trim()
+        require(original.isNotBlank()) { "Transaction ID is required" }
+        val options = JSONObject().put("replaceable", true)
+        val result = runtime.rpcCall("psbtbumpfee", JSONArray().put(original).put(options), walletName)
+        val psbt = result.optString("psbt")
+        require(psbt.isNotBlank()) { "Core did not return a replacement transaction" }
+        val rawOldFee = result.optDouble("origfee", Double.NaN)
+        val rawNewFee = result.optDouble("fee", Double.NaN)
+        require(rawOldFee.isFinite() && rawOldFee >= 0.0) { "Core did not return the original transaction fee" }
+        require(rawNewFee.isFinite() && rawNewFee >= 0.0) { "Core did not return the new transaction fee" }
+        val oldFee = Amounts.fromJsonCoin(rawOldFee)
+        val newFee = Amounts.fromJsonCoin(rawNewFee)
+        require(newFee > oldFee) { "Core did not return a higher fee" }
+        return FeeBumpQuote(original, psbt, oldFee, newFee)
+    }
+
+    /** Signs and finalizes the exact replacement transaction [quote] previewed. */
+    suspend fun finalizeFeeBump(quote: FeeBumpQuote): String {
+        require(quote.psbt.isNotBlank()) { "No replacement transaction to send; try again" }
+        return finalizePsbt(quote.psbt)
+    }
+
+    /** Signs and broadcasts the replacement transaction [quote] Core built for a stuck payment. */
+    suspend fun sendFeeBump(quote: FeeBumpQuote): String = broadcastHex(finalizeFeeBump(quote))
+
+    private suspend fun finalizePsbt(psbt: String): String {
+        require(psbt.isNotBlank()) { "No transaction to finalize" }
         val processed = runtime.rpcCall("walletprocesspsbt", JSONArray().put(psbt), walletName)
         val signed = processed.optString("psbt", psbt)
         val finalized = runtime.rpcCall("finalizepsbt", JSONArray().put(signed), walletName)

@@ -423,6 +423,7 @@ fun scanOptions(prompt: String): ScanOptions = ScanOptions().apply {
     setBeepEnabled(false)
     setOrientationLocked(true)
     setBarcodeImageEnabled(false)
+    setCaptureActivity(StohnScannerActivity::class.java)
 }
 
 /** Reads a scanned Stohn address or payment request, or returns null for an unrelated QR code. */
