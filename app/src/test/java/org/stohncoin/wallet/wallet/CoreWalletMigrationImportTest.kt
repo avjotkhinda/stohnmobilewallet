@@ -27,6 +27,8 @@ class CoreWalletMigrationImportTest {
     /** Stands in for Core's wallet tool: answers `info` and reports whatever the test asks for. */
     private class FakeRuntime(private val root: File) : RuntimeBackend {
         var info = RuntimeBackend.ToolResult(0, "Format: sqlite, encrypted with mkey", "")
+        /** Result returned for `info` on a network other than this runtime's (mainnet). */
+        var infoForOtherNetwork: RuntimeBackend.ToolResult? = null
         var dump = RuntimeBackend.ToolResult(0, "", "")
         var create = RuntimeBackend.ToolResult(0, "", "")
         var dumpBytes: ByteArray? = "dumped keys".toByteArray()
@@ -61,7 +63,7 @@ class CoreWalletMigrationImportTest {
         ): RuntimeBackend.ToolResult {
             commands += command
             return when (command) {
-                "info" -> info
+                "info" -> if (network != null && network != RuntimeBackend.Network.MAINNET && infoForOtherNetwork != null) infoForOtherNetwork!! else info
                 "dump" -> {
                     dumpBytes?.let { bytes -> dumpFile?.writeBytes(bytes) }
                     dump
@@ -284,6 +286,45 @@ class CoreWalletMigrationImportTest {
         assertTrue("the failed import created no workspace", runtime.workspaces.isNotEmpty())
         assertTrue(
             "a key-record dump survived in a workspace: ${runtime.workspaces.map { it.name }}",
+            runtime.workspaces.none { it.exists() }
+        )
+    }
+
+    @Test
+    fun `a wallet created on another network is reported as a network mismatch`() {
+        val runtime = runtime()
+        runtime.info = RuntimeBackend.ToolResult(1, "Failed to load database path '/workspace/wallet.dat'. Data is not in recognized format.", "")
+        runtime.infoForOtherNetwork = RuntimeBackend.ToolResult(0, "Wallet info\nFormat: sqlite\n", "")
+
+        val failure = runCatching { runBlocking { CoreWalletMigration(runtime).inspect(source()) } }.exceptionOrNull()
+
+        assertTrue(
+            "expected a network mismatch message but got $failure",
+            failure != null && failure.message.orEmpty().contains("created on Testnet") &&
+                failure.message.orEmpty().contains("configured for Mainnet")
+        )
+        assertEquals("the tool must be tried on both networks", listOf("info", "info"), runtime.commands)
+        assertTrue(
+            "a workspace from the mismatch probe survived: ${runtime.workspaces.map { it.name }}",
+            runtime.workspaces.none { it.exists() }
+        )
+    }
+
+    @Test
+    fun `a wallet no network accepts reports the original info failure`() {
+        val runtime = runtime()
+        runtime.info = RuntimeBackend.ToolResult(1, "", "Failed to load database path '/workspace/wallet.dat'. Data is not in recognized format.")
+        runtime.infoForOtherNetwork = RuntimeBackend.ToolResult(1, "", "Failed to load database path '/workspace/wallet.dat'. Data is not in recognized format.")
+
+        expectRefused("wallet info failed:", runtime, source(), destination())
+
+        val failure = failure(runtime, source(), destination())
+        assertTrue(
+            "the original Core error must survive: ${failure?.message}",
+            failure?.message.orEmpty().contains("not in recognized format")
+        )
+        assertTrue(
+            "a workspace from the mismatch probe survived: ${runtime.workspaces.map { it.name }}",
             runtime.workspaces.none { it.exists() }
         )
     }
