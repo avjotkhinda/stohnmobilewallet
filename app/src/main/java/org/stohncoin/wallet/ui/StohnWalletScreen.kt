@@ -157,6 +157,8 @@ fun StohnWalletScreen(
     var freeSpace by remember { mutableStateOf<Long?>(null) }
     var pruneMode by remember { mutableStateOf(node.pruneMode()) }
     var selectedTx by remember { mutableStateOf<WalletRpc.WalletTransaction?>(null) }
+    // Kept after a successful fee bump so the refreshed details name the replaced and replacement transactions.
+    var feeBumpNotice by remember { mutableStateOf<FeeBumpNotice?>(null) }
     // The payment shown on the in-app Sent! screen; cleared when the screen closes.
     var sentReceipt by remember { mutableStateOf<SentReceipt?>(null) }
     // Address book is opened from Settings or Send; back returns to whichever one opened it.
@@ -196,6 +198,7 @@ fun StohnWalletScreen(
     val rootRoutes = setOf("home", "wallets", "activity", "settings")
     val goBack: () -> Unit = {
         if (route == "sent") sentReceipt = null
+        if (route == "txdetail") feeBumpNotice = null
         if (route == "send") {
             pendingSendInputs = emptyList()
             pendingSendAddress = ""
@@ -555,6 +558,7 @@ fun StohnWalletScreen(
         val recent = runCatching { node.transactions(100) }.getOrNull()
         val match = recent?.firstOrNull { it.txid == txid }
         if (match != null) {
+            feeBumpNotice = null
             selectedTx = match
             route = "txdetail"
             onOpenTxidConsumed()
@@ -650,7 +654,7 @@ fun StohnWalletScreen(
                             pendingSends = pendingSends,
                             onBusy = { busy = it },
                             onPendingResolved = { pendingSends = it },
-                            onTransaction = { tx -> selectedTx = tx; route = "txdetail" },
+                            onTransaction = { tx -> feeBumpNotice = null; selectedTx = tx; route = "txdetail" },
                             onSend = { pendingSendAddress = ""; pendingSendInputs = emptyList(); route = "send" },
                             onReceive = {
                                 scope.launch {
@@ -675,7 +679,7 @@ fun StohnWalletScreen(
                         "activity" -> ActivityPage(
                             state = state,
                             txs = transactions,
-                            onTransaction = { tx -> selectedTx = tx; route = "txdetail" },
+                            onTransaction = { tx -> feeBumpNotice = null; selectedTx = tx; route = "txdetail" },
                             node = node,
                             onBusy = { busy = it },
                             // The damaged-record notice on this screen also offers the way back to
@@ -686,7 +690,8 @@ fun StohnWalletScreen(
                             tx = selectedTx,
                             bumpGateway = node,
                             walletInfo = walletInfo,
-                            onBumped = { newTxid ->
+                            feeBumpNotice = feeBumpNotice,
+                            onBumped = { quote, newTxid ->
                                 scope.launch {
                                     var refreshed: List<WalletRpc.WalletTransaction> = emptyList()
                                     runCatching {
@@ -698,7 +703,14 @@ fun StohnWalletScreen(
                                         }
                                     }
                                     val replacement = refreshed.firstOrNull { it.txid == newTxid }
-                                    if (replacement != null) selectedTx = replacement
+                                    val updatedOld = refreshed.firstOrNull { it.txid == quote.txid }
+                                    feeBumpNotice = FeeBumpNotice(
+                                        oldTxid = quote.txid,
+                                        newTxid = newTxid.ifBlank { replacement?.txid.orEmpty() },
+                                        oldFeeSatoshis = quote.oldFeeSatoshis,
+                                        newFeeSatoshis = quote.newFeeSatoshis
+                                    )
+                                    selectedTx = replacement ?: updatedOld ?: selectedTx
                                 }
                             }
                         )
@@ -769,6 +781,7 @@ fun StohnWalletScreen(
                                     val match = transactions.firstOrNull { it.txid == txid }
                                     sentReceipt = null
                                     if (match != null) {
+                                        feeBumpNotice = null
                                         selectedTx = match
                                         route = "txdetail"
                                     } else {

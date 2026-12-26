@@ -16,7 +16,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -95,12 +97,21 @@ fun DetailRow(label: String, value: String) {
 }
 
 
+/** What a successful fee bump changed, so the refreshed details can show old and new together. */
+data class FeeBumpNotice(
+    val oldTxid: String,
+    val newTxid: String,
+    val oldFeeSatoshis: Long,
+    val newFeeSatoshis: Long
+)
+
 @Composable
 fun TransactionDetailPage(
     tx: WalletRpc.WalletTransaction?,
     bumpGateway: FeeBumpGateway? = null,
     walletInfo: WalletRpc.WalletInfoSnapshot? = null,
-    onBumped: (String) -> Unit = {}
+    feeBumpNotice: FeeBumpNotice? = null,
+    onBumped: (WalletRpc.FeeBumpQuote, String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -109,23 +120,42 @@ fun TransactionDetailPage(
         return
     }
     val received = tx.amountSatoshis >= 0
+    val bumpNotice = feeBumpNotice?.takeIf { it.newTxid == tx.txid || it.oldTxid == tx.txid }
+    val isReplacement = bumpNotice != null && bumpNotice.newTxid == tx.txid
+    val isReplacedOld = bumpNotice != null && bumpNotice.oldTxid == tx.txid
     val canIncreaseFee = !received && tx.confirmations == 0 && !tx.conflictedOrAbandoned &&
-        tx.replaceable == true && bumpGateway != null
+        tx.replaceable == true && bumpGateway != null && bumpNotice == null
     var bumpOpen by remember { mutableStateOf(false) }
     var bumpQuote by remember { mutableStateOf<WalletRpc.FeeBumpQuote?>(null) }
     var bumpError by remember { mutableStateOf<String?>(null) }
     var bumpBusy by remember { mutableStateOf(false) }
     var bumpPassphrase by remember { mutableStateOf("") }
     var bumpAttempt by remember { mutableIntStateOf(0) }
+    var bumpCustom by remember { mutableStateOf(false) }
+    var bumpFeeText by remember { mutableStateOf("") }
+    var bumpQueryRate by remember { mutableStateOf<Long?>(null) }
+    var bumpQueryReady by remember { mutableStateOf(false) }
+    val needsPasskey = walletInfo?.encrypted == true
+    val bumpRateSatPerKb = if (bumpCustom) Amounts.parse(bumpFeeText) else null
+    val bumpFeeProblem = if (bumpCustom && bumpFeeText.isNotBlank() && bumpRateSatPerKb == null) {
+        "Enter a fee rate in STOHN per kB"
+    } else null
+    val bumpCanPreview = !bumpBusy && (!bumpCustom || bumpRateSatPerKb != null) &&
+        (!needsPasskey || bumpPassphrase.isNotEmpty())
     LaunchedEffect(bumpOpen, bumpAttempt) {
-        if (!bumpOpen) return@LaunchedEffect
+        if (!bumpOpen || !bumpQueryReady) return@LaunchedEffect
         val gateway = bumpGateway ?: return@LaunchedEffect
         bumpBusy = true
         bumpError = null
-        runCatching { gateway.prepareFeeBump(tx.txid) }
-            .onSuccess { bumpQuote = it }
-            .onFailure { bumpError = "Could not build the higher fee: ${failureCause(it)}" }
-        bumpBusy = false
+        val passChars = if (needsPasskey) bumpPassphrase.toCharArray() else null
+        try {
+            runCatching { gateway.prepareFeeBump(tx.txid, bumpQueryRate, passChars) }
+                .onSuccess { bumpQuote = it }
+                .onFailure { bumpError = "Could not build the higher fee: ${failureCause(it)}" }
+        } finally {
+            passChars?.fill('\u0000')
+            bumpBusy = false
+        }
     }
     val timestamp = remember(tx.time) {
         runCatching {
@@ -153,16 +183,40 @@ fun TransactionDetailPage(
             DetailCard(
                 "Status",
                 when {
-                    tx.conflictedOrAbandoned -> if (tx.abandoned) "Abandoned (replaced or conflicted)" else "Conflicted or replaced (RBF)"
+                    tx.abandoned -> "Abandoned (replaced or conflicted)"
+                    isReplacement -> if (tx.confirmations > 0) "Replacement transaction · ${tx.confirmations} confirmations" else "Replacement transaction · Unconfirmed"
+                    isReplacedOld -> "Replaced by the higher-fee transaction"
+                    tx.conflictedOrAbandoned -> "Conflicted or replaced (RBF)"
                     tx.confirmations > 0 -> "Confirmed · ${tx.confirmations} confirmations"
                     else -> "Unconfirmed"
                 }
             )
         }
-        if (tx.conflicts.isNotEmpty()) item {
+        if (bumpNotice != null) item {
+            Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF0A1722)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1D2F3E))) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Fee increased", color = Success, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text(
+                        if (isReplacement) "This is the replacement transaction. The earlier transaction is replaced and will not confirm."
+                        else "The replacement transaction is on the network. This earlier transaction is replaced and will not confirm.",
+                        color = DarkMuted,
+                        fontSize = 11.sp
+                    )
+                    DetailRow("Previous fee", Amounts.formatFixed(bumpNotice.oldFeeSatoshis) + " STOHN")
+                    DetailRow("New fee", Amounts.formatFixed(bumpNotice.newFeeSatoshis) + " STOHN")
+                    DetailRow("Increase", Amounts.formatFixed(bumpNotice.newFeeSatoshis - bumpNotice.oldFeeSatoshis) + " STOHN")
+                    if (isReplacement && bumpNotice.oldTxid.isNotBlank()) {
+                        DetailRow("Replaced transaction", bumpNotice.oldTxid)
+                    } else if (!isReplacement && bumpNotice.newTxid.isNotBlank()) {
+                        DetailRow("Replacement transaction", bumpNotice.newTxid)
+                    }
+                }
+            }
+        }
+        if (tx.conflicts.isNotEmpty() && bumpNotice == null) item {
             DetailCard("Conflicting transactions", tx.conflicts.joinToString("\n"))
         }
-        if (!received && tx.confirmations == 0 && !tx.conflictedOrAbandoned) item {
+        if (!received && tx.confirmations == 0 && !tx.conflictedOrAbandoned && bumpNotice == null) item {
             Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF0A1722)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1D2F3E))) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Stuck in pending?", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
@@ -179,7 +233,11 @@ fun TransactionDetailPage(
                                     bumpQuote = null
                                     bumpError = null
                                     bumpPassphrase = ""
-                                    bumpAttempt++
+                                    bumpCustom = false
+                                    bumpFeeText = ""
+                                    bumpQueryRate = null
+                                    bumpQueryReady = !needsPasskey
+                                    if (!needsPasskey) bumpAttempt++
                                 },
                                 modifier = Modifier.fillMaxWidth().height(46.dp),
                                 shape = RoundedCornerShape(13.dp)
@@ -200,7 +258,7 @@ fun TransactionDetailPage(
             }
         }
         item { DetailCard("Amount", Amounts.formatFixed(tx.amountSatoshis) + " STOHN") }
-        item { DetailCard("Fee", if (tx.feeSatoshis == 0L) "Included in transaction" else Amounts.formatFixed(tx.feeSatoshis) + " STOHN") }
+        item { DetailCard("Fee", if (tx.feeSatoshis == 0L) "Included in transaction" else Amounts.formatFixed(kotlin.math.abs(tx.feeSatoshis)) + " STOHN") }
         if (tx.address.isNotBlank()) item { DetailCard("Address", tx.address) }
         if (tx.category == "send" || tx.replaceable != null) item {
             DetailCard(
@@ -228,7 +286,6 @@ fun TransactionDetailPage(
     }
     if (bumpOpen) {
         val quote = bumpQuote
-        val needsPasskey = walletInfo?.encrypted == true
         val closeDialog = {
             if (!bumpBusy) {
                 bumpOpen = false
@@ -239,7 +296,94 @@ fun TransactionDetailPage(
             onDismissRequest = { closeDialog() },
             title = { Text("Increase transaction fee", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(false to "Automatic", true to "Custom").forEach { (custom, label) ->
+                            FilterChip(
+                                selected = bumpCustom == custom,
+                                onClick = {
+                                    if (bumpCustom != custom && !bumpBusy) {
+                                        bumpCustom = custom
+                                        bumpQuote = null
+                                        bumpError = null
+                                        bumpQueryRate = null
+                                        if (custom) {
+                                            bumpQueryReady = false
+                                        } else {
+                                            bumpQueryReady = !needsPasskey || bumpPassphrase.isNotEmpty()
+                                            if (bumpQueryReady) bumpAttempt++
+                                        }
+                                    }
+                                },
+                                label = { Text(label, fontSize = 11.sp) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    if (bumpCustom) {
+                        Text(
+                            "Set the fee rate for the replacement transaction in STOHN per kilobyte.",
+                            color = DarkMuted,
+                            fontSize = 11.sp
+                        )
+                        OutlinedTextField(
+                            value = bumpFeeText,
+                            onValueChange = {
+                                bumpFeeText = it.filter { ch -> ch.isDigit() || ch == '.' }
+                                bumpQuote = null
+                                bumpError = null
+                                bumpQueryReady = false
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Custom fee rate") },
+                            placeholder = { Text("STOHN per kB") },
+                            singleLine = true,
+                            isError = bumpFeeProblem != null,
+                            supportingText = {
+                                Text(
+                                    bumpFeeProblem ?: "Example: 0.001 STOHN per kB",
+                                    color = if (bumpFeeProblem != null) Danger else DarkMuted,
+                                    fontSize = 10.sp
+                                )
+                            },
+                            shape = RoundedCornerShape(15.dp)
+                        )
+                    } else {
+                        Text("Core chooses the higher fee from its own estimate.", color = DarkMuted, fontSize = 11.sp)
+                    }
+                    if (needsPasskey) {
+                        OutlinedTextField(
+                            value = bumpPassphrase,
+                            onValueChange = {
+                                bumpPassphrase = filterPasswordInput(it)
+                                if (bumpError != null) bumpError = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Wallet passkey") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                autoCorrect = false,
+                                capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None
+                            ),
+                            shape = RoundedCornerShape(15.dp)
+                        )
+                    }
+                    if (bumpCustom || needsPasskey) {
+                        OutlinedButton(
+                            onClick = {
+                                val rate = if (bumpCustom) bumpRateSatPerKb ?: return@OutlinedButton else null
+                                bumpQuote = null
+                                bumpError = null
+                                bumpQueryRate = rate
+                                bumpQueryReady = true
+                                bumpAttempt++
+                            },
+                            enabled = bumpCanPreview,
+                            modifier = Modifier.fillMaxWidth().height(44.dp),
+                            shape = RoundedCornerShape(13.dp)
+                        ) { Text(if (quote == null) "Preview fee" else "Update fee") }
+                    }
                     if (bumpBusy && quote == null) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -253,6 +397,7 @@ fun TransactionDetailPage(
                             fontSize = 12.sp
                         )
                         HorizontalDivider(color = Color(0xFF1D2F3E))
+                        bumpQueryRate?.let { DetailRow("Fee rate", Amounts.format(it) + " STOHN/kB") }
                         DetailRow("Current fee", Amounts.formatFixed(quote.oldFeeSatoshis) + " STOHN")
                         DetailRow("New fee", Amounts.formatFixed(quote.newFeeSatoshis) + " STOHN")
                         DetailRow("Increase", Amounts.formatFixed(quote.newFeeSatoshis - quote.oldFeeSatoshis) + " STOHN")
@@ -261,21 +406,6 @@ fun TransactionDetailPage(
                             color = DarkMuted,
                             fontSize = 10.sp
                         )
-                        if (needsPasskey) {
-                            OutlinedTextField(
-                                value = bumpPassphrase,
-                                onValueChange = { bumpPassphrase = filterPasswordInput(it) },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text("Wallet passkey") },
-                                singleLine = true,
-                                visualTransformation = PasswordVisualTransformation(),
-                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                                    autoCorrect = false,
-                                    capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None
-                                ),
-                                shape = RoundedCornerShape(15.dp)
-                            )
-                        }
                     }
                 }
             },
@@ -294,19 +424,20 @@ fun TransactionDetailPage(
                                 bumpError = null
                                 val passChars = if (needsPasskey) bumpPassphrase.toCharArray() else null
                                 bumpPassphrase = ""
+                                var newTxid: String? = null
                                 try {
-                                    val newTxid = gateway.sendFeeBump(quote, passChars)
+                                    newTxid = gateway.sendFeeBump(quote, passChars)
                                     bumpOpen = false
                                     bumpQuote = null
                                     toast(context, "Fee increased. Replacement transaction sent.")
-                                    onBumped(newTxid)
+                                    onBumped(quote, newTxid.orEmpty())
                                 } catch (t: Throwable) {
                                     when {
                                         t.isPaymentAlreadyKnown() -> {
                                             bumpOpen = false
                                             bumpQuote = null
                                             toast(context, "The replacement transaction is already on the network.")
-                                            onBumped("")
+                                            onBumped(quote, newTxid.orEmpty())
                                         }
                                         t.isAmbiguousBroadcast() -> {
                                             bumpError = "Outcome unknown. Check Transactions before you try again (${failureCause(t)})."

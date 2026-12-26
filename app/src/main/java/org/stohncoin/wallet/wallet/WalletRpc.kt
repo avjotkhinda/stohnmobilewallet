@@ -185,10 +185,15 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
      * Asks Core for a replacement PSBT of a stuck outgoing payment. Core chooses the higher fee
      * from its own estimate, keeps the recipient and amount, and reports both fees.
      */
-    suspend fun prepareFeeBump(txid: String): FeeBumpQuote {
+    suspend fun prepareFeeBump(txid: String, feeRateSatPerKb: Long? = null): FeeBumpQuote {
         val original = txid.trim()
         require(original.isNotBlank()) { "Transaction ID is required" }
         val options = JSONObject().put("replaceable", true)
+        // A custom rate uses Core's documented fee_rate option in sat/vB. Without it Core picks
+        // the replacement fee from its own estimate.
+        if (feeRateSatPerKb != null) {
+            options.put("fee_rate", Amounts.feeRateSatPerKbToSatPerVb(feeRateSatPerKb))
+        }
         val result = runtime.rpcCall("psbtbumpfee", JSONArray().put(original).put(options), walletName)
         val psbt = result.optString("psbt")
         require(psbt.isNotBlank()) { "Core did not return a replacement transaction" }

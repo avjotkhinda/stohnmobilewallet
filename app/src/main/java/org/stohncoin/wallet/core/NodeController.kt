@@ -675,8 +675,37 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
             }
         }
 
-    override suspend fun prepareFeeBump(txid: String): WalletRpc.FeeBumpQuote = walletMutex.withLock {
-        guardStorage("Checking the higher fee") { walletRpc().prepareFeeBump(txid) }
+    override suspend fun prepareFeeBump(
+        txid: String,
+        feeRateSatPerKb: Long?,
+        passphrase: CharArray?
+    ): WalletRpc.FeeBumpQuote {
+        val secret = passphrase?.takeIf { it.isNotEmpty() }
+        try {
+            return walletMutex.withLock {
+                val rpc = walletRpc()
+                val wallet = guardStorage("Checking the wallet before increasing the fee") { rpc.walletInfo() }
+                if (wallet.encrypted && secret == null) {
+                    error("Wallet passkey is required to increase the fee")
+                }
+                // Core requires an unlocked wallet for psbtbumpfee on an encrypted wallet.
+                val attemptSecret = if (wallet.encrypted) secret?.copyOf() else null
+                try {
+                    if (attemptSecret != null) {
+                        guardStorage("Unlocking the wallet for the fee quote") { rpc.unlock(attemptSecret) }
+                        attemptSecret.fill('\u0000')
+                    }
+                    guardStorage("Checking the higher fee") { rpc.prepareFeeBump(txid, feeRateSatPerKb) }
+                } finally {
+                    attemptSecret?.fill('\u0000')
+                    if (attemptSecret != null) {
+                        lockAfterSecretUse(rpc)
+                    }
+                }
+            }
+        } finally {
+            secret?.fill('\u0000')
+        }
     }
 
     override suspend fun sendFeeBump(quote: WalletRpc.FeeBumpQuote, passphrase: CharArray?): String {

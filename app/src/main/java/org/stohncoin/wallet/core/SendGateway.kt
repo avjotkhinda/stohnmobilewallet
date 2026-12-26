@@ -81,8 +81,17 @@ interface SendGateway {
  * flow, and existing send test doubles do not have to model fee bumps.
  */
 interface FeeBumpGateway {
-    /** Asks Core to build the replacement transaction and returns the old/new fee preview. */
-    suspend fun prepareFeeBump(txid: String): WalletRpc.FeeBumpQuote
+    /**
+     * Asks Core to build the replacement transaction and returns the old/new fee preview.
+     * A null [feeRateSatPerKb] lets Core choose the fee; a value sets it in satoshis per kB.
+     * An encrypted wallet needs its [passphrase] because Core requires an unlocked wallet for
+     * `psbtbumpfee`; the gateway wipes the array and locks the wallet again before returning.
+     */
+    suspend fun prepareFeeBump(
+        txid: String,
+        feeRateSatPerKb: Long? = null,
+        passphrase: CharArray? = null
+    ): WalletRpc.FeeBumpQuote
 
     /** Signs and broadcasts the previewed replacement transaction; returns its txid. */
     suspend fun sendFeeBump(quote: WalletRpc.FeeBumpQuote, passphrase: CharArray?): String

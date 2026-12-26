@@ -73,6 +73,7 @@ class NodeControllerLockTest {
     ) : RuntimeBackend {
         var lockCalls = 0
         var broadcasts = 0
+        var quoteCalls = 0
 
         override val dataDir: File = File("/tmp/fake-lock")
         override val rpcPort: Int = 10820
@@ -92,6 +93,13 @@ class NodeControllerLockTest {
                 "getwalletinfo" -> JSONObject()
                     .put("balance", 0.0)
                     .put("unlocked_until", if (unlocked) System.currentTimeMillis() / 1_000L + 120L else 0L)
+                "psbtbumpfee" -> {
+                    quoteCalls++
+                    if (!unlocked) throw org.stohncoin.wallet.runtime.CoreRpcException(
+                        "Please enter the wallet passphrase with walletpassphrase first."
+                    )
+                    JSONObject().put("psbt", "psbt-replacement").put("origfee", 0.00001000).put("fee", 0.00003000)
+                }
                 "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
                 "finalizepsbt" -> JSONObject().put("hex", rawTx).put("complete", true)
                 "gettransaction" -> throw org.stohncoin.wallet.runtime.CoreRpcException(
@@ -183,6 +191,32 @@ class NodeControllerLockTest {
             node.lockWarning.value.orEmpty().contains("did not confirm the wallet lock")
         )
         assertTrue("a sent payment leaves no pending record", node.pendingSendIntents().isEmpty())
+    }
+
+    @Test
+    fun `a fee bump quote unlocks a locked encrypted wallet and locks it again`() = runBlocking {
+        val fake = LockNode(unlocked = false, rawTx = rawTx)
+        backendField.set(node, fake)
+
+        val quote = node.prepareFeeBump("txid-stuck", null, "hunter2".toCharArray())
+
+        assertEquals("psbt-replacement", quote.psbt)
+        assertEquals(1, fake.quoteCalls)
+        assertEquals("the wallet is locked again after the quote", false, fake.unlocked)
+        assertEquals("the wallet is locked after quoting", 1, fake.lockCalls)
+        assertNull(node.lockWarning.value)
+    }
+
+    @Test
+    fun `a fee bump quote on an encrypted wallet requires a passkey`() = runBlocking {
+        val fake = LockNode(unlocked = false, rawTx = rawTx)
+        backendField.set(node, fake)
+
+        val failure = runCatching { node.prepareFeeBump("txid-stuck", null, null) }.exceptionOrNull()
+
+        assertTrue(failure?.message.orEmpty().contains("Wallet passkey is required"))
+        assertEquals("no quote may reach Core without the passkey", 0, fake.quoteCalls)
+        assertEquals("a refused quote does not try to lock", 0, fake.lockCalls)
     }
 
     @Test

@@ -390,10 +390,29 @@ class WalletRpcTest {
 
         assertEquals("psbtbumpfee", runtime.method())
         assertEquals("txid-stuck", runtime.params().getString(0))
-        assertTrue(runtime.params().getJSONObject(1).getBoolean("replaceable"))
+        val options = runtime.params().getJSONObject(1)
+        assertTrue(options.getBoolean("replaceable"))
+        assertFalse("an automatic bump sends no custom rate", options.has("fee_rate"))
         assertEquals("psbt-replacement", quote.psbt)
         assertEquals(1_000L, quote.oldFeeSatoshis)
         assertEquals(3_000L, quote.newFeeSatoshis)
+    }
+
+    @Test
+    fun `prepareFeeBump sends a custom fee rate in sat per vbyte`() = runBlocking {
+        runtime.objectReply = { method ->
+            if (method == "psbtbumpfee") {
+                JSONObject().put("psbt", "psbt-replacement").put("origfee", 0.00001000).put("fee", 0.00003000)
+            } else {
+                JSONObject()
+            }
+        }
+
+        WalletRpc(runtime).prepareFeeBump("txid-stuck", feeRateSatPerKb = 200_000L)
+
+        val options = runtime.params().getJSONObject(1)
+        assertTrue(options.getBoolean("replaceable"))
+        assertEquals("200", options.getString("fee_rate"))
     }
 
     @Test
