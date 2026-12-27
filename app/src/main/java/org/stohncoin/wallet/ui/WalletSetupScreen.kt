@@ -27,9 +27,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.stohncoin.wallet.core.NodeController
+import java.io.File
 import org.stohncoin.wallet.security.AppAuthManager
+import org.stohncoin.wallet.wallet.BackupVerification
 
 /**
  * The steps of the guided wallet setup. The order is fixed: the wallet must exist before it can be
@@ -93,6 +97,10 @@ fun WalletSetupPage(
     var backupPassword by remember { mutableStateOf("") }
     var backupSaved by remember { mutableStateOf(false) }
     var backupError by remember { mutableStateOf<String?>(null) }
+    var backupUri by remember { mutableStateOf<Uri?>(null) }
+    var backupVerification by remember { mutableStateOf<BackupVerification?>(null) }
+    var backupVerifyError by remember { mutableStateOf<String?>(null) }
+    var verifyingBackup by remember { mutableStateOf(false) }
 
     // Wallet passkey
     var passkey by remember { mutableStateOf("") }
@@ -124,9 +132,11 @@ fun WalletSetupPage(
             working = true
             try {
                 saveWalletBackupToUri(context, node, uri, passChars)
+                backupUri = uri
                 backupSaved = true
                 backupError = null
-                backupPassword = ""
+                backupVerification = null
+                backupVerifyError = null
                 toast(context, "Encrypted wallet backup saved")
             } catch (t: Throwable) {
                 backupError = t.message ?: "The backup could not be saved"
@@ -138,7 +148,10 @@ fun WalletSetupPage(
 
     BackHandler(enabled = !working) {
         when {
-            step in WalletSetupSteps.BACKUP until WalletSetupSteps.APP_LOCK -> step--
+            step in WalletSetupSteps.BACKUP until WalletSetupSteps.APP_LOCK -> {
+                backupPassword = ""
+                step--
+            }
             step == WalletSetupSteps.APP_LOCK || step == WalletSetupSteps.DONE -> onFinished()
             // The name step keeps the flow: a wallet with no name cannot be created.
         }
@@ -279,20 +292,73 @@ fun WalletSetupPage(
                                 Text("Backup saved (not yet verified)", color = Success, fontSize = 12.sp)
                             }
                             Text(
-                                "Saving is not proof of recovery. Use Test Backup in Settings to reopen and decrypt this file before you rely on it.",
+                                "Saving is not proof of recovery. Verify the file you just saved, or use Test Backup in Settings, before you rely on it.",
                                 color = DarkMuted,
                                 fontSize = 10.sp
                             )
+                            OutlinedButton(
+                                onClick = {
+                                    val uri = backupUri ?: return@OutlinedButton
+                                    val chars = backupPassword.toCharArray()
+                                    scope.launch {
+                                        verifyingBackup = true
+                                        val staged = File(context.cacheDir, "stohn-backup-verify-${System.currentTimeMillis()}.dat")
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                context.contentResolver.openInputStream(uri)?.use { input ->
+                                                    staged.outputStream().use { output ->
+                                                        val buffer = ByteArray(64 * 1024)
+                                                        var total = 0L
+                                                        while (true) {
+                                                            val n = input.read(buffer)
+                                                            if (n < 0) break
+                                                            total += n
+                                                            require(total <= MAX_BACKUP_BYTES) { "Backup file is too large" }
+                                                            output.write(buffer, 0, n)
+                                                        }
+                                                        output.fd.sync()
+                                                    }
+                                                } ?: error("Unable to read the backup file")
+                                            }
+                                            require(backupPassword.isNotBlank()) { "Enter the backup password" }
+                                            val verification = node.verifyWalletBackup(staged, chars)
+                                            backupVerification = verification
+                                            backupVerifyError = null
+                                            backupPassword = ""
+                                            toast(context, "Backup verified")
+                                        } catch (t: Throwable) {
+                                            backupVerification = null
+                                            backupVerifyError = "${t.message ?: "The backup could not be verified"} (${failureCause(t)})"
+                                        } finally {
+                                            chars.fill('\u0000')
+                                            staged.delete()
+                                            verifyingBackup = false
+                                        }
+                                    }
+                                },
+                                enabled = backupUri != null && !verifyingBackup && !working &&
+                                    isValidBackupPassword(backupPassword),
+                                modifier = Modifier.fillMaxWidth().height(44.dp),
+                                shape = RoundedCornerShape(15.dp)
+                            ) { Text(if (verifyingBackup) "Verifying…" else "Verify backup") }
+                            backupVerification?.let { v ->
+                                Text(
+                                    "Backup verified: ${v.walletBytes} bytes · SHA-256 ${v.walletSha256.take(12)}…",
+                                    color = Success,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            backupVerifyError?.let { Text("Verification failed: $it", color = Danger, fontSize = 11.sp) }
                         }
                         backupError?.let { Text("Backup failed: $it", color = Danger, fontSize = 11.sp) }
                         Button(
-                            onClick = { advance(WalletSetupSteps.BACKUP) },
+                            onClick = { backupPassword = ""; advance(WalletSetupSteps.BACKUP) },
                             enabled = walletReady && !working,
                             modifier = Modifier.fillMaxWidth().height(50.dp),
                             shape = RoundedCornerShape(15.dp)
                         ) { Text("Continue") }
                         TextButton(
-                            onClick = { advance(WalletSetupSteps.BACKUP) },
+                            onClick = { backupPassword = ""; advance(WalletSetupSteps.BACKUP) },
                             enabled = walletReady && !working
                         ) {
                             Text("Skip this step for now", color = DarkMuted, fontSize = 12.sp)

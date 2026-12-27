@@ -108,8 +108,7 @@ Source: `Stohn_Mobile_Wallet_Deep_Security_Audit_2026-12-27.pdf`. Items AUD-09 t
   saved backup "Backup saved (not yet verified)" and points to Test Backup; Test Backup already
   reopens, decrypts and validates the container and, with the node running, asks Stohn Core to open
   the wallet, without touching the live wallet; `BackupVerification` distinguishes saved from
-  verified and reports `coreChecked`. **Still needs:** an optional verify-backup action directly
-  after an export in the setup flow, plus device runs N12 and S10 for cleanup and storage failure.
+  verified and reports `coreChecked`. **Done in code:** the setup backup step now offers an optional **Verify backup** button right after a save, which reopens the exported file, decrypts and unpacks it (and asks Core when the node is running) without touching the live wallet. **Still needs:** device runs N12 and S10 for cleanup and storage failure.
 - **AUD-11 — Backup staging cleanup needs physical-device testing.** Code: all plaintext staging
   happens in one dedicated cache directory inside one `try/finally`; `BackupStagingCleanup.purge`
   now collects stale staging directories at cold start; covered by `BackupStagingCleanupTest`.
