@@ -276,8 +276,13 @@ fun WalletSetupPage(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.CheckCircle, null, tint = Success, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.width(7.dp))
-                                Text("Backup saved", color = Success, fontSize = 12.sp)
+                                Text("Backup saved (not yet verified)", color = Success, fontSize = 12.sp)
                             }
+                            Text(
+                                "Saving is not proof of recovery. Use Test Backup in Settings to reopen and decrypt this file before you rely on it.",
+                                color = DarkMuted,
+                                fontSize = 10.sp
+                            )
                         }
                         backupError?.let { Text("Backup failed: $it", color = Danger, fontSize = 11.sp) }
                         Button(
@@ -476,6 +481,13 @@ fun WalletSetupPage(
                         SetupSummaryRow("Backup saved", backupSaved)
                         SetupSummaryRow("Wallet passkey", walletHasPasskey)
                         SetupSummaryRow("App lock", appLockSet)
+                        if (!backupSaved) {
+                            Text(
+                                "No backup was saved. A lost or broken phone loses this wallet for good. Save one later in Settings, then Security.",
+                                color = Danger,
+                                fontSize = 11.sp
+                            )
+                        }
                         // The setup text and the send rule must tell the same story: a wallet with no
                         // passkey can receive and send, but its file stays unencrypted.
                         if (!walletHasPasskey) SendingNeedsPasskeyNote()

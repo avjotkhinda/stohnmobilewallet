@@ -78,6 +78,9 @@ class MainActivity : FragmentActivity() {
         if (!node.state.value.isRunning) {
             Thread { runCatching { RuntimeTemp.purge(cacheDir) } }.start()
         }
+        // Collect plaintext backup staging left by a killed export or restore. This runs at cold
+        // start, when no backup operation can be in flight in this process.
+        Thread { runCatching { org.stohncoin.wallet.wallet.BackupStagingCleanup.purge(cacheDir) } }.start()
         // The runtime update path. While RuntimeManifest.MANIFEST_URL is blank this is a no-op that
         // makes no request at all; a failed fetch only declines, leaving the pins in force untouched.
         Thread {

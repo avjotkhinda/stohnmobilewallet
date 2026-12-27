@@ -76,6 +76,7 @@
 ./app/src/main/java/org/stohncoin/wallet/wallet/BackupCrypto.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/BackupManifest.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/BackupReminder.kt
+./app/src/main/java/org/stohncoin/wallet/wallet/BackupStagingCleanup.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/BackupVerifier.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/CoreWalletMigration.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/ReceiveAddressBook.kt
@@ -188,6 +189,7 @@
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupManifestTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupReminderTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupRestoreRoundTripTest.kt
+./app/src/test/java/org/stohncoin/wallet/wallet/BackupStagingCleanupTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupVerificationTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupVerifierTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/CoreWalletMigrationImportTest.kt

@@ -92,3 +92,54 @@ what was done in code and what still needs a device or a test to prove.
 
 None of these can be proven by a JVM unit test or by source review alone. They are tracked in
 `docs/DEVICE_SECURITY_CHECKLIST.md` and `docs/BIOMETRIC_ON_DEVICE_CHECKLIST.md`.
+
+## Deep security audit (27 Dec 2026)
+
+Source: `Stohn_Mobile_Wallet_Deep_Security_Audit_2026-12-27.pdf`. Items AUD-09 through AUD-15.
+
+- **AUD-09 — Wallet setup cancellation and guided security steps.** Review required, not a
+  confirmed vulnerability. Code: guided setup steps (name, backup, passkey, app lock) run in a
+  fixed order; `BackHandler` and `advance()` ignore presses while `working`; the completion screen
+  now names each step as done or skipped and warns when no backup was saved and when no passkey
+  was set (`SendingNeedsPasskeyNote`). Covered by `WalletSetupStepOrderTest`. **Still needs:**
+  tests for process recreation, back navigation, cancellation and state restoration at every setup
+  step on a device, plus a physical-device run of the legacy-PIN and biometric checks (L11–L15).
+- **AUD-10 — Backup saved does not mean backup verified.** Code: the setup screen now labels a
+  saved backup "Backup saved (not yet verified)" and points to Test Backup; Test Backup already
+  reopens, decrypts and validates the container and, with the node running, asks Stohn Core to open
+  the wallet, without touching the live wallet; `BackupVerification` distinguishes saved from
+  verified and reports `coreChecked`. **Still needs:** an optional verify-backup action directly
+  after an export in the setup flow, plus device runs N12 and S10 for cleanup and storage failure.
+- **AUD-11 — Backup staging cleanup needs physical-device testing.** Code: all plaintext staging
+  happens in one dedicated cache directory inside one `try/finally`; `BackupStagingCleanup.purge`
+  now collects stale staging directories at cold start; covered by `BackupStagingCleanupTest`.
+  **Still needs:** device runs N12 (success, handled failure, force-stop, reboot) and S10, inspecting
+  `cache` for leftover staging or plaintext wallet files.
+- **AUD-12 — Ambiguous payment handling is conservative but recovery-sensitive.** Code: sends are
+  serialized; a pending record is written before broadcast; ambiguous broadcasts are not retried;
+  reconciliation uses the funded transaction's txid; records settle on conflicted or abandoned;
+  damaged records are kept under their own key and cleared only after the wallet answers again;
+  unresolved records block new sends at the controller level. Covered by `PendingSendTest`,
+  `PendingSendGateTest`, `WalletHomePendingSendTest`, `ActivityPageTest`. **Still needs:** device
+  scenarios N1–N12 (accepted-but-timeout broadcasts, process death before and after broadcast,
+  node restart, wallet rescan, conflicting observations, manual resolution) proving no duplicate
+  payment and no silently discarded broadcast.
+- **AUD-13 — Runtime manifest trust chain needs independent verification.** Code: `SignedRuntimeManifest`
+  verifies the ECDSA P-256 signature before parsing, applies size and field limits, checks HTTPS URL
+  form, hashes and a version high-water guard; `RuntimeManifestTransport` re-checks HTTPS on every
+  redirect and bounds the body; `RuntimeBackendFactory` hard-fails on a malformed or mismatched pin.
+  Covered by `SignedRuntimeManifestTest` and `RuntimeManifestTransportTest`. **Still needs:**
+  end-to-end tests for emergency replacement when the trusted signing key is compromised (rollback
+  attempts, staged manifests, old-key rejection, interrupted updates) and an independent review of
+  URL parsing at every manifest consumer, including `RuntimeInstaller.downloadVerified`.
+- **AUD-14 — Backup KDF performance not validated on target hardware.** Code: v3 uses scrypt
+  N=2^16 (about 64 MiB) with chunked AES-GCM; `BackupHeapFootprintTest` measures 83–90 MiB peak
+  and about one second per phase in a fixed 128 MiB SerialGC JVM. **Still needs:** benchmarks on
+  representative older and low-memory phones, plus tests for cancellation, backgrounding, memory
+  pressure and failure during large backup encryption and restore.
+- **AUD-15 — Release and runtime signing are separate trust boundaries.** Code: app signing
+  certificate, Ed25519 release-checksum key and ECDSA runtime-manifest key are separate; release
+  permissions are scoped to the release job; the workflow checks the certificate against the
+  recorded baseline; checksums are signed and verified. **Still needs:** separate owners, storage,
+  rotation and revocation procedures for each key, plus review of runner-temp cleanup and incident
+  procedures; release-signing success does not prove runtime-manifest signing safety.
