@@ -51,12 +51,11 @@ fun WalletManagerPage(
     nodeRunning: Boolean,
     onImport: () -> Unit,
     onSecurity: () -> Unit,
-    onCreate: (String) -> Unit,
+    // The name, backup, passkey and app-lock questions are asked by the setup screen.
+    onCreate: () -> Unit,
     onSwitch: (String) -> Unit,
     onUnload: (String) -> Unit
 ) {
-    var showCreate by remember { mutableStateOf(false) }
-    var newWalletName by remember { mutableStateOf("") }
     LazyColumn(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
         item { Text("Your wallets", fontSize = 25.sp, fontWeight = FontWeight.Bold); Text("Manage the wallets on this device", color = DarkMuted, fontSize = 12.sp) }
         if (wallets.isEmpty()) {
@@ -122,10 +121,7 @@ fun WalletManagerPage(
         }
         if (nodeRunning) {
             item {
-                SettingCard("Create wallet", "Add a new wallet on this network", Icons.Default.Add, {
-                    newWalletName = ""
-                    showCreate = true
-                })
+                SettingCard("Create wallet", "Add a new wallet on this network", Icons.Default.Add, onCreate)
             }
         }
         item { SettingCard("Wallet protection", if (info?.encrypted == true) "Encrypted with a passkey" else "Add a passkey to protect spending", Icons.Default.Shield, onSecurity) }
@@ -140,36 +136,6 @@ fun WalletManagerPage(
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
         }
-    }
-    if (showCreate) {
-        AlertDialog(
-            onDismissRequest = { showCreate = false },
-            title = { Text("Create wallet", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Give the new wallet a name. It starts as the active wallet on this network.", fontSize = 12.sp)
-                    OutlinedTextField(
-                        value = newWalletName,
-                        onValueChange = { newWalletName = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Wallet name") },
-                        singleLine = true
-                    )
-                    Text("Use letters, digits, dots, dashes and underscores.", color = DarkMuted, fontSize = 11.sp)
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val name = newWalletName
-                        showCreate = false
-                        onCreate(name)
-                    },
-                    enabled = newWalletName.isNotBlank()
-                ) { Text("Create") }
-            },
-            dismissButton = { TextButton(onClick = { showCreate = false }) { Text("Cancel") } }
-        )
     }
 }
 

@@ -407,17 +407,48 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
             return
         }
 
-        // Only a truly empty wallet directory gets a new wallet.
+        // Only a truly empty wallet directory gets a new wallet. The setup screen may have asked
+        // the user for the name first, so it is used here instead of the default one.
+        val newWalletName = firstWalletName()
+            ?.let { raw -> runCatching { validateWalletName(raw) }.getOrNull() }
+            ?: DEFAULT_WALLET_NAME
         guardStorage("Creating a new wallet") {
-            node.rpcCall("createwallet", org.json.JSONArray().put(DEFAULT_WALLET_NAME))
+            node.rpcCall("createwallet", org.json.JSONArray().put(newWalletName))
         }
-        setActiveWalletName(DEFAULT_WALLET_NAME)
+        // The name is used once: a later empty start asks again instead of reusing a stale one.
+        runCatching { prefs.edit().remove(KEY_FIRST_WALLET_NAME).apply() }
+        setActiveWalletName(newWalletName)
         } catch (t: Throwable) {
             Log.e("NodeController", "restoreWallet failed", t)
             logDiagnostic("restoreWallet", "failed", t)
             throw t
         }
     }
+
+    /**
+     * True before the first wallet on this network has a name, so the setup screen asks for one
+     * before the node creates the wallet.
+     */
+    fun needsFirstWalletName(): Boolean {
+        val saved = prefs.getString(walletNameKey(activeNetwork), null)?.trim().orEmpty()
+        return saved.isEmpty() && activeWalletName == null
+    }
+
+    /**
+     * Stores the name for the wallet the next start creates in an empty wallet directory. The name
+     * is checked here, so a bad one never reaches Core.
+     */
+    fun setFirstWalletName(name: String) {
+        val walletName = validateWalletName(name)
+        requirePrefsCommit(
+            prefs.edit().putString(KEY_FIRST_WALLET_NAME, walletName).commit(),
+            "Saving the wallet name"
+        )
+    }
+
+    /** The name the setup screen chose for the first wallet, or null when it did not ask. */
+    private fun firstWalletName(): String? =
+        prefs.getString(KEY_FIRST_WALLET_NAME, null)?.trim()?.takeIf { it.isNotEmpty() }
 
     /** Prefer the app's own wallet name when several wallet files exist; never pick an empty one. */
     internal fun chooseWalletName(names: List<String>): String? =
@@ -1934,6 +1965,8 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         private const val KEY_MAINNET_PEER = "mainnet_peer"
         private const val KEY_ALLOW_INBOUND_PEERS = "allow_inbound_peers"
         private const val DEFAULT_WALLET_NAME = "stohn-wallet"
+        // The name the setup screen chose for the first wallet, used once on an empty start.
+        internal const val KEY_FIRST_WALLET_NAME = "first_wallet_name"
         private const val DIAGNOSTICS_FILE = "node_diagnostics.log"
         // Long enough for a cold start that has to load and verify its chain index on a slow device.
         private const val RPC_READY_TIMEOUT_MILLIS = 120_000L

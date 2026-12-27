@@ -12,32 +12,41 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** The unencrypted-wallet dialog cannot be dismissed; only setting a passkey leaves it. */
+/** The unencrypted-wallet offer recommends a passkey, and the user may decline it for now. */
 @RunWith(AndroidJUnit4::class)
 class UnencryptedWalletDialogInstrumentedTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun unencryptedWalletDialogBlocksDismissalAndOpensPasskeySetup() {
+    fun unencryptedWalletDialogCanSetOrDeclineAPasskey() {
+        var openedPasskeySetup = false
+        var dismissed = false
+        compose.setContent {
+            UnencryptedWalletDialog(
+                onSetPasskey = { openedPasskeySetup = true },
+                onDismiss = { dismissed = true }
+            )
+        }
+
+        compose.onNodeWithText("Wallet is not encrypted").assertIsDisplayed()
+        compose.onNodeWithText("Set wallet passkey").assertIsDisplayed()
+
+        // Back is a dismissal request in AlertDialog: the offer may be declined, so it closes.
+        Espresso.pressBack()
+        compose.waitForIdle()
+        assertTrue("back must be able to decline the offer", dismissed)
+    }
+
+    @Test
+    fun unencryptedWalletDialogOpensPasskeySetup() {
         var openedPasskeySetup = false
         compose.setContent {
             UnencryptedWalletDialog(onSetPasskey = { openedPasskeySetup = true })
         }
 
         compose.onNodeWithText("Wallet is not encrypted").assertIsDisplayed()
-        compose.onNodeWithText("Set wallet passkey").assertIsDisplayed()
-        compose.onNodeWithText("Cancel").assertDoesNotExist()
-        compose.onNodeWithText("Not now").assertDoesNotExist()
-        compose.onNodeWithText("Later").assertDoesNotExist()
-
-        // Back is a dismissal request in AlertDialog; the no-op handler must keep the gate open.
-        Espresso.pressBack()
-        compose.waitForIdle()
-        compose.onNodeWithText("Wallet is not encrypted").assertIsDisplayed()
-        compose.onNodeWithText("Set wallet passkey").assertIsDisplayed()
-
         compose.onNodeWithText("Set wallet passkey").performClick()
-        assertTrue("the only button must open passkey setup", openedPasskeySetup)
+        assertTrue("the main button must open passkey setup", openedPasskeySetup)
     }
 }

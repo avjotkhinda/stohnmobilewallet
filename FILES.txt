@@ -67,6 +67,7 @@
 ./app/src/main/java/org/stohncoin/wallet/ui/StohnWalletScreen.kt
 ./app/src/main/java/org/stohncoin/wallet/ui/TransactionScreens.kt
 ./app/src/main/java/org/stohncoin/wallet/ui/UiCommon.kt
+./app/src/main/java/org/stohncoin/wallet/ui/WalletSetupScreen.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/AddressBook.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/AddressPoisoning.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/AmbiguousBroadcastException.kt

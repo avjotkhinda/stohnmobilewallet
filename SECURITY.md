@@ -92,11 +92,14 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   timestamp larger than the current clock locks the app instead of granting grace. The grace keeps
   a short trip into the biometric prompt, scanner or file picker from bouncing the user back to the
   lock.
-- New wallets are created unencrypted by Core so setup needs no secret before the user has chosen
-  one. Normal use is blocked until a wallet passkey is set: the wallet screen shows a dialog that
-  cannot be dismissed and offers only "Set wallet passkey", and the node controller refuses every
-  send from an unencrypted wallet before signing anything. The app-lock PIN does not encrypt the
-  wallet database.
+- A new wallet starts a guided setup: the app asks for the wallet name before Core creates the
+  wallet, then offers a backup location (the system file picker), a wallet passkey and the app
+  lock (PIN, and biometric unlock when the device supports it). The passkey, the app lock and the
+  biometric unlock are optional, and each step says why it is recommended; Settings keeps the
+  same options later. A wallet without a passkey stays unencrypted by Core, and the wallet screen
+  offers the passkey again for that wallet until one is set. The node controller still refuses
+  every send from an unencrypted wallet before signing anything, so a wallet with no passkey can
+  receive but cannot spend. The app-lock PIN does not encrypt the wallet database.
 - The RPC cookie read for authentication is copied into the `Authorization: Basic` header and
   both the cookie bytes and the base64 bytes are wiped right after the header is built.
 - Wallet locking is verified, not assumed: after `walletlock`, and after every passkey use

@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.provider.DocumentsContract
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -65,22 +64,22 @@ import java.io.File
 private data class PendingRestore(val file: File, val verification: BackupVerification, val destination: File)
 
 /**
- * The mandatory gate for a wallet with no passkey. It has no dismiss action: the only button opens
- * the passkey setup, and back or a tap outside leaves it in place.
+ * The offer to encrypt a wallet that has no passkey. It can be dismissed: the passkey is optional,
+ * and the send screen and the controller still refuse to spend from an unencrypted wallet.
  */
 @Composable
-internal fun UnencryptedWalletDialog(onSetPasskey: () -> Unit) {
+internal fun UnencryptedWalletDialog(onSetPasskey: () -> Unit, onDismiss: () -> Unit = {}) {
     AlertDialog(
-        onDismissRequest = {},
+        onDismissRequest = onDismiss,
         title = { Text("Wallet is not encrypted", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "This wallet has no passkey. The app-lock PIN only gates this screen; it does not encrypt the wallet database.",
+                    "Recommended: set a wallet passkey. The app-lock PIN only gates this screen; it does not encrypt the wallet database.",
                     fontSize = 12.sp
                 )
                 Text(
-                    "Without a wallet passkey, anyone who gets the wallet file could recover its private keys. Set a passkey now to continue.",
+                    "Without a wallet passkey, anyone who gets the wallet file could recover its private keys. The app will not send from this wallet until a passkey is set.",
                     color = DarkMuted,
                     fontSize = 11.sp
                 )
@@ -88,17 +87,11 @@ internal fun UnencryptedWalletDialog(onSetPasskey: () -> Unit) {
         },
         confirmButton = {
             Button(onClick = onSetPasskey) { Text("Set wallet passkey") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Not now") }
         }
     )
-}
-
-/** Removes the empty document a save picker created when the save does not finish. */
-private suspend fun discardCreatedDocument(context: Context, uri: Uri) {
-    withContext(Dispatchers.IO) {
-        val deleted = runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
-            .getOrDefault(false)
-        if (!deleted) runCatching { context.contentResolver.delete(uri, null, null) }
-    }
 }
 
 @Composable
@@ -121,6 +114,14 @@ fun StohnWalletScreen(
     }
     val lockWarning by node.lockWarning.collectAsState()
     var route by rememberSaveable { mutableStateOf("home") }
+    // Guided setup for a new wallet. MODE_FIRST asks for the name before the node creates the
+    // first wallet; MODE_NEW runs the same steps after Create wallet on the Wallet screen.
+    val firstWalletSetupNeeded = remember { runCatching { node.needsFirstWalletName() }.getOrDefault(false) }
+    var setupMode by rememberSaveable {
+        mutableIntStateOf(if (firstWalletSetupNeeded) SETUP_FIRST_WALLET else SETUP_OFF)
+    }
+    // The wallet named "Not now" on the unencrypted-wallet offer, so it is asked once per wallet.
+    var unencryptedDismissedFor by remember { mutableStateOf<String?>(null) }
     var balance by remember { mutableLongStateOf(0L) }
     var transactions by remember { mutableStateOf(emptyList<WalletRpc.WalletTransaction>()) }
     var walletInfo by remember { mutableStateOf<WalletRpc.WalletInfoSnapshot?>(null) }
@@ -526,11 +527,16 @@ fun StohnWalletScreen(
     LaunchedEffect(walletInfo?.encrypted, state.status) {
         unencryptedAcked = walletInfo?.encrypted == true
     }
-    // New wallets are created without a passkey. The app-lock PIN does not encrypt the wallet
-    // database, so normal use is blocked until the user sets a wallet passkey. There is no
-    // bypass: the dialog has no dismiss button and the controller refuses sends without one.
-    if (walletInfo?.encrypted == false) {
-        UnencryptedWalletDialog(onSetPasskey = { route = "security" })
+    // The offer to set a passkey can be dismissed, but it comes back for each wallet until one is
+    // set, and it never covers the setup steps that ask for the passkey themselves.
+    val unencryptedDialogScope = activeWallet.orEmpty()
+    if (walletInfo?.encrypted == false && setupMode == SETUP_OFF &&
+        unencryptedDismissedFor != unencryptedDialogScope
+    ) {
+        UnencryptedWalletDialog(
+            onSetPasskey = { route = "security" },
+            onDismiss = { unencryptedDismissedFor = unencryptedDialogScope }
+        )
     }
     // A PIN shorter than the current six-digit floor was set by an older release: offer an
     // upgrade after unlock. The old PIN keeps working, so this never locks the user out.
@@ -566,8 +572,9 @@ fun StohnWalletScreen(
         )
     }
     LaunchedEffect(Unit) {
-        // Auto-start on open, but a node the user stopped stays stopped across a rotation.
-        node.startUnlessStopped()
+        // Auto-start on open, but a node the user stopped stays stopped across a rotation. The
+        // first wallet waits for the setup screen to ask for its name.
+        if (setupMode == SETUP_OFF) node.startUnlessStopped()
     }
     LaunchedEffect(state.status) {
         if (state.status == NodeController.Status.READY || state.status == NodeController.Status.SYNCING) {
@@ -753,16 +760,7 @@ fun StohnWalletScreen(
                             nodeRunning = state.isRunning,
                             onImport = { importLauncher.launch(arrayOf(DAT_FILE_MIME)) },
                             onSecurity = { route = "security" },
-                            onCreate = { name ->
-                                scope.launch {
-                                    busy = true
-                                    runCatching { node.createWallet(name) }
-                                        .onSuccess { Toast.makeText(context, "Created wallet ${name.trim()}", Toast.LENGTH_LONG).show() }
-                                        .onFailure { Toast.makeText(context, "Could not create wallet: ${it.message}", Toast.LENGTH_LONG).show() }
-                                    reloadWallets()
-                                    busy = false
-                                }
-                            },
+                            onCreate = { setupMode = SETUP_NEW_WALLET },
                             onSwitch = { name ->
                                 scope.launch {
                                     busy = true
@@ -1042,6 +1040,34 @@ fun StohnWalletScreen(
             DialogKind.Security -> SecurityDialog(node, walletInfo, onDismiss = { dialog = null })
             null -> Unit
         }
+
+        if (setupMode != SETUP_OFF) {
+            WalletSetupPage(
+                node = node,
+                walletName = if (setupMode == SETUP_FIRST_WALLET) null else activeWallet,
+                walletEncrypted = walletInfo?.encrypted == true,
+                walletReady = walletInfo != null,
+                onCreateWallet = { name ->
+                    if (setupMode == SETUP_FIRST_WALLET) {
+                        // The node creates this wallet on its first start.
+                        node.setFirstWalletName(name)
+                        node.startUnlessStopped()
+                    } else {
+                        node.createWallet(name)
+                        reloadWallets()
+                    }
+                },
+                onFinished = {
+                    // Leaving the first-wallet setup without a name starts the node anyway, so the
+                    // app falls back to the default wallet name instead of waiting on nothing.
+                    if (setupMode == SETUP_FIRST_WALLET) node.startUnlessStopped()
+                    setupMode = SETUP_OFF
+                    scope.launch {
+                        runCatching { refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi } }
+                    }
+                }
+            )
+        }
     }
 }
 
@@ -1312,6 +1338,11 @@ private fun uniqueWalletDestination(directory: File, baseName: String): File {
 }
 
 private const val RECEIVE_REFRESH_INTERVAL_MILLIS = 5_000L
+
+// Guided setup states: off, the first wallet on a fresh install, or a wallet added later.
+private const val SETUP_OFF = 0
+private const val SETUP_FIRST_WALLET = 1
+private const val SETUP_NEW_WALLET = 2
 
 /**
  * The toast shown after a restore. Kept as a pure function so the three cases are
