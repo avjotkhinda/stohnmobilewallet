@@ -197,7 +197,6 @@
 ./app/src/test/java/org/stohncoin/wallet/wallet/WalletBackupManagerContextTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/WalletBackupManagerTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/WalletBackupVerifierTest.kt
-./app/src/test/java/org/stohncoin/wallet/wallet/WalletInfoCoverageTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/WalletRpcTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/WalletToolArgsTest.kt
 ./app/src/test/resources/org/stohncoin/wallet/runtime/fake_descendant_tool.sh
