@@ -1,6 +1,7 @@
 package org.stohncoin.wallet.core
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.SystemClock
 import android.util.Log
 import android.content.Intent
@@ -58,7 +59,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     // Held across the whole send: the pending check, the record, the broadcast and the settlement.
     // Without it two callers can both see an empty pending list and both broadcast a payment.
     private val sendMutex = Mutex()
-    @Volatile private var prefs = appContext.getSharedPreferences("stohn_wallet", Context.MODE_PRIVATE)
+    @Volatile private var prefs = appContext.getSharedPreferences(WALLET_PREFS, Context.MODE_PRIVATE)
     private val dataDir = RuntimeBackend.dataDirectory(appContext)
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
@@ -85,7 +86,6 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     /** The network the active wallet belongs to. */
     val networkState: StateFlow<RuntimeBackend.Network> = _activeNetwork
     private val backupReminderLock = Any()
-    @Volatile private var legacyBackupClaim: LegacyBackupClaim? = null
     private val _backupReminder = MutableStateFlow(readBackupReminder())
     val backupReminder: StateFlow<BackupReminder.State> = _backupReminder
     // Pending sends are kept per network and wallet. Kept as a field so tests can inspect and
@@ -120,13 +120,6 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
 
     /** The manifest peers one Core run was launched with, and the network that run belongs to. */
     private data class ManifestPeers(val network: Network, val peers: List<String>)
-
-    /** A failed legacy counter claim kept in memory so another wallet cannot claim it later. */
-    private data class LegacyBackupClaim(
-        val scope: String,
-        val lastBackupAt: Long,
-        val sendsSinceBackup: Int
-    )
 
     /** Core exited because another Core still holds the data directory lock. */
     private class DataDirectoryLocked(message: String) : IllegalStateException(message)
@@ -1341,7 +1334,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                         appContext.filesDir,
                         network.name,
                         walletName,
-                        claimLegacy = walletName == activeName
+                        claimLegacy = isLegacyOwner(network, walletName)
                     )
                 }
             ).createCoreBackup(
@@ -1415,8 +1408,8 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     }.getOrDefault(false)
 
     /**
-     * Address-book directory for the active wallet. The older shared book is claimed once by
-     * the wallet in use, so old labels stay with that wallet and never appear in another.
+     * Address-book directory for the active wallet. The older shared book belongs to the fixed
+     * legacy owner, so old labels stay with that wallet and never appear in another.
      */
     fun addressBookDirectory(): File {
         val wallet = activeWalletName
@@ -1424,8 +1417,15 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
             appContext.filesDir,
             activeNetwork.name,
             wallet,
-            claimLegacy = !wallet.isNullOrBlank()
+            claimLegacy = isLegacyOwner(activeNetwork, wallet)
         )
+    }
+
+    /** True when this network and wallet are the fixed owner of records from before wallet scoping. */
+    private fun isLegacyOwner(network: Network, walletName: String?): Boolean {
+        val wallet = walletName?.trim().orEmpty()
+        if (wallet.isEmpty()) return false
+        return legacyOwnerScope(prefs) == "${network.name}:$wallet"
     }
 
     internal suspend fun loadRestoredWallet(walletName: String): Boolean {
@@ -1532,52 +1532,24 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     private fun backupSendsKey(scope: String) = "${KEY_SENDS_SINCE_BACKUP}_$scope"
 
     /**
-     * Copies the old shared reminder values to [scope] and makes that scope the owner.
+     * Moves the old shared reminder values into [scope] when it is the fixed legacy owner.
      *
-     * The owner is remembered before the commit. If the write fails, this process still treats
-     * [scope] as the owner, so a later wallet cannot claim the same old counters. A later read
-     * retries the owner write while storage may work again. The memory mark is ignored when the
-     * legacy keys change or disappear, so a cleared preference store starts fresh.
+     * The fixed owner is the saved active wallet on MAINNET, else the saved active wallet on
+     * TESTNET, else the default wallet. The old keys are removed in the same commit, so a later
+     * wallet can never read them. A failed commit leaves the old values for the owner to retry.
      */
-    private fun claimLegacyBackupReminder(scope: String): Boolean =
+    private fun migrateLegacyBackupReminder(scope: String) {
         synchronized(backupReminderLock) {
-            val owner = prefs.getString(KEY_BACKUP_REMINDER_OWNER, null)
-            if (owner != null) {
-                legacyBackupClaim = null
-                return owner == scope
-            }
+            if (legacyOwnerScope(prefs) != scope) return
             val hasLegacy = prefs.contains(KEY_LAST_BACKUP_AT) || prefs.contains(KEY_SENDS_SINCE_BACKUP)
-            if (!hasLegacy) {
-                legacyBackupClaim = null
-                return true
-            }
-            val legacyLast = prefs.getLong(KEY_LAST_BACKUP_AT, 0L)
-            val legacySends = prefs.getInt(KEY_SENDS_SINCE_BACKUP, 0)
-            val marker = legacyBackupClaim
-            if (marker != null &&
-                marker.lastBackupAt == legacyLast &&
-                marker.sendsSinceBackup == legacySends
-            ) {
-                if (marker.scope != scope) {
-                    // The earlier owner write failed. Try to save it again for the same wallet,
-                    // but never give the counters to the wallet asking now.
-                    persistLegacyBackupClaim(marker.scope, legacyLast, legacySends)
-                    return false
-                }
-            } else {
-                legacyBackupClaim = LegacyBackupClaim(scope, legacyLast, legacySends)
-            }
-            persistLegacyBackupClaim(scope, legacyLast, legacySends)
-            true
+            if (!hasLegacy) return
+            val lastKey = backupLastKey(scope)
+            val sendsKey = backupSendsKey(scope)
+            val editor = prefs.edit()
+            if (!prefs.contains(lastKey)) editor.putLong(lastKey, prefs.getLong(KEY_LAST_BACKUP_AT, 0L))
+            if (!prefs.contains(sendsKey)) editor.putInt(sendsKey, prefs.getInt(KEY_SENDS_SINCE_BACKUP, 0))
+            editor.remove(KEY_LAST_BACKUP_AT).remove(KEY_SENDS_SINCE_BACKUP).commit()
         }
-
-    private fun persistLegacyBackupClaim(scope: String, legacyLast: Long, legacySends: Int): Boolean {
-        val lastKey = backupLastKey(scope)
-        val sendsKey = backupSendsKey(scope)
-        val editor = prefs.edit()
-        if (!prefs.contains(lastKey)) editor.putLong(lastKey, legacyLast)
-        if (!prefs.contains(sendsKey)) editor.putInt(sendsKey, legacySends)
-        return editor.putString(KEY_BACKUP_REMINDER_OWNER, scope).commit()
     }
 
     private fun readBackupReminder(
@@ -1589,9 +1561,10 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 lastBackupAt = prefs.getLong(KEY_LAST_BACKUP_AT, 0L),
                 sendsSinceBackup = prefs.getInt(KEY_SENDS_SINCE_BACKUP, 0)
             )
+        migrateLegacyBackupReminder(scope)
         val lastKey = backupLastKey(scope)
         val sendsKey = backupSendsKey(scope)
-        val ownsLegacy = claimLegacyBackupReminder(scope)
+        val ownsLegacy = legacyOwnerScope(prefs) == scope
         val hasLegacy = prefs.contains(KEY_LAST_BACKUP_AT) || prefs.contains(KEY_SENDS_SINCE_BACKUP)
         val useLegacy = ownsLegacy && hasLegacy
         return BackupReminder.State(
@@ -1627,7 +1600,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         }
         val lastKey = backupLastKey(scope)
         val sendsKey = backupSendsKey(scope)
-        claimLegacyBackupReminder(scope)
+        migrateLegacyBackupReminder(scope)
         val saved = prefs.edit().putLong(lastKey, now).putInt(sendsKey, 0).commit()
         if (saved && backupScope(activeNetwork, activeWalletName) == scope) {
             _backupReminder.value = BackupReminder.State(lastBackupAt = now, sendsSinceBackup = 0)
@@ -1952,7 +1925,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
 
         private const val KEY_LAST_BACKUP_AT = "last_backup_at"
         private const val KEY_SENDS_SINCE_BACKUP = "sends_since_backup"
-        private const val KEY_BACKUP_REMINDER_OWNER = "backup_reminder_owner"
+        internal const val WALLET_PREFS = "stohn_wallet"
         private const val KEY_CREATED_HEIGHT = "created_height_"
         private const val LEGACY_KEY_CREATED_HEIGHT = "created_height:"
         private const val KEY_PRUNE_MODE = "prune_mode"
@@ -2067,6 +2040,18 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         }
 
         fun walletNameKey(network: Network): String = "active_wallet_name_${network.name}"
+
+        /**
+         * Fixed owner for keys written before wallet scoping: the saved active wallet on MAINNET,
+         * else the saved active wallet on TESTNET, else the default wallet on MAINNET.
+         */
+        internal fun legacyOwnerScope(prefs: SharedPreferences): String {
+            for (network in listOf(Network.MAINNET, Network.TESTNET)) {
+                val wallet = prefs.getString(walletNameKey(network), null)?.trim().orEmpty()
+                if (wallet.isNotEmpty()) return "${network.name}:$wallet"
+            }
+            return "${Network.MAINNET.name}:$DEFAULT_WALLET_NAME"
+        }
 
         /** Pending-send key for one network and wallet; the older unsuffixed key when no wallet is known yet. */
         internal fun pendingSendKey(network: Network, walletName: String?): String {

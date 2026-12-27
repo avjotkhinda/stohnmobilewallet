@@ -20,6 +20,7 @@ class PaymentNotifierTest {
     @Before
     fun setUp() {
         context.getSharedPreferences(PaymentNotifier.PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences(NodeController.WALLET_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
         // Most tests check the detailed text; privacy tests turn it back on explicitly.
         PaymentNotifier.setPrivacyEnabled(context, false)
     }
@@ -319,37 +320,68 @@ class PaymentNotifierTest {
     }
 
     @Test
-    fun claimedLegacyHistoryIsNotClearedByALaterWalletSync() {
+    fun legacyHistoryBelongsToTheSavedActiveWallet() {
+        val walletPrefs = context.getSharedPreferences(NodeController.WALLET_PREFS, Context.MODE_PRIVATE)
+        walletPrefs.edit().putString("active_wallet_name_MAINNET", "savings").commit()
         val prefs = context.getSharedPreferences(PaymentNotifier.PREFS, Context.MODE_PRIVATE)
         prefs.edit()
             .putStringSet(PaymentNotifier.KEY_SEEN, setOf("old"))
             .putStringSet(PaymentNotifier.KEY_CONFIRMED, setOf("old"))
             .commit()
-        val walletA = "MAINNET:stohn-wallet"
-        val walletB = "MAINNET:savings"
+        val defaultScope = "MAINNET:stohn-wallet"
+        val ownerScope = "MAINNET:savings"
 
-        PaymentNotifier.observe(context, listOf(tx("old", "receive", 250L, confirmations = 1)), walletA)
+        PaymentNotifier.observe(context, emptyList(), defaultScope)
 
-        assertEquals(setOf("old"), prefs.getStringSet(PaymentNotifier.seenKey(walletA), emptySet()))
-        assertEquals(setOf("old"), prefs.getStringSet(PaymentNotifier.confirmedKey(walletA), emptySet()))
+        assertTrue("the old seen set must stay for the fixed owner", prefs.contains(PaymentNotifier.KEY_SEEN))
+        assertTrue("the old confirmed set must stay for the fixed owner", prefs.contains(PaymentNotifier.KEY_CONFIRMED))
+        assertTrue(prefs.getStringSet(PaymentNotifier.seenKey(defaultScope), emptySet()).orEmpty().isEmpty())
+
+        PaymentNotifier.observe(context, listOf(tx("old", "receive", 250L, confirmations = 1)), ownerScope)
+
+        assertEquals(setOf("old"), prefs.getStringSet(PaymentNotifier.seenKey(ownerScope), emptySet()))
+        assertEquals(setOf("old"), prefs.getStringSet(PaymentNotifier.confirmedKey(ownerScope), emptySet()))
         assertFalse("the old shared seen set must be moved", prefs.contains(PaymentNotifier.KEY_SEEN))
         assertFalse("the old shared confirmed set must be moved", prefs.contains(PaymentNotifier.KEY_CONFIRMED))
-        assertEquals(walletA, prefs.getString(PaymentNotifier.KEY_LEGACY_OWNER, null))
+        assertFalse("no owner key may be saved", prefs.contains("seen_txids_owner"))
 
-        PaymentNotifier.observe(context, emptyList(), walletB)
+        PaymentNotifier.observe(context, emptyList(), defaultScope)
 
         assertEquals(
-            "a later wallet sync must keep the claimed history",
+            "a later wallet sync must keep the owner's history",
             setOf("old"),
-            prefs.getStringSet(PaymentNotifier.seenKey(walletA), emptySet())
+            prefs.getStringSet(PaymentNotifier.seenKey(ownerScope), emptySet())
         )
         assertEquals(
-            "a later wallet sync must keep the claimed confirmed history",
+            "a later wallet sync must keep the owner's confirmed history",
             setOf("old"),
-            prefs.getStringSet(PaymentNotifier.confirmedKey(walletA), emptySet())
+            prefs.getStringSet(PaymentNotifier.confirmedKey(ownerScope), emptySet())
         )
-        assertTrue(prefs.getStringSet(PaymentNotifier.seenKey(walletB), emptySet()).orEmpty().isEmpty())
-        assertEquals(walletA, prefs.getString(PaymentNotifier.KEY_LEGACY_OWNER, null))
+        assertTrue(prefs.getStringSet(PaymentNotifier.seenKey(defaultScope), emptySet()).orEmpty().isEmpty())
+    }
+
+    @Test
+    fun failedLegacyMigrationDoesNotReportOldSetsAsMigrated() {
+        val real = context.getSharedPreferences(PaymentNotifier.PREFS, Context.MODE_PRIVATE)
+        real.edit()
+            .putStringSet(PaymentNotifier.KEY_SEEN, setOf("old"))
+            .putStringSet(PaymentNotifier.KEY_CONFIRMED, setOf("old"))
+            .commit()
+        val ownerScope = "MAINNET:stohn-wallet"
+
+        val (seen, confirmed) = PaymentNotifier.readScopeSets(FailingPrefs(real), ownerScope, ownerScope)
+
+        assertTrue("a failed migration must not return the old seen set", seen.isEmpty())
+        assertTrue("a failed migration must not return the old confirmed set", confirmed.isEmpty())
+        assertEquals("the old seen set must stay for retry", setOf("old"), real.getStringSet(PaymentNotifier.KEY_SEEN, emptySet()))
+        assertEquals("the old confirmed set must stay for retry", setOf("old"), real.getStringSet(PaymentNotifier.KEY_CONFIRMED, emptySet()))
+        assertFalse("no owner key may be saved", real.contains("seen_txids_owner"))
+        assertFalse(real.contains(PaymentNotifier.seenKey(ownerScope)))
+        assertFalse(real.contains(PaymentNotifier.confirmedKey(ownerScope)))
+
+        val retried = PaymentNotifier.readScopeSets(real, ownerScope, ownerScope)
+        assertEquals("a later read must migrate the old seen set", setOf("old"), retried.first)
+        assertEquals("a later read must migrate the old confirmed set", setOf("old"), retried.second)
     }
 
     @Test

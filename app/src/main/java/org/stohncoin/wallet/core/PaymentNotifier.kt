@@ -39,7 +39,6 @@ object PaymentNotifier {
     internal const val KEY_BASELINE_PREFIX = "baseline_"
     internal const val KEY_CONFIRMED_BASELINE_PREFIX = "confirmed_baseline_"
     internal const val KEY_PRIVACY = "privacy_hide_details"
-    internal const val KEY_LEGACY_OWNER = "seen_txids_owner"
     private const val MAX_SEEN = 1000
     private val LOCK = Any()
 
@@ -148,8 +147,9 @@ object PaymentNotifier {
         val baselineKey = KEY_BASELINE_PREFIX + scopeKey
         val confirmedBaselineKey = KEY_CONFIRMED_BASELINE_PREFIX + scopeKey
         val hideDetails = isPrivacyEnabled(appContext)
+        val legacyOwner = legacyOwnerScope(appContext)
         val notices = synchronized(LOCK) {
-            val (seen, confirmed) = readScopeSets(prefs, scopeKey)
+            val (seen, confirmed) = readScopeSets(prefs, scopeKey, legacyOwner)
             val baselineReady = prefs.getBoolean(baselineKey, false)
             val confirmedBaselineReady = prefs.getBoolean(confirmedBaselineKey, false)
             val plan = plan(transactions, seen, baselineReady, confirmed, confirmedBaselineReady, hideDetails)
@@ -167,12 +167,14 @@ object PaymentNotifier {
     }
 
     /**
-     * Reads one wallet's seen and confirmed sets. The old shared sets are claimed once by the
-     * first wallet that reads them, so an upgrade keeps its history without sharing it again.
+     * Reads one wallet's seen and confirmed sets. The old shared sets belong to the fixed
+     * legacy owner, so an upgrade keeps its history without sharing it again. A non-owner
+     * wallet leaves the old sets untouched, and a failed commit leaves them for the owner to retry.
      */
-    private fun readScopeSets(
+    internal fun readScopeSets(
         prefs: SharedPreferences,
-        scopeKey: String
+        scopeKey: String,
+        legacyOwner: String = scopeKey
     ): Pair<Set<String>, Set<String>> {
         if (scopeKey.isBlank()) {
             return Pair(
@@ -183,28 +185,25 @@ object PaymentNotifier {
         val scopedSeen = seenKey(scopeKey)
         val scopedConfirmed = confirmedKey(scopeKey)
         val hasScoped = prefs.contains(scopedSeen) || prefs.contains(scopedConfirmed)
-        if (!hasScoped) {
+        if (!hasScoped && scopeKey == legacyOwner) {
             val legacySeen = prefs.getStringSet(KEY_SEEN, null)?.toSet()
             val legacyConfirmed = prefs.getStringSet(KEY_CONFIRMED, null)?.toSet()
             if (legacySeen != null || legacyConfirmed != null) {
-                val claimed = synchronized(LOCK) {
-                    val owner = prefs.getString(KEY_LEGACY_OWNER, null)
-                    if (owner != null) return@synchronized owner == scopeKey
+                val migrated = synchronized(LOCK) {
                     val seen = prefs.getStringSet(KEY_SEEN, null)?.toSet()
                     val confirmed = prefs.getStringSet(KEY_CONFIRMED, null)?.toSet()
                     if (seen == null && confirmed == null) return@synchronized false
-                    // Move the old shared sets into this wallet and remove them in the same
-                    // commit, so a later wallet sync cannot read or clear the claimed history.
+                    // Move the old shared sets into the owner wallet and remove them in the same
+                    // commit, so a later wallet sync cannot read or clear the owner's history.
+                    // A failed commit leaves the old sets in place and reports no migration.
                     prefs.edit()
                         .putStringSet(scopedSeen, seen ?: emptySet())
                         .putStringSet(scopedConfirmed, confirmed ?: emptySet())
-                        .putString(KEY_LEGACY_OWNER, scopeKey)
                         .remove(KEY_SEEN)
                         .remove(KEY_CONFIRMED)
                         .commit()
-                    true
                 }
-                if (claimed) {
+                if (migrated) {
                     return Pair(
                         prefs.getStringSet(scopedSeen, null)?.toSet() ?: legacySeen ?: emptySet(),
                         prefs.getStringSet(scopedConfirmed, null)?.toSet() ?: legacyConfirmed ?: emptySet()
@@ -316,7 +315,7 @@ object PaymentNotifier {
             val current = if (scopeKey.isBlank()) {
                 prefs.getStringSet(seenKey, emptySet())?.toSet() ?: emptySet()
             } else {
-                readScopeSets(prefs, scopeKey).first
+                readScopeSets(prefs, scopeKey, legacyOwnerScope(context)).first
             }
             val seen = LinkedHashSet(current)
             seen += txid
@@ -361,6 +360,11 @@ object PaymentNotifier {
             if (txid.isNotBlank()) putExtra(EXTRA_OPEN_TXID, txid)
             if (!scopeKey.isNullOrBlank()) putExtra(EXTRA_OPEN_SCOPE, scopeKey)
         }
+
+    private fun legacyOwnerScope(context: Context): String =
+        NodeController.legacyOwnerScope(
+            context.getSharedPreferences(NodeController.WALLET_PREFS, Context.MODE_PRIVATE)
+        )
 
     private fun notificationId(txid: String): Int {
         val hash = txid.hashCode() and 0x7fffffff
