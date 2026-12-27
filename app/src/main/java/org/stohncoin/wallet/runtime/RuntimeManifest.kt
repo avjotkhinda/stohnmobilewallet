@@ -20,8 +20,8 @@ object RuntimeManifest {
     // SHA-256 published by the Linux Containers image server for this exact immutable snapshot; the
     // project-owned mirror release republishes that digest file unchanged.
     const val DEBIAN_SHA256 = "68ce225782c47e500c42ef90cf4c8a4d19ed2dc1b77004010405cc7c643820ee"
-    const val PROOT_SHA256 = "b99d6ced96aecf15783a30f4be73bf28addc7973757f280fb9c04507d8325b3d"
-    const val PROOT_LOADER_SHA256 = "1da54355333cca3fb6ee10e3b82a24df24fb230c99241ce83809bf9e240609b5"
+    const val PROOT_SHA256 = "ba9aba196d26084048ca76b06252a65544ea0b38c5641fa5064f8c4dfa02d2d7"
+    const val PROOT_LOADER_SHA256 = "ef18c93524913172a5858f62945233c31a63e729ff21635a797a2703dba003a2"
     const val LIBTALLOC_SHA256 = "71983028b0c38e5e3efe635a3c249724d6af73dfee7c40731430b397599e6cb5"
     const val LIBANDROID_SHMEM_SHA256 = "84475798e07c8174dbbfaec70a827fdb02f19ffa69a589380c13e7507fd0e731"
     // The NDK-native backend. Both pins stay blank until a bionic Stohn Core is actually built and
