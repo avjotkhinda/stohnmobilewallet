@@ -531,10 +531,25 @@ fun WalletSetupPage(
                         createdName?.let { set ->
                             Text("Wallet name · $set", color = DarkMuted, fontSize = 12.sp)
                         }
-                        SetupSummaryRow(
-                            if (backupVerification != null) "Backup verified" else "Backup saved",
-                            backupSaved
-                        )
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                if (backupSaved) Icons.Default.CheckCircle else Icons.Default.Info,
+                                null,
+                                tint = if (backupSaved) Success else DarkMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Backup", fontSize = 12.sp, modifier = Modifier.weight(1f))
+                            Text(
+                                when {
+                                    !backupSaved -> "Skipped"
+                                    backupVerification != null -> "Saved and verified"
+                                    else -> "Saved, not verified"
+                                },
+                                color = if (backupSaved) Success else DarkMuted,
+                                fontSize = 11.sp
+                            )
+                        }
                         SetupSummaryRow("Wallet passkey", walletHasPasskey)
                         SetupSummaryRow("App lock", appLockSet)
                         if (!backupSaved) {
