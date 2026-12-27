@@ -58,7 +58,6 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     // Without it two callers can both see an empty pending list and both broadcast a payment.
     private val sendMutex = Mutex()
     @Volatile private var prefs = appContext.getSharedPreferences("stohn_wallet", Context.MODE_PRIVATE)
-    private val pendingSendStore = PendingSendStore(prefs)
     private val dataDir = RuntimeBackend.dataDirectory(appContext)
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
@@ -80,6 +79,12 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         RuntimeBackend.Network.values().firstOrNull { it.name == prefs.getString(KEY_NETWORK, null) }
             ?: RuntimeBackend.Network.MAINNET
     @Volatile private var activeWalletName: String? = prefs.getString(walletNameKey(activeNetwork), null)
+    private val _activeWallet = MutableStateFlow(activeWalletName)
+    /** The wallet name the active wallet uses, or null before a wallet is chosen. */
+    val activeWallet: StateFlow<String?> = _activeWallet
+    // Pending sends are kept per network and wallet. Kept as a field so tests can inspect and
+    // clear the store for the active wallet; operations that span a suspension use a snapshot.
+    private val pendingSendStore = PendingSendStore(prefs, key = { pendingSendKey(activeNetwork, activeWalletName) })
     private var startJob: Job? = null
     // Wall-clock start of the current Core run, kept here so a reopened screen measures the run.
     @Volatile private var runningSinceMillis: Long? = null
@@ -145,6 +150,13 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         val address: String,
         val receivedSatoshis: Long,
         val current: Boolean
+    )
+
+    /** One wallet on the active network, with whether Core has it open now. */
+    data class WalletSummary(
+        val name: String,
+        val loaded: Boolean,
+        val active: Boolean
     )
 
     fun start() {
@@ -407,6 +419,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
 
     private fun setActiveWalletName(name: String) {
         activeWalletName = name
+        _activeWallet.value = name
         prefs.edit { putString(walletNameKey(activeNetwork), name) }
     }
 
@@ -786,19 +799,23 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
      */
     override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String =
         sendMutex.withLock {
+            // Keep the wallet and its pending records together for the whole send, so a wallet
+            // switch cannot make one wallet's record gate or settle another wallet.
+            val walletName = activeWalletName
+            val store = pendingStore(activeNetwork, walletName)
             // A damaged record may describe a payment whose outcome is unknown, so nothing may be
             // sent while it cannot be read. Checked before the unresolved list, which cannot see it.
-            if (pendingSendStore.isCorrupt()) throw PendingSendStateCorruptException()
+            if (store.isCorrupt()) throw PendingSendStateCorruptException()
             // Checked in the controller, not only on the screen: a double tap or a second caller
             // must hit the same wall, and the wallet's own state decides, not a button's render.
-            val unresolved = pendingSends()
+            val unresolved = pendingSendsFor(store, walletName)
             if (unresolved.isNotEmpty()) throw PendingSendUnresolvedException(unresolved)
             require(estimate.address.isNotBlank()) { "No recipient to record; estimate the fee again" }
             val secret = passphrase?.takeIf { it.isNotEmpty() }
             var intent: PendingSend? = null
             try {
                 val txid = walletMutex.withLock {
-                    val rpc = walletRpc()
+                    val rpc = WalletRpc(node(), walletName)
                     val wallet = guardStorage("Checking the wallet before sending") { rpc.walletInfo() }
                     if (!wallet.encrypted) throw WalletEncryptionRequiredException()
                     // WalletRpc.unlock wipes the array it is given, so it gets its own copy.
@@ -822,7 +839,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                         // recording is where a process death would lose the only evidence that
                         // money may have moved.
                         try {
-                            pendingSendStore.record(pending)
+                            store.record(pending)
                         } catch (t: Throwable) {
                             if (t.reportsStorageFailure()) {
                                 throw reportStorageFailure(t, "Saving the pending payment record")
@@ -848,7 +865,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 }
                 // Definite success: the wallet will list it, so the record has done its job.
                 intent?.let { pending ->
-                    runCatching { pendingSendStore.remove(pending) }
+                    runCatching { store.remove(pending) }
                         .onFailure { Log.w("NodeController", "pending send removal failed after success", it) }
                 }
                 runCatching {
@@ -885,7 +902,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                     if (t.isAmbiguousBroadcast()) throw t
                     // A definite refusal means nothing was broadcast, so settle the record.
                     intent?.let { pending ->
-                        runCatching { pendingSendStore.remove(pending) }
+                        runCatching { store.remove(pending) }
                             .onFailure { Log.w("NodeController", "pending send removal failed after storage refusal", it) }
                     }
                     throw reported
@@ -896,7 +913,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 // send.
                 if (!t.isAmbiguousBroadcast() && t !is CancellationException) {
                     intent?.let { pending ->
-                        runCatching { pendingSendStore.remove(pending) }
+                        runCatching { store.remove(pending) }
                             .onFailure { Log.w("NodeController", "pending send removal failed after refusal", it) }
                     }
                 }
@@ -915,10 +932,16 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
      * payment failed. The user can resolve a record by hand after checking Transactions.
      */
     override suspend fun pendingSends(): List<PendingSend> {
-        val live = pendingSendStore.live()
+        val walletName = activeWalletName
+        return pendingSendsFor(pendingStore(activeNetwork, walletName), walletName)
+    }
+
+    /** Pending sends for one wallet, after dropping the ones that wallet reports. */
+    private suspend fun pendingSendsFor(store: PendingSendStore, walletName: String?): List<PendingSend> {
+        val live = store.live()
         if (live.isEmpty()) return live
         val stillPending = try {
-            walletMutex.withLock { reconcilePending(live, walletRpc()) }
+            walletMutex.withLock { reconcilePending(live, WalletRpc(node(), walletName)) }
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
@@ -926,10 +949,14 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
             return live
         }
         if (stillPending.size != live.size) {
-            guardStorage("Updating pending payments") { pendingSendStore.keep(stillPending) }
+            guardStorage("Updating pending payments") { store.keep(stillPending) }
         }
         return stillPending
     }
+
+    /** Store fixed to one network and wallet, so a switch during a call cannot mix their records. */
+    private fun pendingStore(network: RuntimeBackend.Network, walletName: String?): PendingSendStore =
+        PendingSendStore(prefs, key = { pendingSendKey(network, walletName) })
 
     /**
      * Drops the records whose exact transaction Core reports. A record with a txid is looked up
@@ -963,10 +990,12 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
      * Other pending records are left alone: they stay until the user resolves each one.
      */
     override suspend fun resolvePendingSend(intent: PendingSend): List<PendingSend> {
-        val live = pendingSendStore.live()
+        val walletName = activeWalletName
+        val store = pendingStore(activeNetwork, walletName)
+        val live = store.live()
         if (live.isEmpty()) return emptyList()
         val resolved = try {
-            walletMutex.withLock { reconcilePending(live, walletRpc()) }
+            walletMutex.withLock { reconcilePending(live, WalletRpc(node(), walletName)) }
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
@@ -980,7 +1009,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         // filterNot would forget every identical twin, the way the settled-intent removal does not.
         val index = resolved.indexOf(intent)
         val remaining = if (index >= 0) resolved.filterIndexed { i, _ -> i != index } else resolved
-        guardStorage("Updating pending payments") { pendingSendStore.keep(remaining) }
+        guardStorage("Updating pending payments") { store.keep(remaining) }
         return remaining
     }
 
@@ -996,11 +1025,13 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
      * raw text is kept under its own key by the store, so nothing is silently thrown away.
      */
     override suspend fun discardCorruptPendingSends(): Boolean = sendMutex.withLock {
-        if (!pendingSendStore.isCorrupt()) return@withLock false
+        val walletName = activeWalletName
+        val store = pendingStore(activeNetwork, walletName)
+        if (!store.isCorrupt()) return@withLock false
         // Ask the wallet once more before clearing. Any successful wallet answer counts; the
         // exact list is not readable while the record is damaged, so only reachability is checked.
         val answered = try {
-            walletMutex.withLock { walletRpc().transactions() }
+            walletMutex.withLock { WalletRpc(node(), walletName).transactions() }
             true
         } catch (c: CancellationException) {
             throw c
@@ -1012,7 +1043,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         // Report success only when the clear was committed to disk. A failed write leaves the
         // damaged record and the send gate in place.
         guardStorage("Clearing the damaged payment record") {
-            pendingSendStore.discardCorrupt()
+            store.discardCorrupt()
         }
     }
 
@@ -1133,6 +1164,118 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         }
         setActiveWalletName(destination.name)
         result
+    }
+
+    /** Lists the wallets on the active network, active first, then by name. */
+    suspend fun wallets(): List<WalletSummary> {
+        val active = activeWalletName
+        val b = backend ?: return active?.let { listOf(WalletSummary(it, loaded = false, active = true)) }.orEmpty()
+        return guardStorage("Listing wallets") {
+            val loaded = loadedWalletNames(b)
+            val onDisk = walletNamesOnDisk(b)
+            val names = (loaded + onDisk + listOfNotNull(active))
+                .filter { it.isNotBlank() }
+                .distinct()
+                .sortedWith(compareBy<String> { it != active }.thenBy { it.lowercase() })
+            names.map { name ->
+                WalletSummary(name = name, loaded = name in loaded, active = name == active)
+            }
+        }
+    }
+
+    /**
+     * Makes [name] the active wallet. Loads it into the running node first when it is only on disk,
+     * and leaves the active wallet unchanged if the load fails.
+     */
+    suspend fun switchWallet(name: String) = withContext(Dispatchers.IO) {
+        val walletName = name.trim()
+        require(walletName.isNotEmpty()) { "Wallet name is required" }
+        walletMutex.withLock {
+            val b = backend ?: error("Start the node before switching wallets")
+            val loaded = guardStorage("Listing wallets") { loadedWalletNames(b) }
+            if (walletName == activeWalletName && walletName in loaded) return@withLock
+            if (walletName !in loaded) {
+                guardStorage("Opening wallet '$walletName'") {
+                    b.rpcCall(
+                        "loadwallet",
+                        org.json.JSONArray().put(walletName),
+                        readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
+                    )
+                }
+            }
+            setActiveWalletName(walletName)
+        }
+    }
+
+    /** Creates a new wallet on the active network and makes it the active wallet. */
+    suspend fun createWallet(name: String) = withContext(Dispatchers.IO) {
+        val walletName = validateWalletName(name)
+        walletMutex.withLock {
+            val b = backend ?: error("Start the node before creating a wallet")
+            val existing = guardStorage("Listing wallets") {
+                loadedWalletNames(b) + walletNamesOnDisk(b)
+            }
+            check(walletName !in existing) { "A wallet named '$walletName' already exists" }
+            guardStorage("Creating wallet '$walletName'") {
+                b.rpcCall(
+                    "createwallet",
+                    org.json.JSONArray().put(walletName),
+                    readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
+                )
+            }
+            setActiveWalletName(walletName)
+        }
+    }
+
+    /**
+     * Closes [name] in the running node. The wallet file stays on disk. The active wallet cannot
+     * be unloaded, so there is always one wallet the screen and the send path can use.
+     */
+    suspend fun unloadWallet(name: String) = withContext(Dispatchers.IO) {
+        val walletName = name.trim()
+        require(walletName.isNotEmpty()) { "Wallet name is required" }
+        walletMutex.withLock {
+            val b = backend ?: error("Start the node before unloading a wallet")
+            check(walletName != activeWalletName) {
+                "Switch to another wallet before unloading '$walletName'"
+            }
+            val loaded = guardStorage("Listing wallets") { loadedWalletNames(b) }
+            check(walletName in loaded) { "Wallet '$walletName' is not loaded" }
+            guardStorage("Unloading wallet '$walletName'") {
+                b.rpcCall(
+                    "unloadwallet",
+                    org.json.JSONArray().put(walletName),
+                    readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
+                )
+            }
+        }
+    }
+
+    internal fun validateWalletName(raw: String): String {
+        val name = raw.trim()
+        require(name.isNotEmpty()) { "Enter a wallet name" }
+        require(name.length <= 40) { "Wallet names can have at most 40 characters" }
+        require(name.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]*"))) {
+            "Use letters, digits, dots, dashes and underscores; start with a letter or digit"
+        }
+        return name
+    }
+
+    private suspend fun loadedWalletNames(b: RuntimeBackend): Set<String> =
+        b.rpcArray("listwallets").let { array ->
+            (0 until array.length())
+                .map { array.optString(it).trim() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+        }
+
+    private suspend fun walletNamesOnDisk(b: RuntimeBackend): Set<String> {
+        val wallets = b.rpcCall("listwalletdir").optJSONArray("wallets") ?: return emptySet()
+        return buildSet {
+            for (i in 0 until wallets.length()) {
+                wallets.optJSONObject(i)?.optString("name")?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+            }
+        }
     }
 
     suspend fun createWalletBackup(destination: File, password: CharArray): WalletBackupManager.BackupResult =
@@ -1450,6 +1593,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         cachedPinnedPeers = null
         // Each network has its own wallet namespace; do not carry a mainnet wallet name onto testnet.
         activeWalletName = prefs.getString(walletNameKey(activeNetwork), null)
+        _activeWallet.value = activeWalletName
         if (wasRunning) {
             userStopped = false
             startCoreFromService()
@@ -1704,6 +1848,13 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         }
 
         fun walletNameKey(network: Network): String = "active_wallet_name_${network.name}"
+
+        /** Pending-send key for one network and wallet; the older unsuffixed key when no wallet is known yet. */
+        internal fun pendingSendKey(network: Network, walletName: String?): String {
+            val wallet = walletName?.trim().orEmpty()
+            if (wallet.isEmpty()) return PendingSendStore.KEY
+            return "${PendingSendStore.KEY}_${network.name}_$wallet"
+        }
         typealias Network = RuntimeBackend.Network
         @Volatile private var instance: NodeController? = null
         fun get(context: Context): NodeController = instance ?: synchronized(this) {

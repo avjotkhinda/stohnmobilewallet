@@ -1034,4 +1034,156 @@ class NodeControllerNetworkTest {
 
         assertNull(node.skippedPeer())
     }
+
+    private class WalletBackend(
+        loaded: List<String>,
+        onDisk: List<String>,
+        override val dataDir: File = File("/tmp/fake-wallets")
+    ) : RuntimeBackend {
+        val loaded = loaded.toMutableList()
+        val onDisk = onDisk.toMutableList()
+        val loadCalls = mutableListOf<String>()
+        val createCalls = mutableListOf<String>()
+        val unloadCalls = mutableListOf<String>()
+        override val rpcPort: Int = 10806
+        override fun corePath(file: File): String = file.absolutePath
+        override suspend fun start() = Unit
+        override suspend fun stop() = Unit
+        override fun runWalletTool(workspace: File, walletName: String, command: String, dumpFile: File?, walletFormat: String?, network: RuntimeBackend.Network?): RuntimeBackend.ToolResult = RuntimeBackend.ToolResult(0, "", "")
+        override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?, readTimeoutMillis: Int): JSONObject = when (method) {
+            "listwalletdir" -> JSONObject().put("wallets", JSONArray().also { array -> onDisk.forEach { array.put(JSONObject().put("name", it)) } })
+            "loadwallet" -> {
+                val name = params.optString(0)
+                loadCalls += name
+                if (name !in onDisk) throw org.stohncoin.wallet.runtime.CoreRpcException("Wallet file not found")
+                if (name !in loaded) loaded += name
+                JSONObject()
+            }
+            "createwallet" -> {
+                val name = params.optString(0)
+                createCalls += name
+                if (name in onDisk || name in loaded) throw org.stohncoin.wallet.runtime.CoreRpcException("Database already exists")
+                onDisk += name
+                loaded += name
+                JSONObject()
+            }
+            "unloadwallet" -> {
+                val name = params.optString(0)
+                unloadCalls += name
+                if (!loaded.remove(name)) throw org.stohncoin.wallet.runtime.CoreRpcException("Wallet not loaded")
+                JSONObject()
+            }
+            else -> JSONObject()
+        }
+        override suspend fun rpcArray(method: String, params: JSONArray, walletName: String?): JSONArray = when (method) {
+            "listwallets" -> JSONArray().also { array -> loaded.forEach { array.put(it) } }
+            else -> JSONArray()
+        }
+    }
+
+    private fun withWalletBackend(backend: WalletBackend, active: String?, block: (NodeController) -> Unit) {
+        val node = node()
+        val backendField = NodeController::class.java.getDeclaredField("backend")
+        backendField.isAccessible = true
+        val activeField = activeWalletField()
+        val flowField = NodeController::class.java.getDeclaredField("_activeWallet")
+        flowField.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        val flow = flowField.get(node) as kotlinx.coroutines.flow.MutableStateFlow<String?>
+        val previousBackend = backendField.get(node)
+        val previousActive = activeField.get(node)
+        val previousFlow = flow.value
+        val previousPrefs = prefs(node).getString("active_wallet_name_MAINNET", null)
+        backendField.set(node, backend)
+        activeField.set(node, active)
+        flow.value = active
+        prefs(node).edit().apply {
+            if (active == null) remove("active_wallet_name_MAINNET") else putString("active_wallet_name_MAINNET", active)
+        }.commit()
+        try {
+            block(node)
+        } finally {
+            backendField.set(node, previousBackend)
+            activeField.set(node, previousActive)
+            flow.value = previousFlow
+            prefs(node).edit().apply {
+                if (previousPrefs == null) remove("active_wallet_name_MAINNET") else putString("active_wallet_name_MAINNET", previousPrefs)
+            }.commit()
+        }
+    }
+
+    @Test
+    fun walletsListLoadedAndOnDiskWalletsWithTheActiveOneMarked() {
+        val backend = WalletBackend(loaded = listOf("stohn-wallet"), onDisk = listOf("stohn-wallet", "savings"))
+        withWalletBackend(backend, active = "stohn-wallet") { node ->
+            val wallets = kotlinx.coroutines.runBlocking { node.wallets() }
+            assertEquals(listOf("stohn-wallet", "savings"), wallets.map { it.name })
+            assertTrue(wallets[0].active)
+            assertTrue(wallets[0].loaded)
+            assertFalse(wallets[1].active)
+            assertFalse(wallets[1].loaded)
+        }
+    }
+
+    @Test
+    fun switchWalletLoadsAnOnDiskWalletAndPersistsItAsActive() {
+        val backend = WalletBackend(loaded = listOf("stohn-wallet"), onDisk = listOf("stohn-wallet", "savings"))
+        withWalletBackend(backend, active = "stohn-wallet") { node ->
+            kotlinx.coroutines.runBlocking { node.switchWallet("savings") }
+            assertEquals(listOf("savings"), backend.loadCalls)
+            assertEquals("savings", activeWalletField().get(node))
+            assertEquals("savings", prefs(node).getString("active_wallet_name_MAINNET", null))
+            assertEquals("savings", node.activeWallet.value)
+        }
+    }
+
+    @Test
+    fun switchWalletDoesNotReloadAnAlreadyLoadedWallet() {
+        val backend = WalletBackend(loaded = listOf("stohn-wallet", "savings"), onDisk = listOf("stohn-wallet", "savings"))
+        withWalletBackend(backend, active = "stohn-wallet") { node ->
+            kotlinx.coroutines.runBlocking { node.switchWallet("savings") }
+            assertTrue("an already loaded wallet needs no loadwallet", backend.loadCalls.isEmpty())
+            assertEquals("savings", activeWalletField().get(node))
+        }
+    }
+
+    @Test
+    fun createWalletRejectsATakenNameAndActivatesTheNewWallet() {
+        val backend = WalletBackend(loaded = listOf("stohn-wallet"), onDisk = listOf("stohn-wallet"))
+        withWalletBackend(backend, active = "stohn-wallet") { node ->
+            val duplicate = runCatching { kotlinx.coroutines.runBlocking { node.createWallet("stohn-wallet") } }
+            assertTrue("a taken name must be refused", duplicate.isFailure)
+            assertTrue("Core must not create a duplicate wallet", backend.createCalls.isEmpty())
+
+            kotlinx.coroutines.runBlocking { node.createWallet("travel") }
+            assertEquals(listOf("travel"), backend.createCalls)
+            assertEquals("travel", activeWalletField().get(node))
+            assertEquals("travel", prefs(node).getString("active_wallet_name_MAINNET", null))
+            assertEquals("travel", node.activeWallet.value)
+        }
+    }
+
+    @Test
+    fun createWalletValidatesTheName() {
+        val node = node()
+        assertTrue(runCatching { node.validateWalletName(" ") }.isFailure)
+        assertTrue(runCatching { node.validateWalletName("../escape") }.isFailure)
+        assertTrue(runCatching { node.validateWalletName("has space") }.isFailure)
+        assertEquals("savings-2", node.validateWalletName("  savings-2  "))
+    }
+
+    @Test
+    fun unloadWalletRefusesTheActiveWalletAndUnloadsAnotherLoadedOne() {
+        val backend = WalletBackend(loaded = listOf("stohn-wallet", "savings"), onDisk = listOf("stohn-wallet", "savings"))
+        withWalletBackend(backend, active = "stohn-wallet") { node ->
+            val activeRefused = runCatching { kotlinx.coroutines.runBlocking { node.unloadWallet("stohn-wallet") } }
+            assertTrue("the active wallet must stay loaded", activeRefused.isFailure)
+            assertTrue(backend.unloadCalls.isEmpty())
+
+            kotlinx.coroutines.runBlocking { node.unloadWallet("savings") }
+            assertEquals(listOf("savings"), backend.unloadCalls)
+            assertEquals(listOf("stohn-wallet"), backend.loaded)
+            assertEquals("stohn-wallet", activeWalletField().get(node))
+        }
+    }
 }

@@ -337,6 +337,56 @@ class PendingSendGateTest {
     }
 
     @Test
+    fun `a pending payment in one wallet does not block or settle another wallet`() = runBlocking {
+        val activeField = NodeController::class.java.getDeclaredField("activeWalletName").apply { isAccessible = true }
+        val flowField = NodeController::class.java.getDeclaredField("_activeWallet").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val flow = flowField.get(node) as kotlinx.coroutines.flow.MutableStateFlow<String?>
+        val previousActive = activeField.get(node) as String?
+        val previousFlow = flow.value
+        fun setActiveWallet(name: String?) {
+            activeField.set(node, name)
+            flow.value = name
+        }
+        val fake = FakeNode()
+        backendField.set(node, fake)
+        try {
+            setActiveWallet("wallet-a")
+            val first = PendingSend(recipient, 10_000L, 1_000L, System.currentTimeMillis())
+            store.record(first)
+            assertEquals(listOf(first), node.pendingSendIntents())
+
+            setActiveWallet("wallet-b")
+            assertTrue("wallet B must not see wallet A's pending record", node.pendingSendIntents().isEmpty())
+            assertTrue("wallet A's damaged state must not reach wallet B", !node.isPendingSendsCorrupt())
+            assertTrue("wallet B has nothing pending to resolve", node.pendingSends().isEmpty())
+
+            // A send in wallet B must reach Core instead of hitting wallet A's pending gate.
+            runCatching { node.send(estimate(), null) }
+            assertEquals("the send in wallet B must reach Core", 1, fake.broadcasts)
+            val recordedByB = node.pendingSendIntents().single()
+            assertTrue("wallet B records its own pending payment", recordedByB != first)
+
+            // Working in wallet B must not settle or change wallet A's record.
+            setActiveWallet("wallet-a")
+            assertEquals("wallet A keeps its own pending record", listOf(first), node.pendingSendIntents())
+            assertTrue(
+                "wallet A's record must not become wallet B's record",
+                node.pendingSendIntents().none { it == recordedByB }
+            )
+        } finally {
+            prefs.edit()
+                .remove(NodeController.pendingSendKey(RuntimeBackend.Network.MAINNET, "wallet-a"))
+                .remove(NodeController.pendingSendKey(RuntimeBackend.Network.MAINNET, "wallet-b"))
+                .remove(PendingSendStore.OWNER_KEY)
+                .commit()
+            setActiveWallet(previousActive)
+            flow.value = previousFlow
+            backendField.set(node, previousBackend)
+        }
+    }
+
+    @Test
     fun `a replaced or conflicted original settles the record and lifts the block`() = runBlocking {
         // Core keeps an RBF-replaced original in the wallet as conflicted (negative confirmations)
         // or abandoned. It can never confirm, so it must not block later sends.

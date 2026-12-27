@@ -98,9 +98,69 @@ class PendingSendStore(
     private val clock: () -> Long = System::currentTimeMillis,
     // Monotonic clock the user cannot move. Used when the record carries one.
     @Suppress("UnusedPrivateProperty")
-    private val elapsedClock: () -> Long = SystemClock::elapsedRealtime
+    private val elapsedClock: () -> Long = SystemClock::elapsedRealtime,
+    // Preference key for this store. The default is the older, unsuffixed key, so existing
+    // callers and records keep working. The controller passes a key per network and wallet.
+    private val key: () -> String = { KEY }
 ) {
-    fun all(): List<PendingSend> = decode(prefs.getString(KEY, null)) ?: emptyList()
+    private fun currentKey(): String = key().trim().ifEmpty { KEY }
+
+    private fun isDefaultKey(scoped: String): Boolean = scoped == KEY
+
+    /**
+     * True when the older, unsuffixed record belongs to this scope.
+     *
+     * Older builds stored every pending payment under one key. The first wallet that reads it
+     * claims it, so the record stays with the wallet it was written for and never appears in
+     * another wallet after a switch.
+     */
+    private fun ownsLegacy(scoped: String): Boolean {
+        if (isDefaultKey(scoped)) return true
+        val owner = prefs.getString(OWNER_KEY, null)
+        if (owner != null) return owner == scoped
+        if (!prefs.contains(KEY)) return false
+        // Claim the key for this scope. If the write fails, still treat it as owned so a legacy
+        // payment cannot silently stop blocking sends.
+        prefs.edit().putString(OWNER_KEY, scoped).commit()
+        return true
+    }
+
+    private data class RawRecord(val raw: String?, val legacy: Boolean)
+
+    /** The record for this scope: its own key, or the unsuffixed key when this scope owns it. */
+    private fun rawRecord(): RawRecord {
+        val scoped = currentKey()
+        if (isDefaultKey(scoped)) return RawRecord(prefs.getString(KEY, null), legacy = true)
+        val scopedRaw = prefs.getString(scoped, null)
+        val legacyRaw = if (ownsLegacy(scoped)) prefs.getString(KEY, null) else null
+        val scopedEmpty = scopedRaw.isNullOrBlank() || decode(scopedRaw)?.isEmpty() == true
+        return if (scopedEmpty && !legacyRaw.isNullOrBlank()) {
+            RawRecord(legacyRaw, legacy = true)
+        } else {
+            RawRecord(scopedRaw, legacy = false)
+        }
+    }
+
+    private fun retiredKey(scoped: String): String =
+        if (isDefaultKey(scoped)) RETIRED_KEY else "${scoped}_retired"
+
+    private fun damagedKey(scoped: String): String =
+        if (isDefaultKey(scoped)) DAMAGED_KEY else "${scoped}_damaged"
+
+    private fun retiredRawRecord(): RawRecord {
+        val scoped = currentKey()
+        if (isDefaultKey(scoped)) return RawRecord(prefs.getString(RETIRED_KEY, null), legacy = true)
+        val scopedRaw = prefs.getString(retiredKey(scoped), null)
+        val legacyRaw = if (ownsLegacy(scoped)) prefs.getString(RETIRED_KEY, null) else null
+        val scopedEmpty = scopedRaw.isNullOrBlank() || decode(scopedRaw)?.isEmpty() == true
+        return if (scopedEmpty && !legacyRaw.isNullOrBlank()) {
+            RawRecord(legacyRaw, legacy = true)
+        } else {
+            RawRecord(scopedRaw, legacy = false)
+        }
+    }
+
+    fun all(): List<PendingSend> = decode(rawRecord().raw) ?: emptyList()
 
     /**
      * True when any part of the stored list is unreadable or invalid.
@@ -110,7 +170,7 @@ class PendingSendStore(
      * refuses every send until the record is safely cleared.
      */
     fun isCorrupt(): Boolean {
-        val raw = prefs.getString(KEY, null) ?: return false
+        val raw = rawRecord().raw ?: return false
         if (raw.isBlank()) return false
         return decode(raw) == null
     }
@@ -125,10 +185,14 @@ class PendingSendStore(
      * can still see what was damaged, and nothing in the send gate reads that key.
      */
     fun discardCorrupt(): Boolean {
-        val raw = prefs.getString(KEY, null)
+        val scoped = currentKey()
+        val source = rawRecord()
         val editor = prefs.edit()
-        if (raw != null) editor.putString(DAMAGED_KEY, raw)
-        editor.putString(KEY, "[]")
+        if (source.raw != null) {
+            editor.putString(if (source.legacy) DAMAGED_KEY else damagedKey(scoped), source.raw)
+        }
+        editor.putString(scoped, "[]")
+        if (!isDefaultKey(scoped) && ownsLegacy(scoped)) editor.remove(KEY)
         // The caller only reports recovery when the clear really reached disk. A failed commit
         // leaves the damaged record in place and the send gate closed.
         return editor.commit()
@@ -149,12 +213,16 @@ class PendingSendStore(
 
     fun keep(intents: List<PendingSend>) = write(intents)
 
-    /** Explicit reset for tests and recovery; a damaged list is preserved under [DAMAGED_KEY]. */
+    /** Explicit reset for tests and recovery; a damaged list is preserved under the damaged key. */
     fun clear() {
-        val raw = prefs.getString(KEY, null)
+        val scoped = currentKey()
+        val source = rawRecord()
         val editor = prefs.edit()
-        if (raw != null && decode(raw) == null) editor.putString(DAMAGED_KEY, raw)
-        editor.putString(KEY, "[]")
+        if (source.raw != null && decode(source.raw) == null) {
+            editor.putString(if (source.legacy) DAMAGED_KEY else damagedKey(scoped), source.raw)
+        }
+        editor.putString(scoped, "[]")
+        if (!isDefaultKey(scoped) && ownsLegacy(scoped)) editor.remove(KEY)
         if (!editor.commit()) throw PendingSendWriteException()
     }
 
@@ -165,7 +233,7 @@ class PendingSendStore(
      * still name them until the user dismisses the warning. Dropping them outright would forget
      * a payment that may still reach the network.
      */
-    fun retired(): List<PendingSend> = decode(prefs.getString(RETIRED_KEY, null)) ?: emptyList()
+    fun retired(): List<PendingSend> = decode(retiredRawRecord().raw) ?: emptyList()
 
     /**
      * The records that still block sending.
@@ -183,22 +251,32 @@ class PendingSendStore(
     /** Moves records into the retired list, newest last and never twice. */
     fun retire(intents: List<PendingSend>) {
         if (intents.isEmpty()) return
+        val scoped = currentKey()
         val kept = (retired() + intents).distinct()
-        if (!prefs.edit().putString(RETIRED_KEY, encode(kept)).commit()) throw PendingSendWriteException()
+        val editor = prefs.edit().putString(retiredKey(scoped), encode(kept))
+        if (!isDefaultKey(scoped) && ownsLegacy(scoped)) editor.remove(RETIRED_KEY)
+        if (!editor.commit()) throw PendingSendWriteException()
     }
 
     /** Forgets the retired records: the user has read the warning and chosen to move on. */
     fun dismissRetired() {
-        if (!prefs.edit().putString(RETIRED_KEY, "[]").commit()) throw PendingSendWriteException()
+        val scoped = currentKey()
+        val editor = prefs.edit().putString(retiredKey(scoped), "[]")
+        if (!isDefaultKey(scoped) && ownsLegacy(scoped)) editor.remove(RETIRED_KEY)
+        if (!editor.commit()) throw PendingSendWriteException()
     }
 
     private fun write(intents: List<PendingSend>) {
         if (isCorrupt()) throw PendingSendStateCorruptException()
+        val scoped = currentKey()
         // A pending record is the only proof that money may have moved, so it must reach disk
         // before anything else happens. apply() is asynchronous and could lose it on a crash.
         // A failed commit is thrown, so a send stops before broadcasting instead of continuing
         // without the evidence of what it is about to send.
-        if (!prefs.edit().putString(KEY, encode(intents)).commit()) throw PendingSendWriteException()
+        val editor = prefs.edit().putString(scoped, encode(intents))
+        // Once this wallet writes its own list, the older unsuffixed record is folded into it.
+        if (!isDefaultKey(scoped) && ownsLegacy(scoped)) editor.remove(KEY)
+        if (!editor.commit()) throw PendingSendWriteException()
     }
 
     private fun encode(intents: List<PendingSend>): String {
@@ -210,6 +288,9 @@ class PendingSendStore(
     companion object {
         /** On-disk key: renaming it would forget every pending payment, so a test pins it. */
         const val KEY = "pending_send_intents"
+
+        /** Records which network/wallet scope owns the older, unsuffixed [KEY] record. */
+        const val OWNER_KEY = "pending_send_intents_owner"
 
         /** On-disk key for records retired by older builds that the user has not dismissed. */
         const val RETIRED_KEY = "retired_send_intents"

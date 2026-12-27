@@ -115,8 +115,10 @@ JVM.
    then imports the wallet through Core's official migration path into
    `filesDir/fullmode/stohn-data/restored-wallet` on mainnet, or
    `filesDir/fullmode/stohn-data/testnet3/wallets/restored-wallet` on testnet, so a running node on
-   that network can load it. That destination must not exist yet, and the live wallet is not changed
-   unless the import succeeds.
+   that network can load it. When that name is already taken, the app uses `restored-wallet-2`,
+   `restored-wallet-3` and so on, so several wallets can be restored side by side. The live wallet
+   is not changed unless the import succeeds. wallet.dat imports use the same free-name rule with
+   `migrated-wallet`.
 5. Address-book labels from the backup are merged with existing labels after the import. The backup
    wins for the same address; labels saved after the backup for other addresses are kept. The
    saved receive address list from the backup is merged into the restored wallet's list too, so

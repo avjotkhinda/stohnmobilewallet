@@ -10,6 +10,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.stohncoin.wallet.runtime.RuntimeBackend
 import org.stohncoin.wallet.wallet.WalletRpc
 
 /**
@@ -120,6 +121,56 @@ class PendingSendTest {
     fun `the on-disk key is unchanged`() {
         // A rename would forget every pending payment on the next launch.
         assertEquals("pending_send_intents", PendingSendStore.KEY)
+    }
+
+    private fun scoped(network: RuntimeBackend.Network, wallet: String) =
+        PendingSendStore(prefs, key = { NodeController.pendingSendKey(network, wallet) })
+
+    @Test
+    fun `scoped stores keep the same wallet name apart on each network and wallet`() {
+        val main = scoped(RuntimeBackend.Network.MAINNET, "savings")
+        val test = scoped(RuntimeBackend.Network.TESTNET, "savings")
+        val other = scoped(RuntimeBackend.Network.MAINNET, "travel")
+
+        main.record(intent())
+
+        assertEquals(listOf(intent()), main.all())
+        assertTrue("another network must not see the record", test.all().isEmpty())
+        assertTrue("another wallet must not see the record", other.all().isEmpty())
+        assertTrue("the record must not use the older unsuffixed key", !prefs.contains(PendingSendStore.KEY))
+    }
+
+    @Test
+    fun `older unsuffixed records stay with the first wallet that reads them`() {
+        PendingSendStore(prefs).record(intent())
+        val owner = scoped(RuntimeBackend.Network.MAINNET, "stohn-wallet")
+        val other = scoped(RuntimeBackend.Network.MAINNET, "savings")
+
+        assertEquals("the current wallet keeps its older record", listOf(intent()), owner.all())
+        assertTrue("another wallet must not inherit the older record", other.all().isEmpty())
+
+        owner.clear()
+
+        assertTrue(owner.all().isEmpty())
+        assertFalse("the older key is folded away after the wallet writes", prefs.contains(PendingSendStore.KEY))
+        assertTrue("the other wallet still has no record", other.all().isEmpty())
+    }
+
+    @Test
+    fun `an older corrupt unsuffixed record blocks only its owning wallet`() {
+        prefs.edit().putString(PendingSendStore.KEY, "[{\"recipient\":").commit()
+        val owner = scoped(RuntimeBackend.Network.MAINNET, "stohn-wallet")
+        val other = scoped(RuntimeBackend.Network.MAINNET, "savings")
+
+        assertTrue("the owning wallet must report the damage", owner.isCorrupt())
+        assertFalse("another wallet must not inherit the damage", other.isCorrupt())
+
+        assertTrue(owner.discardCorrupt())
+
+        assertFalse(owner.isCorrupt())
+        assertTrue(owner.all().isEmpty())
+        assertEquals("[{\"recipient\":", prefs.getString(PendingSendStore.DAMAGED_KEY, null))
+        assertFalse("the damaged unsuffixed record is folded away", prefs.contains(PendingSendStore.KEY))
     }
 
     @Test

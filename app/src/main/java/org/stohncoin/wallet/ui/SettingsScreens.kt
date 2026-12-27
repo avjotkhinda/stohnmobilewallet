@@ -43,22 +43,133 @@ import org.stohncoin.wallet.security.AppAuthManager
 import org.stohncoin.wallet.security.BiometricKey
 
 @Composable
-fun WalletManagerPage(balance: Long, info: WalletRpc.WalletInfoSnapshot?, onImport: () -> Unit, onSecurity: () -> Unit) {
+fun WalletManagerPage(
+    balance: Long,
+    info: WalletRpc.WalletInfoSnapshot?,
+    wallets: List<NodeController.WalletSummary>,
+    activeWalletName: String?,
+    nodeRunning: Boolean,
+    onImport: () -> Unit,
+    onSecurity: () -> Unit,
+    onCreate: (String) -> Unit,
+    onSwitch: (String) -> Unit,
+    onUnload: (String) -> Unit
+) {
+    var showCreate by remember { mutableStateOf(false) }
+    var newWalletName by remember { mutableStateOf("") }
     LazyColumn(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
-        item { Text("Your wallet", fontSize = 25.sp, fontWeight = FontWeight.Bold); Text("Manage this device’s Stohn wallet", color = DarkMuted, fontSize = 12.sp) }
-        item {
-            Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF0E2030)), border = androidx.compose.foundation.BorderStroke(1.dp, Blue)) {
-                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Surface(shape = RoundedCornerShape(15.dp), color = Color(0xFF0B3154)) { Icon(Icons.Default.AccountBalanceWallet, null, Modifier.padding(13.dp), tint = Electric) }
-                    Spacer(Modifier.width(13.dp))
-                    Column(Modifier.weight(1f)) { Text("Main Wallet", fontWeight = FontWeight.Bold); Text("${Amounts.format(balance)} STOHN", color = DarkMuted, fontSize = 12.sp) }
-                    Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFF0D3833)) { Text("ACTIVE", Modifier.padding(horizontal = 10.dp, vertical = 5.dp), color = Success, fontSize = 9.sp, fontWeight = FontWeight.Bold) }
+        item { Text("Your wallets", fontSize = 25.sp, fontWeight = FontWeight.Bold); Text("Manage the wallets on this device", color = DarkMuted, fontSize = 12.sp) }
+        if (wallets.isEmpty()) {
+            item {
+                Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF0E2030)), border = androidx.compose.foundation.BorderStroke(1.dp, Blue)) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Surface(shape = RoundedCornerShape(15.dp), color = Color(0xFF0B3154)) { Icon(Icons.Default.AccountBalanceWallet, null, Modifier.padding(13.dp), tint = Electric) }
+                        Spacer(Modifier.width(13.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(activeWalletName ?: "Wallet is loading", fontWeight = FontWeight.Bold)
+                            Text(if (nodeRunning) "Loading wallet details…" else "Start the node to load the wallet", color = DarkMuted, fontSize = 12.sp)
+                        }
+                    }
                 }
+            }
+        }
+        items(wallets, key = { it.name }) { wallet ->
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF0E2030)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, if (wallet.active) Blue else Color(0xFF1D2F3E))
+            ) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(shape = RoundedCornerShape(15.dp), color = Color(0xFF0B3154)) { Icon(Icons.Default.AccountBalanceWallet, null, Modifier.padding(13.dp), tint = Electric) }
+                        Spacer(Modifier.width(13.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(wallet.name, fontWeight = FontWeight.Bold)
+                            Text(
+                                when {
+                                    wallet.active -> "${Amounts.format(balance)} STOHN"
+                                    wallet.loaded -> "Open in the node"
+                                    else -> "On disk"
+                                },
+                                color = DarkMuted, fontSize = 12.sp
+                            )
+                        }
+                        if (wallet.active) {
+                            Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFF0D3833)) {
+                                Text(
+                                    "ACTIVE",
+                                    Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    color = Success,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                    if (!wallet.active && nodeRunning) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { onSwitch(wallet.name) }) { Text("Switch", color = Electric, fontSize = 12.sp) }
+                            if (wallet.loaded) {
+                                TextButton(onClick = { onUnload(wallet.name) }) { Text("Unload", color = Danger, fontSize = 12.sp) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (!nodeRunning) {
+            item { Text("Start the node to create, switch or unload wallets.", color = Electric, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 4.dp)) }
+        }
+        if (nodeRunning) {
+            item {
+                SettingCard("Create wallet", "Add a new wallet on this network", Icons.Default.Add, {
+                    newWalletName = ""
+                    showCreate = true
+                })
             }
         }
         item { SettingCard("Wallet protection", if (info?.encrypted == true) "Encrypted with a passkey" else "Add a passkey to protect spending", Icons.Default.Shield, onSecurity) }
         item { SettingCard("Import wallet.dat", "Recover or migrate a Stohn Core wallet", Icons.Default.FileOpen, onImport) }
-        item { Text("Your wallet is stored on this device and controlled by your local Stohn node.", color = DarkMuted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 4.dp)) }
+        item {
+            Text(
+                "Each wallet has its own balance, addresses and transactions. Unload closes a wallet " +
+                    "in the running node but keeps its file on this device. Switching loads the wallet " +
+                    "in the running node.",
+                color = DarkMuted,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+    }
+    if (showCreate) {
+        AlertDialog(
+            onDismissRequest = { showCreate = false },
+            title = { Text("Create wallet", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Give the new wallet a name. It starts as the active wallet on this network.", fontSize = 12.sp)
+                    OutlinedTextField(
+                        value = newWalletName,
+                        onValueChange = { newWalletName = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Wallet name") },
+                        singleLine = true
+                    )
+                    Text("Use letters, digits, dots, dashes and underscores.", color = DarkMuted, fontSize = 11.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val name = newWalletName
+                        showCreate = false
+                        onCreate(name)
+                    },
+                    enabled = newWalletName.isNotBlank()
+                ) { Text("Create") }
+            },
+            dismissButton = { TextButton(onClick = { showCreate = false }) { Text("Cancel") } }
+        )
     }
 }
 

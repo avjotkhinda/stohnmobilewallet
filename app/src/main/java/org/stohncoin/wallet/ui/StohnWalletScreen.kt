@@ -109,12 +109,14 @@ fun StohnWalletScreen(
 ) {
     val context = LocalContext.current
     val state by node.state.collectAsState()
+    val activeWallet by node.activeWallet.collectAsState()
     val backupReminder by node.backupReminder.collectAsState()
     val lockWarning by node.lockWarning.collectAsState()
     var route by rememberSaveable { mutableStateOf("home") }
     var balance by remember { mutableLongStateOf(0L) }
     var transactions by remember { mutableStateOf(emptyList<WalletRpc.WalletTransaction>()) }
     var walletInfo by remember { mutableStateOf<WalletRpc.WalletInfoSnapshot?>(null) }
+    var wallets by remember { mutableStateOf(emptyList<NodeController.WalletSummary>()) }
     // False while the wallet has no passkey. The dialog below cannot be dismissed without
     // setting a passkey, and the controller also refuses every send from an unencrypted wallet.
     var unencryptedAcked by remember { mutableStateOf(true) }
@@ -196,6 +198,9 @@ fun StohnWalletScreen(
         route = "send"
     }
     val scope = rememberCoroutineScope()
+    suspend fun reloadWallets() {
+        wallets = runCatching { node.wallets() }.getOrDefault(wallets)
+    }
     val rootRoutes = setOf("home", "wallets", "activity", "settings")
     val goBack: () -> Unit = {
         if (route == "sent") sentReceipt = null
@@ -263,14 +268,13 @@ fun StohnWalletScreen(
                     val info = node.inspectWalletDat(staged)
                     // Place the migrated wallet where Core looks for it on this network: at the
                     // data dir root on mainnet, under testnet3/wallets on testnet (Core creates
-                    // that subdir as the testnet walletdir on daemon start).
-                    val destination = if (node.network() == RuntimeBackend.Network.TESTNET)
-                        File(context.filesDir, "fullmode/stohn-data/testnet3/wallets/migrated-wallet")
-                    else
-                        File(context.filesDir, "fullmode/stohn-data/migrated-wallet")
-                    require(!destination.exists()) { "A migrated wallet already exists" }
+                    // that subdir as the testnet walletdir on daemon start). A taken name gets a
+                    // numbered suffix so more than one wallet can be imported.
+                    val walletDir = walletDirectory(context, node.network())
+                    val destination = uniqueWalletDestination(walletDir, "migrated-wallet")
                     node.importWalletDat(staged, destination)
-                    Toast.makeText(context, "Imported ${info.format} wallet.dat", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, "Imported ${info.format} wallet.dat as ${destination.name}", Toast.LENGTH_LONG).show()
+                    reloadWallets()
                     refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi }
                 }.onFailure {
                     Toast.makeText(context, "Import failed: ${it.message ?: "wallet could not be migrated"} (${failureCause(it)})", Toast.LENGTH_LONG).show()
@@ -321,11 +325,9 @@ fun StohnWalletScreen(
             val staged = File(context.cacheDir, "stohn-backup-import-${System.currentTimeMillis()}.dat")
             // Place the restored wallet where Core looks for it on this network: at the data dir
             // root on mainnet, under testnet3/wallets on testnet (Core creates that subdir as the
-            // testnet walletdir on daemon start).
-            val destination = if (node.network() == RuntimeBackend.Network.TESTNET)
-                File(context.filesDir, "fullmode/stohn-data/testnet3/wallets/restored-wallet")
-            else
-                File(context.filesDir, "fullmode/stohn-data/restored-wallet")
+            // testnet walletdir on daemon start). A taken name gets a numbered suffix so more
+            // than one wallet can be restored.
+            val destination = uniqueWalletDestination(walletDirectory(context, node.network()), "restored-wallet")
             busy = true
             try {
                 withContext(Dispatchers.IO) {
@@ -370,6 +372,7 @@ fun StohnWalletScreen(
             try {
                 require(!destination.exists()) { "A restored wallet already exists" }
                 val restored = node.restoreWalletBackup(pending.file, restoreChars, destination)
+                reloadWallets()
                 refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi }
                 // The import is done either way, so a label failure must read as a finished
                 // restore with one part missing: calling it a failure would invite a retry of a
@@ -563,6 +566,21 @@ fun StohnWalletScreen(
             runCatching { refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi } }
         }
     }
+    // Switching wallets changes the balance, transactions and encryption state on screen.
+    LaunchedEffect(activeWallet) {
+        if (activeWallet == null) return@LaunchedEffect
+        receiveAddresses = emptyList()
+        transactions = emptyList()
+        walletInfo = null
+        val status = node.state.value.status
+        if (status == NodeController.Status.READY || status == NodeController.Status.SYNCING) {
+            runCatching { refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi } }
+        }
+    }
+    // Keep the wallet list current while the Wallets screen is open.
+    LaunchedEffect(route, state.status, activeWallet) {
+        if (route == "wallets") reloadWallets()
+    }
     // A tapped payment notification names one transaction. Wait until the node and wallet can
     // answer, then open that transaction's detail screen instead of leaving the user on home.
     LaunchedEffect(openTxid, state.status, state.blocks) {
@@ -690,7 +708,45 @@ fun StohnWalletScreen(
                             onBackup = { backupFrom = "home"; route = "backup" },
                             skippedPeer = node.skippedPeer()
                         )
-                        "wallets" -> WalletManagerPage(balance, walletInfo, onImport = { importLauncher.launch(arrayOf(DAT_FILE_MIME)) }, onSecurity = { route = "security" })
+                        "wallets" -> WalletManagerPage(
+                            balance = balance,
+                            info = walletInfo,
+                            wallets = wallets,
+                            activeWalletName = activeWallet,
+                            nodeRunning = state.isRunning,
+                            onImport = { importLauncher.launch(arrayOf(DAT_FILE_MIME)) },
+                            onSecurity = { route = "security" },
+                            onCreate = { name ->
+                                scope.launch {
+                                    busy = true
+                                    runCatching { node.createWallet(name) }
+                                        .onSuccess { Toast.makeText(context, "Created wallet ${name.trim()}", Toast.LENGTH_LONG).show() }
+                                        .onFailure { Toast.makeText(context, "Could not create wallet: ${it.message}", Toast.LENGTH_LONG).show() }
+                                    reloadWallets()
+                                    busy = false
+                                }
+                            },
+                            onSwitch = { name ->
+                                scope.launch {
+                                    busy = true
+                                    runCatching { node.switchWallet(name) }
+                                        .onSuccess { Toast.makeText(context, "Switched to $name", Toast.LENGTH_SHORT).show() }
+                                        .onFailure { Toast.makeText(context, "Could not switch wallet: ${it.message}", Toast.LENGTH_LONG).show() }
+                                    reloadWallets()
+                                    busy = false
+                                }
+                            },
+                            onUnload = { name ->
+                                scope.launch {
+                                    busy = true
+                                    runCatching { node.unloadWallet(name) }
+                                        .onSuccess { Toast.makeText(context, "Unloaded $name from the node", Toast.LENGTH_SHORT).show() }
+                                        .onFailure { Toast.makeText(context, "Could not unload wallet: ${it.message}", Toast.LENGTH_LONG).show() }
+                                    reloadWallets()
+                                    busy = false
+                                }
+                            }
+                        )
                         "activity" -> ActivityPage(
                             state = state,
                             txs = transactions,
@@ -1195,6 +1251,24 @@ internal fun WalletHome(
             dismissButton = { TextButton(onClick = { resolveTarget = null }) { Text("Cancel") } }
         )
     }
+}
+
+/** Where Core keeps wallet files for [network]: the data dir on mainnet, testnet3/wallets on testnet. */
+private fun walletDirectory(context: Context, network: RuntimeBackend.Network): File =
+    if (network == RuntimeBackend.Network.TESTNET)
+        File(context.filesDir, "fullmode/stohn-data/testnet3/wallets")
+    else
+        File(context.filesDir, "fullmode/stohn-data")
+
+/** First free wallet name in [directory], keeping the base name when it is unused. */
+private fun uniqueWalletDestination(directory: File, baseName: String): File {
+    var candidate = File(directory, baseName)
+    var suffix = 2
+    while (candidate.exists()) {
+        candidate = File(directory, "$baseName-$suffix")
+        suffix++
+    }
+    return candidate
 }
 
 private const val RECEIVE_REFRESH_INTERVAL_MILLIS = 5_000L
