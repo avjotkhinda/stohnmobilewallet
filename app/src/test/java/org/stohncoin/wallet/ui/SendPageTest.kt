@@ -225,14 +225,14 @@ class SendPageTest {
     }
 
     @Test
-    fun `an unencrypted wallet without a passkey cannot send`() {
+    fun `an unencrypted wallet can send after a clear warning`() {
         render(encrypted = false, acknowledged = false)
         type("To", recipient)
         type("Amount", "1.25")
         requestEstimate()
 
         scrollTo("Review & Send")
-        compose.onNodeWithText("Review & Send").assertIsNotEnabled()
+        compose.onNodeWithText("Review & Send").assertIsEnabled()
     }
 
     @Test

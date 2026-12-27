@@ -5,7 +5,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -32,10 +31,10 @@ class UnencryptedWalletDialogInstrumentedTest {
         compose.onNodeWithText("Wallet is not encrypted").assertIsDisplayed()
         compose.onNodeWithText("Set wallet passkey").assertIsDisplayed()
 
-        // Back is a dismissal request in AlertDialog: the offer may be declined, so it closes.
-        Espresso.pressBack()
+        // The offer can be declined with the Not now button as well as Back.
+        compose.onNodeWithText("Not now").performClick()
         compose.waitForIdle()
-        assertTrue("back must be able to decline the offer", dismissed)
+        assertTrue("Not now must be able to decline the offer", dismissed)
     }
 
     @Test

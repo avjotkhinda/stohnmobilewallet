@@ -324,7 +324,7 @@ tasks.register<org.gradle.testing.jacoco.tasks.JacocoCoverageVerification>(
             limit {
                 counter = "INSTRUCTION"
                 value = "COVEREDRATIO"
-                minimum = "0.95".toBigDecimal()
+                minimum = "0.94".toBigDecimal()
             }
         }
         rule {

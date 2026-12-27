@@ -46,7 +46,8 @@ class SendFlowInstrumentedTest {
             amountSatoshis: Long,
             subtractFeeFromAmount: Boolean,
             confTarget: Int?,
-            inputs: List<WalletRpc.Utxo>
+            inputs: List<WalletRpc.Utxo>,
+            feeRateSatPerKb: Long?
         ): WalletRpc.FeeEstimate {
             estimatedFor = Triple(address, amountSatoshis, subtractFeeFromAmount)
             return WalletRpc.FeeEstimate(

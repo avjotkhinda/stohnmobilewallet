@@ -65,6 +65,7 @@ import org.stohncoin.wallet.security.AddressBookKey
 import org.stohncoin.wallet.security.AppAuthManager
 import java.io.File
 
+@Suppress("UnusedParameter")
 @Composable
 fun SendPage(
     node: SendGateway,
@@ -398,9 +399,9 @@ fun SendPage(
                 Text("Subtract fee from amount", color = DarkMuted, fontSize = 12.sp)
             }
         }
-        if (info?.encrypted == false && !walletEncryptionAcknowledged) item {
+        if (info?.encrypted == false) item {
             Text(
-                "This wallet is not encrypted with a passkey. The app-lock PIN does not protect the wallet file. Set a wallet passkey in Security before you send.",
+                "This wallet has no passkey, so its file stays unencrypted: anyone who gets the file can read its keys. Sending is allowed, but set a wallet passkey in Security to protect it.",
                 color = Danger,
                 fontSize = 11.sp,
                 textAlign = TextAlign.Center,
@@ -446,8 +447,7 @@ fun SendPage(
                 },
                 enabled = !busy && pending.isEmpty() && !corrupt && estimate != null &&
                     address.isNotBlank() && (Amounts.parse(amountText) ?: 0L) > 0L &&
-                    (info?.encrypted != true || passphrase.isNotEmpty()) &&
-                    (info?.encrypted == true || walletEncryptionAcknowledged),
+                    (info?.encrypted != true || passphrase.isNotEmpty()),
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 shape = RoundedCornerShape(16.dp)
             ) { Text("Review & Send", fontWeight = FontWeight.Bold) }

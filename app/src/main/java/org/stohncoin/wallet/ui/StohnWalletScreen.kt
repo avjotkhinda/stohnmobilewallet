@@ -79,7 +79,7 @@ internal fun UnencryptedWalletDialog(onSetPasskey: () -> Unit, onDismiss: () -> 
                     fontSize = 12.sp
                 )
                 Text(
-                    "Without a wallet passkey, anyone who gets the wallet file could recover its private keys. The app will not send from this wallet until a passkey is set.",
+                    "Without a wallet passkey, anyone who gets the wallet file could recover its private keys. Sending is still possible, but the wallet file stays unencrypted.",
                     color = DarkMuted,
                     fontSize = 11.sp
                 )
@@ -126,8 +126,8 @@ fun StohnWalletScreen(
     var transactions by remember { mutableStateOf(emptyList<WalletRpc.WalletTransaction>()) }
     var walletInfo by remember { mutableStateOf<WalletRpc.WalletInfoSnapshot?>(null) }
     var wallets by remember { mutableStateOf(emptyList<NodeController.WalletSummary>()) }
-    // False while the wallet has no passkey. The dialog below cannot be dismissed without
-    // setting a passkey, and the controller also refuses every send from an unencrypted wallet.
+    // True only while the wallet has a passkey. The send screen still shows a clear warning for an
+    // unencrypted wallet, but sending is allowed.
     var unencryptedAcked by remember { mutableStateOf(true) }
     var receiveAddresses by remember { mutableStateOf(emptyList<NodeController.ReceiveAddressSummary>()) }
     // A backup password must not be persisted into saved state, so it lives in a plain remember holder.

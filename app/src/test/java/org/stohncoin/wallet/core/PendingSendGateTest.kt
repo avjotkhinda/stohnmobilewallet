@@ -15,6 +15,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -209,7 +210,7 @@ class PendingSendGateTest {
     }
 
     @Test
-    fun `an unencrypted wallet cannot send`() = runBlocking {
+    fun `an unencrypted wallet can send`() = runBlocking {
         val fake = object : RuntimeBackend {
             var finalized = 0
             var broadcasts = 0
@@ -246,12 +247,10 @@ class PendingSendGateTest {
 
         val outcome = runCatching { node.send(estimate(), null) }
 
-        assertTrue(
-            "an unencrypted wallet must be refused before signing",
-            outcome.exceptionOrNull() is WalletEncryptionRequiredException
-        )
-        assertEquals("nothing may be finalized", 0, fake.finalized)
-        assertEquals("nothing may be broadcast", 0, fake.broadcasts)
+        val txid = outcome.getOrNull()
+        assertNotNull("an unencrypted wallet may send", txid)
+        assertEquals("the quoted transaction is the one that is sent", 1, fake.finalized)
+        assertEquals("the quoted transaction is the one that is broadcast", 1, fake.broadcasts)
     }
 
     @Test

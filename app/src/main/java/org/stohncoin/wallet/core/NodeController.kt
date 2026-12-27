@@ -840,8 +840,9 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
      * place. A payment the wallet now lists is dropped by [pendingSends] before this check, so the
      * block lifts by itself once the earlier payment shows up. Nothing is retried here.
      *
-     * An unencrypted wallet is refused here, not only in the UI: normal use requires a wallet
-     * passkey, and a stale screen state cannot bypass that rule.
+     * An unencrypted wallet is allowed to send, but only after the screen shows a clear warning:
+     * the wallet file stays unencrypted, so anyone who gets it can read its keys. The controller
+     * does not refuse the send on that ground alone.
      */
     override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String =
         sendMutex.withLock {
@@ -864,7 +865,8 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 val txid = walletMutex.withLock {
                     val rpc = WalletRpc(node(), walletName)
                     val wallet = guardStorage("Checking the wallet before sending") { rpc.walletInfo() }
-                    if (!wallet.encrypted) throw WalletEncryptionRequiredException()
+                    // An unencrypted wallet may still send; the screen shows a clear warning about
+                    // the unencrypted file. Core needs no passkey to sign in that case.
                     // WalletRpc.unlock wipes the array it is given, so it gets its own copy.
                     val attemptSecret = secret?.copyOf()
                     try {

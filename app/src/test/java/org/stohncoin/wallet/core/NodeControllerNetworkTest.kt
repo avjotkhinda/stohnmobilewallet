@@ -1270,6 +1270,111 @@ class NodeControllerNetworkTest {
     }
 
     @Test
+    fun restoreWalletUsesTheSetupNameForTheFirstWallet() {
+        val node = node()
+        val activeField = activeWalletField()
+        activeField.set(node, null)
+        prefs(node).edit().remove("active_wallet_name_MAINNET").commit()
+        node.setFirstWalletName("travel")
+
+        var created: String? = null
+        val backend = object : RuntimeBackend {
+            override val dataDir: File = File(context.cacheDir, "first-wallet-name-test").apply { mkdirs() }
+            override val rpcPort: Int = 0
+            override fun corePath(file: File): String = file.absolutePath
+            override suspend fun start() = Unit
+            override suspend fun stop() = Unit
+            override suspend fun rpcCall(
+                method: String,
+                params: JSONArray,
+                walletName: String?,
+                readTimeoutMillis: Int
+            ): JSONObject = when (method) {
+                "createwallet" -> { created = params.optString(0); JSONObject() }
+                "listwalletdir" -> JSONObject().put("wallets", JSONArray())
+                else -> JSONObject()
+            }
+            override suspend fun rpcArray(
+                method: String,
+                params: JSONArray,
+                walletName: String?
+            ): JSONArray = when (method) {
+                "listwallets" -> JSONArray()
+                else -> JSONArray()
+            }
+            override fun runWalletTool(
+                workspace: File,
+                walletName: String,
+                command: String,
+                dumpFile: File?,
+                walletFormat: String?,
+                network: RuntimeBackend.Network?
+            ): RuntimeBackend.ToolResult = RuntimeBackend.ToolResult(0, "", "")
+        }
+
+        kotlinx.coroutines.runBlocking { node.restoreWallet(backend) }
+
+        assertEquals("travel", created)
+        assertEquals("travel", activeField.get(node))
+        assertEquals("travel", prefs(node).getString("active_wallet_name_MAINNET", null))
+        // The setup name is used once: it must not stay behind for a later empty start.
+        assertNull(prefs(node).getString(NodeController.KEY_FIRST_WALLET_NAME, null))
+    }
+
+    @Test
+    fun restoreWalletFallsBackToTheDefaultNameWhenNoSetupNameWasChosen() {
+        val node = node()
+        val activeField = activeWalletField()
+        activeField.set(node, null)
+        prefs(node).edit()
+            .remove("active_wallet_name_MAINNET")
+            .remove(NodeController.KEY_FIRST_WALLET_NAME)
+            .commit()
+
+        var created: String? = null
+        val backend = object : RuntimeBackend {
+            override val dataDir: File = File(context.cacheDir, "first-wallet-default-test").apply { mkdirs() }
+            override val rpcPort: Int = 0
+            override fun corePath(file: File): String = file.absolutePath
+            override suspend fun start() = Unit
+            override suspend fun stop() = Unit
+            override suspend fun rpcCall(
+                method: String,
+                params: JSONArray,
+                walletName: String?,
+                readTimeoutMillis: Int
+            ): JSONObject = when (method) {
+                "createwallet" -> { created = params.optString(0); JSONObject() }
+                "listwalletdir" -> JSONObject().put("wallets", JSONArray())
+                else -> JSONObject()
+            }
+            override suspend fun rpcArray(
+                method: String,
+                params: JSONArray,
+                walletName: String?
+            ): JSONArray = when (method) {
+                "listwallets" -> JSONArray()
+                else -> JSONArray()
+            }
+            override fun runWalletTool(
+                workspace: File,
+                walletName: String,
+                command: String,
+                dumpFile: File?,
+                walletFormat: String?,
+                network: RuntimeBackend.Network?
+            ): RuntimeBackend.ToolResult = RuntimeBackend.ToolResult(0, "", "")
+        }
+
+        kotlinx.coroutines.runBlocking { node.restoreWallet(backend) }
+
+        assertEquals("stohn-wallet", created)
+        assertEquals("stohn-wallet", activeField.get(node))
+        assertEquals("stohn-wallet", prefs(node).getString("active_wallet_name_MAINNET", null))
+        assertNull(prefs(node).getString(NodeController.KEY_FIRST_WALLET_NAME, null))
+    }
+
+    @Test
     fun unloadWalletRefusesTheActiveWalletAndUnloadsAnotherLoadedOne() {
         val backend = WalletBackend(loaded = listOf("stohn-wallet", "savings"), onDisk = listOf("stohn-wallet", "savings"))
         withWalletBackend(backend, active = "stohn-wallet") { node ->

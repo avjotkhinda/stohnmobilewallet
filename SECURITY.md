@@ -97,9 +97,9 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   lock (PIN, and biometric unlock when the device supports it). The passkey, the app lock and the
   biometric unlock are optional, and each step says why it is recommended; Settings keeps the
   same options later. A wallet without a passkey stays unencrypted by Core, and the wallet screen
-  offers the passkey again for that wallet until one is set. The node controller still refuses
-  every send from an unencrypted wallet before signing anything, so a wallet with no passkey can
-  receive but cannot spend. The app-lock PIN does not encrypt the wallet database.
+  offers the passkey again for that wallet until one is set. Sending from an unencrypted wallet is
+  allowed, but only after a clear warning on the send screen and in the setup flow, because the
+  wallet file stays unencrypted. The app-lock PIN does not encrypt the wallet database.
 - The RPC cookie read for authentication is copied into the `Authorization: Basic` header and
   both the cookie bytes and the base64 bytes are wiped right after the header is built.
 - Wallet locking is verified, not assumed: after `walletlock`, and after every passkey use

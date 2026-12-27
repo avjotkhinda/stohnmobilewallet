@@ -115,7 +115,10 @@ fun WalletSetupPage(
     val backupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(DAT_FILE_MIME)
     ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null) {
+            working = false
+            return@rememberLauncherForActivityResult
+        }
         val passChars = backupPassword.toCharArray()
         scope.launch {
             working = true
@@ -254,7 +257,10 @@ fun WalletSetupPage(
                             Text(warning, color = Color(0xFFE9B455), fontSize = 10.sp)
                         }
                         Button(
-                            onClick = { backupLauncher.launch("stohn-wallet-backup.dat") },
+                            onClick = {
+                                working = true
+                                backupLauncher.launch("stohn-wallet-backup.dat")
+                            },
                             enabled = walletReady && !working && !backupSaved &&
                                 isValidBackupPassword(backupPassword),
                             modifier = Modifier.fillMaxWidth().height(50.dp),
@@ -374,7 +380,7 @@ fun WalletSetupPage(
                                 onClick = { advance(WalletSetupSteps.PASSKEY) },
                                 enabled = walletReady && !working
                             ) {
-                                Text("Skip for now (this wallet cannot send)", color = DarkMuted, fontSize = 12.sp)
+                                Text("Skip for now (sending stays possible, but the file stays unencrypted)", color = DarkMuted, fontSize = 12.sp)
                             }
                         }
                     }
@@ -470,7 +476,7 @@ fun WalletSetupPage(
                         SetupSummaryRow("Wallet passkey", walletHasPasskey)
                         SetupSummaryRow("App lock", appLockSet)
                         // The setup text and the send rule must tell the same story: a wallet with no
-                        // passkey can receive, and cannot send until one is set.
+                        // passkey can receive and send, but its file stays unencrypted.
                         if (!walletHasPasskey) SendingNeedsPasskeyNote()
                         Text(
                             "You can change any of these later. Open Settings, then Security.",
@@ -491,7 +497,7 @@ fun WalletSetupPage(
 
 /**
  * States the rule the node controller enforces: a wallet with no passkey can receive and show
- * funds, but every send from it is refused until a passkey is set.
+ * funds, and it can still send, but its file stays unencrypted.
  */
 @Composable
 private fun SendingNeedsPasskeyNote() {
@@ -502,10 +508,11 @@ private fun SendingNeedsPasskeyNote() {
         border = BorderStroke(1.dp, Danger)
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Sending needs a passkey", color = Danger, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+            Text("No wallet passkey", color = Danger, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
             Text(
-                "Without a passkey this wallet can receive coins and show its balance, but the app refuses " +
-                    "every send. Set a passkey in Settings, then Security, to spend from this wallet.",
+                "Without a passkey this wallet can still receive and send coins, but its file stays " +
+                    "unencrypted, so anyone who gets it can read its keys. Set a passkey in Settings, " +
+                    "then Security, to protect it.",
                 color = DarkMuted,
                 fontSize = 11.sp
             )
