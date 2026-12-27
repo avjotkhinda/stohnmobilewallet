@@ -304,23 +304,13 @@ fun StohnWalletScreen(
                 discardCreatedDocument(context, uri)
                 return@launch
             }
-            val encryptedFile = File(context.cacheDir, "stohn-backup-${System.currentTimeMillis()}.dat")
             busy = true
-            val passChars = backupPassword.toCharArray()
             try {
-                node.createWalletBackup(encryptedFile, passChars)
-                withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri)?.use { output -> encryptedFile.inputStream().use { it.copyTo(output) } }
-                        ?: error("Unable to write the backup file")
-                }
+                saveWalletBackupToUri(context, node, uri, backupPassword.toCharArray())
                 Toast.makeText(context, "Encrypted wallet backup saved", Toast.LENGTH_LONG).show()
-                backupPassword = ""
             } catch (t: Throwable) {
-                discardCreatedDocument(context, uri)
                 Toast.makeText(context, "Backup failed: ${t.message}", Toast.LENGTH_LONG).show()
             } finally {
-                passChars.fill('\u0000')
-                encryptedFile.delete()
                 backupPassword = ""
                 busy = false
             }

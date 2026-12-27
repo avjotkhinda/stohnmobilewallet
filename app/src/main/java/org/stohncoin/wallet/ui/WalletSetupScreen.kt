@@ -1,12 +1,11 @@
+@file:Suppress("MatchingDeclarationName")
+
 package org.stohncoin.wallet.ui
 
-import android.content.Context
 import android.net.Uri
-import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.biometric.BiometricManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -28,19 +27,17 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.stohncoin.wallet.core.NodeController
 import org.stohncoin.wallet.security.AppAuthManager
-import java.io.File
 
 /**
  * The steps of the guided wallet setup. The order is fixed: the wallet must exist before it can be
  * backed up or given a passkey, and the app lock comes last so its PIN is the final thing the user
  * sets.
  */
-private object WalletSetupSteps {
+@Suppress("MatchingDeclarationName")
+internal object WalletSetupSteps {
     const val NAME = 0
     const val BACKUP = 1
     const val PASSKEY = 2
@@ -101,49 +98,36 @@ fun WalletSetupPage(
     var passkey by remember { mutableStateOf("") }
     var passkeyConfirm by remember { mutableStateOf("") }
     var passkeyError by remember { mutableStateOf<String?>(null) }
-    var passkeySet by remember { mutableStateOf(walletEncrypted) }
+    // Tracked separately from the wallet's encrypted flag, which is re-read on every
+    // composition below, so a wallet that becomes encrypted elsewhere is not missed.
+    var passkeySetLocally by remember { mutableStateOf(false) }
 
     // App security
     var pin by remember { mutableStateOf("") }
     var pinConfirm by remember { mutableStateOf("") }
     var pinError by remember { mutableStateOf<String?>(null) }
-    var wantBiometric by remember { mutableStateOf(false) }
     var appLockSet by remember { mutableStateOf(runCatching { AppAuthManager.hasPin(context) }.getOrDefault(false)) }
-    val biometricAvailable = remember(context) {
-        runCatching {
-            BiometricManager.from(context)
-                .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
-                BiometricManager.BIOMETRIC_SUCCESS
-        }.getOrDefault(false)
-    }
     val passkeyLength = 8
+    // The flag from the host is read on every composition, so a wallet that is encrypted elsewhere
+    // is not shown as "skipped" after this screen opened.
+    val walletHasPasskey = walletEncrypted || passkeySetLocally
 
     val backupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(DAT_FILE_MIME)
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val password = backupPassword
-        val encryptedFile = File(context.cacheDir, "stohn-setup-backup-${System.currentTimeMillis()}.dat")
-        val passChars = password.toCharArray()
+        val passChars = backupPassword.toCharArray()
         scope.launch {
             working = true
             try {
-                node.createWalletBackup(encryptedFile, passChars)
-                withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri)?.use { output ->
-                        encryptedFile.inputStream().use { it.copyTo(output) }
-                    } ?: error("Unable to write the backup file")
-                }
+                saveWalletBackupToUri(context, node, uri, passChars)
                 backupSaved = true
                 backupError = null
                 backupPassword = ""
                 toast(context, "Encrypted wallet backup saved")
             } catch (t: Throwable) {
-                discardCreatedDocument(context, uri)
                 backupError = t.message ?: "The backup could not be saved"
             } finally {
-                passChars.fill('\u0000')
-                encryptedFile.delete()
                 working = false
             }
         }
@@ -291,11 +275,14 @@ fun WalletSetupPage(
                         backupError?.let { Text("Backup failed: $it", color = Danger, fontSize = 11.sp) }
                         Button(
                             onClick = { advance(WalletSetupSteps.BACKUP) },
-                            enabled = !working && (backupSaved || !walletReady),
+                            enabled = walletReady && !working,
                             modifier = Modifier.fillMaxWidth().height(50.dp),
                             shape = RoundedCornerShape(15.dp)
                         ) { Text("Continue") }
-                        TextButton(onClick = { advance(WalletSetupSteps.BACKUP) }) {
+                        TextButton(
+                            onClick = { advance(WalletSetupSteps.BACKUP) },
+                            enabled = walletReady && !working
+                        ) {
                             Text("Skip this step for now", color = DarkMuted, fontSize = 12.sp)
                         }
                     }
@@ -303,7 +290,7 @@ fun WalletSetupPage(
                     WalletSetupSteps.PASSKEY -> {
                         RecommendationCard(SETUP_RECOMMENDATION)
                         Text("Set a wallet passkey", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                        if (passkeySet) {
+                        if (walletHasPasskey) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.CheckCircle, null, tint = Success, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.width(7.dp))
@@ -311,16 +298,18 @@ fun WalletSetupPage(
                             }
                             Button(
                                 onClick = { advance(WalletSetupSteps.PASSKEY) },
+                                enabled = !working,
                                 modifier = Modifier.fillMaxWidth().height(50.dp),
                                 shape = RoundedCornerShape(15.dp)
                             ) { Text("Continue") }
                         } else {
                             Text(
-                                "The passkey encrypts the wallet file on this device. Without it, anyone who " +
-                                    "copies the file can read its keys, and this app will not send from the wallet.",
+                                "The passkey encrypts the wallet file on this device. Without one, anyone who " +
+                                    "copies the file can read its keys.",
                                 color = DarkMuted,
                                 fontSize = 12.sp
                             )
+                            SendingNeedsPasskeyNote()
                             if (!walletReady) WorkingRow("Waiting for your wallet to open…")
                             OutlinedTextField(
                                 value = passkey,
@@ -361,7 +350,7 @@ fun WalletSetupPage(
                                             val chars = passkey.toCharArray()
                                             try {
                                                 node.setWalletPassphrase(chars)
-                                                passkeySet = true
+                                                passkeySetLocally = true
                                                 passkey = ""
                                                 passkeyConfirm = ""
                                                 passkeyError = null
@@ -379,8 +368,13 @@ fun WalletSetupPage(
                                 modifier = Modifier.fillMaxWidth().height(50.dp),
                                 shape = RoundedCornerShape(15.dp)
                             ) { Text(if (working) "Setting…" else "Set wallet passkey") }
-                            TextButton(onClick = { advance(WalletSetupSteps.PASSKEY) }) {
-                                Text("Skip this step for now", color = DarkMuted, fontSize = 12.sp)
+                            // Skipping is allowed: the wallet can receive and show funds. It only keeps
+                            // the send block, which the note above already names.
+                            TextButton(
+                                onClick = { advance(WalletSetupSteps.PASSKEY) },
+                                enabled = walletReady && !working
+                            ) {
+                                Text("Skip for now (this wallet cannot send)", color = DarkMuted, fontSize = 12.sp)
                             }
                         }
                     }
@@ -396,6 +390,7 @@ fun WalletSetupPage(
                             }
                             Button(
                                 onClick = { advance(WalletSetupSteps.APP_LOCK) },
+                                enabled = !working,
                                 modifier = Modifier.fillMaxWidth().height(50.dp),
                                 shape = RoundedCornerShape(15.dp)
                             ) { Text("Continue") }
@@ -426,16 +421,11 @@ fun WalletSetupPage(
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                                 shape = RoundedCornerShape(14.dp)
                             )
-                            if (biometricAvailable) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(
-                                        checked = wantBiometric,
-                                        onCheckedChange = { wantBiometric = it },
-                                        colors = CheckboxDefaults.colors(checkedColor = Blue)
-                                    )
-                                    Text("Also unlock with my fingerprint or face", fontSize = 12.sp)
-                                }
-                            }
+                            Text(
+                                "Fingerprint or face unlock can be turned on later in Settings, then Security.",
+                                color = DarkMuted,
+                                fontSize = 10.sp
+                            )
                             pinError?.let { Text(it, color = Danger, fontSize = 11.sp) }
                             Button(
                                 onClick = {
@@ -445,9 +435,6 @@ fun WalletSetupPage(
                                     } else {
                                         runCatching {
                                             AppAuthManager.setPin(context, pin)
-                                            if (wantBiometric) {
-                                                AppAuthManager.setBiometricEnabled(context, true)
-                                            }
                                         }
                                             .onSuccess {
                                                 pin = ""
@@ -465,7 +452,10 @@ fun WalletSetupPage(
                                 modifier = Modifier.fillMaxWidth().height(50.dp),
                                 shape = RoundedCornerShape(15.dp)
                             ) { Text("Turn on app lock") }
-                            TextButton(onClick = { advance(WalletSetupSteps.APP_LOCK) }) {
+                            TextButton(
+                                onClick = { advance(WalletSetupSteps.APP_LOCK) },
+                                enabled = !working
+                            ) {
                                 Text("Skip this step for now", color = DarkMuted, fontSize = 12.sp)
                             }
                         }
@@ -477,8 +467,11 @@ fun WalletSetupPage(
                             Text("Wallet name · $set", color = DarkMuted, fontSize = 12.sp)
                         }
                         SetupSummaryRow("Backup saved", backupSaved)
-                        SetupSummaryRow("Wallet passkey", passkeySet)
+                        SetupSummaryRow("Wallet passkey", walletHasPasskey)
                         SetupSummaryRow("App lock", appLockSet)
+                        // The setup text and the send rule must tell the same story: a wallet with no
+                        // passkey can receive, and cannot send until one is set.
+                        if (!walletHasPasskey) SendingNeedsPasskeyNote()
                         Text(
                             "You can change any of these later. Open Settings, then Security.",
                             color = DarkMuted,
@@ -492,6 +485,30 @@ fun WalletSetupPage(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * States the rule the node controller enforces: a wallet with no passkey can receive and show
+ * funds, but every send from it is refused until a passkey is set.
+ */
+@Composable
+private fun SendingNeedsPasskeyNote() {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(15.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF2A1114)),
+        border = BorderStroke(1.dp, Danger)
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Sending needs a passkey", color = Danger, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+            Text(
+                "Without a passkey this wallet can receive coins and show its balance, but the app refuses " +
+                    "every send. Set a passkey in Settings, then Security, to spend from this wallet.",
+                color = DarkMuted,
+                fontSize = 11.sp
+            )
         }
     }
 }
@@ -534,14 +551,5 @@ private fun SetupSummaryRow(label: String, done: Boolean) {
         Spacer(Modifier.width(8.dp))
         Text(label, fontSize = 12.sp, modifier = Modifier.weight(1f))
         Text(if (done) "Done" else "Skipped", color = if (done) Success else DarkMuted, fontSize = 11.sp)
-    }
-}
-
-/** Removes the empty document a save picker created when the save does not finish. */
-internal suspend fun discardCreatedDocument(context: Context, uri: Uri) {
-    withContext(Dispatchers.IO) {
-        val deleted = runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
-            .getOrDefault(false)
-        if (!deleted) runCatching { context.contentResolver.delete(uri, null, null) }
     }
 }
