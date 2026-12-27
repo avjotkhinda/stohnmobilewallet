@@ -2,6 +2,7 @@
 
 package org.stohncoin.wallet.ui
 
+import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -302,26 +303,9 @@ fun WalletSetupPage(
                                     val chars = backupPassword.toCharArray()
                                     scope.launch {
                                         verifyingBackup = true
-                                        val staged = File(context.cacheDir, "stohn-backup-verify-${System.currentTimeMillis()}.dat")
                                         try {
-                                            withContext(Dispatchers.IO) {
-                                                context.contentResolver.openInputStream(uri)?.use { input ->
-                                                    staged.outputStream().use { output ->
-                                                        val buffer = ByteArray(64 * 1024)
-                                                        var total = 0L
-                                                        while (true) {
-                                                            val n = input.read(buffer)
-                                                            if (n < 0) break
-                                                            total += n
-                                                            require(total <= MAX_BACKUP_BYTES) { "Backup file is too large" }
-                                                            output.write(buffer, 0, n)
-                                                        }
-                                                        output.fd.sync()
-                                                    }
-                                                } ?: error("Unable to read the backup file")
-                                            }
                                             require(backupPassword.isNotBlank()) { "Enter the backup password" }
-                                            val verification = node.verifyWalletBackup(staged, chars)
+                                            val verification = verifySavedBackup(context, node, uri, chars)
                                             backupVerification = verification
                                             backupVerifyError = null
                                             backupPassword = ""
@@ -331,7 +315,6 @@ fun WalletSetupPage(
                                             backupVerifyError = "${t.message ?: "The backup could not be verified"} (${failureCause(t)})"
                                         } finally {
                                             chars.fill('\u0000')
-                                            staged.delete()
                                             verifyingBackup = false
                                         }
                                     }
@@ -571,6 +554,40 @@ fun WalletSetupPage(
                 }
             }
         }
+    }
+}
+
+/**
+ * Reopens the backup the user just saved, copies it into app-private cache and proves it decrypts
+ * and unpacks. The live wallet is never touched. Throws on a wrong password or a bad container.
+ */
+internal suspend fun verifySavedBackup(
+    context: Context,
+    node: NodeController,
+    uri: Uri,
+    password: CharArray
+): BackupVerification {
+    val staged = File(context.cacheDir, "stohn-backup-verify-${System.currentTimeMillis()}.dat")
+    try {
+        withContext(Dispatchers.IO) {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                staged.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        total += n
+                        require(total <= MAX_BACKUP_BYTES) { "Backup file is too large" }
+                        output.write(buffer, 0, n)
+                    }
+                    output.fd.sync()
+                }
+            } ?: error("Unable to read the backup file")
+        }
+        return node.verifyWalletBackup(staged, password)
+    } finally {
+        staged.delete()
     }
 }
 
