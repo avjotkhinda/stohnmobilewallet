@@ -136,7 +136,7 @@ fun WalletSetupPage(
         }
     }
 
-    BackHandler(enabled = true) {
+    BackHandler(enabled = !working) {
         when {
             step in WalletSetupSteps.BACKUP until WalletSetupSteps.APP_LOCK -> step--
             step == WalletSetupSteps.APP_LOCK || step == WalletSetupSteps.DONE -> onFinished()
@@ -145,6 +145,7 @@ fun WalletSetupPage(
     }
 
     fun advance(from: Int) {
+        if (working) return
         step = (from + 1).coerceAtMost(WalletSetupSteps.DONE)
     }
 
