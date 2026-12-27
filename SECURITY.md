@@ -14,14 +14,16 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   transaction and pending-send records before the new wallet loads. Switching and network changes
   wait for an in-flight send, and a wallet can only be switched to if Core lists it as loaded or on
   disk. A payment notification carries its network and wallet scope, so a tap opens the wallet that
-  produced it and never searches another wallet for the transaction. Older shared keys are claimed
-  once by the first wallet that reads them, so an upgrade keeps its records without sharing them
-  again.
+  produced it and never searches another wallet for the transaction. Older shared keys belong to
+  one fixed wallet: the saved active wallet on MAINNET, else the saved active wallet on TESTNET,
+  else the default wallet. That wallet moves the old records into its own keys, so an upgrade
+  keeps them without sharing them again.
 - Address-book labels are encrypted at rest with an Android Keystore key and live only in
   app-private storage (`filesDir/addressbook/<NETWORK>/<wallet>/labels.json`); they also travel
   inside the same password-encrypted backup container as `wallet.dat`. Each wallet's labels are
   packaged and restored only for that wallet. An older shared `filesDir/addressbook/labels.json` is
-  moved into the first wallet that claims it. If the Keystore key is unavailable a save is
+  copied only into the fixed owner wallet, and the old file is deleted only after the complete
+  copy is in place. If the Keystore key is unavailable a save is
   refused: the app reports the failure and never falls back to plaintext or replaces the encrypted
   file.
 - Payment integrity: the send screen funds one transaction, shows its fee, and the confirmation

@@ -159,7 +159,7 @@ class AddressBookEncryptionTest {
     }
 
     @Test
-    fun `each network and wallet has its own address book and the old book is claimed once`() {
+    fun `each network and wallet has its own address book and only the fixed owner gets the old book`() {
         val files = temporaryFolder.newFolder("scoped-files")
         val legacyDir = File(files, "addressbook").apply { mkdirs() }
         AddressBook.save(
@@ -168,22 +168,87 @@ class AddressBookEncryptionTest {
             plaintextOk = true
         )
 
-        val walletA = AddressBook.scopedDir(files, "MAINNET", "wallet-a", claimLegacy = true)
-        assertEquals(listOf(AddressBookLabel("SaddrOld", "Old name")), AddressBook.load(walletA).labels)
-        assertFalse("the old shared book is moved away after one wallet claims it", File(legacyDir, "labels.json").exists())
+        val nonOwner = AddressBook.scopedDir(files, "MAINNET", "wallet-b", claimLegacy = false)
+        assertTrue(
+            "a wallet that is not the fixed owner must not see the old labels",
+            AddressBook.load(nonOwner).labels.isEmpty()
+        )
+        assertTrue("the old shared book stays for the fixed owner", File(legacyDir, "labels.json").exists())
 
-        val walletB = AddressBook.scopedDir(files, "MAINNET", "wallet-b", claimLegacy = true)
-        assertTrue("a second wallet must not see the first wallet's labels", AddressBook.load(walletB).labels.isEmpty())
-        assertNotEquals(walletA, walletB)
+        val owner = AddressBook.scopedDir(files, "MAINNET", "wallet-a", claimLegacy = true)
+        assertEquals(listOf(AddressBookLabel("SaddrOld", "Old name")), AddressBook.load(owner).labels)
+        assertFalse("the old shared book is moved away after the fixed owner gets it", File(legacyDir, "labels.json").exists())
+
+        val other = AddressBook.scopedDir(files, "MAINNET", "wallet-b", claimLegacy = false)
+        assertTrue("a second wallet must not see the fixed owner's labels", AddressBook.load(other).labels.isEmpty())
+        assertNotEquals(owner, other)
         assertNotEquals(
             "the same wallet name on another network uses another book",
-            walletA,
+            owner,
             AddressBook.scopedDir(files, "TESTNET", "wallet-a")
         )
     }
 
     @Test
-    fun `a failed legacy move leaves the old book unclaimed`() {
+    fun `a crash leftover temp file does not block legacy book migration`() {
+        val files = temporaryFolder.newFolder("crash-temp-files")
+        val legacyDir = File(files, "addressbook").apply { mkdirs() }
+        AddressBook.save(
+            legacyDir,
+            listOf(AddressBookLabel("SaddrOld", "Old name")),
+            plaintextOk = true
+        )
+        val walletDir = AddressBook.scopedDir(files, "MAINNET", "wallet-a").apply { mkdirs() }
+        // A crash during the copy leaves only a partial temp file, not the target.
+        File(walletDir, "labels.json.tmp").writeText("{\"labels\":[")
+
+        val walletA = AddressBook.scopedDir(files, "MAINNET", "wallet-a", claimLegacy = true)
+
+        assertEquals(listOf(AddressBookLabel("SaddrOld", "Old name")), AddressBook.load(walletA).labels)
+        assertFalse("the old shared book is deleted after migration", File(legacyDir, "labels.json").exists())
+        assertFalse("the partial temp file must not stay behind", File(walletDir, "labels.json.tmp").exists())
+    }
+
+    @Test
+    fun `a partial target left by a crash does not block legacy book migration`() {
+        val files = temporaryFolder.newFolder("partial-target-files")
+        val legacyDir = File(files, "addressbook").apply { mkdirs() }
+        AddressBook.save(
+            legacyDir,
+            listOf(AddressBookLabel("SaddrOld", "Old name")),
+            plaintextOk = true
+        )
+        val walletDir = AddressBook.scopedDir(files, "MAINNET", "wallet-a").apply { mkdirs() }
+        File(walletDir, "labels.json").writeText("{\"labels\":[{\"raw\":\"Sadd")
+
+        val walletA = AddressBook.scopedDir(files, "MAINNET", "wallet-a", claimLegacy = true)
+
+        assertEquals(listOf(AddressBookLabel("SaddrOld", "Old name")), AddressBook.load(walletA).labels)
+        assertFalse("the old shared book is deleted after migration", File(legacyDir, "labels.json").exists())
+    }
+
+    @Test
+    fun `a crash after the rename still removes the old book on the next read`() {
+        val files = temporaryFolder.newFolder("renamed-not-deleted-files")
+        val legacyDir = File(files, "addressbook").apply { mkdirs() }
+        AddressBook.save(
+            legacyDir,
+            listOf(AddressBookLabel("SaddrOld", "Old name")),
+            plaintextOk = true
+        )
+        val legacyFile = File(legacyDir, "labels.json")
+        val walletDir = AddressBook.scopedDir(files, "MAINNET", "wallet-a").apply { mkdirs() }
+        // The copy was renamed into place, but the process died before it deleted the old file.
+        File(walletDir, "labels.json").writeBytes(legacyFile.readBytes())
+
+        val walletA = AddressBook.scopedDir(files, "MAINNET", "wallet-a", claimLegacy = true)
+
+        assertEquals(listOf(AddressBookLabel("SaddrOld", "Old name")), AddressBook.load(walletA).labels)
+        assertFalse("the next read removes the old shared book", legacyFile.exists())
+    }
+
+    @Test
+    fun `a failed legacy copy leaves the old book for the owner to retry`() {
         val files = temporaryFolder.newFolder("move-fails-files")
         val legacyDir = File(files, "addressbook").apply { mkdirs() }
         AddressBook.save(
@@ -195,22 +260,23 @@ class AddressBookEncryptionTest {
         val original = legacyFile.readBytes()
 
         val walletA = AddressBook.scopedDir(files, "MAINNET", "wallet-a", claimLegacy = true) { _, target ->
-            // Simulate a move that creates a partial target before it fails.
+            // Simulate a copy that creates a partial target before it fails.
             target.writeText("partial")
-            throw java.io.IOException("move failed")
+            throw java.io.IOException("copy failed")
         }
 
-        assertTrue("the old shared book must stay intact after a failed move", legacyFile.isFile)
+        assertTrue("the old shared book must stay intact after a failed copy", legacyFile.isFile)
         assertTrue("the old shared book must keep its bytes", original.contentEquals(legacyFile.readBytes()))
-        assertFalse("a failed move must not leave a claimed copy", File(walletA, "labels.json").exists())
+        assertFalse("a failed copy must not leave a migrated copy", File(walletA, "labels.json").exists())
+        assertFalse("a failed copy must not leave a temp file", File(walletA, "labels.json.tmp").exists())
         assertTrue("the failed wallet must not see the old labels", AddressBook.load(walletA).labels.isEmpty())
 
-        val walletB = AddressBook.scopedDir(files, "MAINNET", "wallet-b", claimLegacy = true)
+        val retried = AddressBook.scopedDir(files, "MAINNET", "wallet-a", claimLegacy = true)
         assertEquals(
             listOf(AddressBookLabel("SaddrOld", "Old name")),
-            AddressBook.load(walletB).labels
+            AddressBook.load(retried).labels
         )
-        assertFalse("the old shared book moves away after one wallet claims it", legacyFile.exists())
+        assertFalse("the old shared book moves away after the owner succeeds", legacyFile.exists())
     }
 
     @Test

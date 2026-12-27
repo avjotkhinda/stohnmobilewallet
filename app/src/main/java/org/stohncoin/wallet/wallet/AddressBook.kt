@@ -55,45 +55,80 @@ data class AddressBook(val labels: List<AddressBookLabel>) {
         }
 
         /**
-         * Directory for [network] and [walletName]. When [claimLegacy] is true and the old shared
-         * `addressbook/labels.json` still exists, it is moved into this wallet's directory. Only
-         * one wallet can claim it, so older labels stay with one wallet and never appear in another.
+         * Directory for [network] and [walletName]. When [claimLegacy] is true for the fixed legacy
+         * owner and the old shared `addressbook/labels.json` still exists, it is copied into this
+         * wallet's directory and the old file is removed only after the copy is in place. Other
+         * wallets leave the old file alone, so older labels stay with one wallet and never appear
+         * in another.
          */
         fun scopedDir(
             filesDir: File,
             network: String,
             walletName: String?,
             claimLegacy: Boolean
-        ): File = scopedDir(filesDir, network, walletName, claimLegacy, ::moveLegacyFile)
+        ): File = scopedDir(filesDir, network, walletName, claimLegacy, ::copyLegacyFile)
 
         internal fun scopedDir(
             filesDir: File,
             network: String,
             walletName: String?,
             claimLegacy: Boolean,
-            legacyMover: (File, File) -> Unit
+            legacyCopier: (File, File) -> Unit
         ): File {
             val dir = scopedDir(filesDir, network, walletName)
             if (!claimLegacy) return dir
             val legacy = File(File(filesDir, DIR_NAME), FILENAME)
             val target = File(dir, FILENAME)
-            if (!legacy.isFile || target.exists()) return dir
-            dir.mkdirs()
-            val moved = runCatching { legacyMover(legacy, target) }.isSuccess
-            val claimed = moved || (!legacy.exists() && target.isFile)
-            if (!claimed) {
-                // A failed move must not leave a partial target that looks claimed.
-                runCatching { if (target.exists()) target.delete() }
+            if (!legacy.isFile) return dir
+            if (target.exists()) {
+                when {
+                    sameBytes(legacy, target) -> {
+                        // A crash after the rename left the old book behind. Finish the cleanup so
+                        // the old labels do not stay on the device.
+                        runCatching { Files.deleteIfExists(legacy.toPath()) }
+                        return dir
+                    }
+                    // A partial or damaged target from an interrupted copy must not block the
+                    // migration; a readable target is real data and wins over the old book.
+                    !isCompleteBook(target) -> runCatching { target.delete() }
+                    else -> return dir
+                }
             }
+            dir.mkdirs()
+            val copied = runCatching { legacyCopier(legacy, target) }.isSuccess && target.isFile
+            if (!copied) {
+                // A failed copy must not leave a partial target or temp file that looks claimed.
+                runCatching { if (target.exists()) target.delete() }
+                runCatching { File(dir, "$FILENAME.tmp").delete() }
+                return dir
+            }
+            // The old book is deleted only after the complete new copy is in place.
+            runCatching { Files.deleteIfExists(legacy.toPath()) }
             return dir
         }
 
-        private fun moveLegacyFile(legacy: File, target: File) {
-            try {
-                Files.move(legacy.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(legacy.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        /** True when both files hold the same bytes. */
+        private fun sameBytes(a: File, b: File): Boolean = runCatching {
+            a.length() == b.length() && a.readBytes().contentEquals(b.readBytes())
+        }.getOrDefault(false)
+
+        /** True when [file] holds a complete, readable book. */
+        private fun isCompleteBook(file: File): Boolean = runCatching {
+            parse(String(file.readBytes(), Charsets.UTF_8))
+        }.isSuccess
+
+        private fun copyLegacyFile(legacy: File, target: File) {
+            val tmp = File(target.parentFile, "$FILENAME.tmp")
+            legacy.inputStream().use { input ->
+                FileOutputStream(tmp).use { out ->
+                    input.copyTo(out)
+                    out.flush()
+                    out.fd.sync()
+                }
             }
+            // The target appears only when the full synced copy is in place. If the filesystem
+            // cannot do an atomic rename, the old book stays and a later read tries again.
+            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
         }
 
         /** Sensible bounds for a user-edited address book. */
