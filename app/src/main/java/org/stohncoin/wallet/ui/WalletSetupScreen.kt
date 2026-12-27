@@ -290,7 +290,11 @@ fun WalletSetupPage(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.CheckCircle, null, tint = Success, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.width(7.dp))
-                                Text("Backup saved (not yet verified)", color = Success, fontSize = 12.sp)
+                                Text(
+                                    if (backupVerification != null) "Backup verified" else "Backup saved (not yet verified)",
+                                    color = Success,
+                                    fontSize = 12.sp
+                                )
                             }
                             Text(
                                 "Saving is not proof of recovery. Verify the file you just saved, or use Test Backup in Settings, before you rely on it.",
@@ -527,7 +531,10 @@ fun WalletSetupPage(
                         createdName?.let { set ->
                             Text("Wallet name · $set", color = DarkMuted, fontSize = 12.sp)
                         }
-                        SetupSummaryRow("Backup saved", backupSaved)
+                        SetupSummaryRow(
+                            if (backupVerification != null) "Backup verified" else "Backup saved",
+                            backupSaved
+                        )
                         SetupSummaryRow("Wallet passkey", walletHasPasskey)
                         SetupSummaryRow("App lock", appLockSet)
                         if (!backupSaved) {
