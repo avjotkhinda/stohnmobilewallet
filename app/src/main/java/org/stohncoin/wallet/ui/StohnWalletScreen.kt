@@ -105,12 +105,20 @@ private suspend fun discardCreatedDocument(context: Context, uri: Uri) {
 fun StohnWalletScreen(
     node: NodeController,
     openTxid: String? = null,
+    openScope: String? = null,
     onOpenTxidConsumed: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val state by node.state.collectAsState()
     val activeWallet by node.activeWallet.collectAsState()
+    val activeNetwork by node.networkState.collectAsState()
     val backupReminder by node.backupReminder.collectAsState()
+    // One address book per network and wallet. The first active wallet claims the older shared one.
+    val addressBookDir = remember(activeNetwork, activeWallet) {
+        runCatching { node.addressBookDirectory() }.getOrElse {
+            File(context.filesDir, ADDRESS_BOOK_DIR)
+        }
+    }
     val lockWarning by node.lockWarning.collectAsState()
     var route by rememberSaveable { mutableStateOf("home") }
     var balance by remember { mutableLongStateOf(0L) }
@@ -566,26 +574,55 @@ fun StohnWalletScreen(
             runCatching { refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi } }
         }
     }
-    // Switching wallets changes the balance, transactions and encryption state on screen.
-    LaunchedEffect(activeWallet) {
-        if (activeWallet == null) return@LaunchedEffect
+    // Switching wallets or networks clears every wallet-specific value before the new wallet
+    // loads, so no old balance, address, transaction or pending payment stays on screen.
+    LaunchedEffect(activeWallet, activeNetwork) {
+        balance = 0L
         receiveAddresses = emptyList()
         transactions = emptyList()
         walletInfo = null
+        pendingSends = emptyList()
+        selectedTx = null
+        feeBumpNotice = null
+        sentReceipt = null
+        pendingSendAddress = ""
+        pendingSendInputs = emptyList()
+        pendingSendAmount = ""
+        pendingSendSubtractFee = false
+        if (activeWallet == null) return@LaunchedEffect
+        pendingSends = runCatching { node.pendingSends() }.getOrDefault(emptyList())
         val status = node.state.value.status
         if (status == NodeController.Status.READY || status == NodeController.Status.SYNCING) {
             runCatching { refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi } }
         }
     }
     // Keep the wallet list current while the Wallets screen is open.
-    LaunchedEffect(route, state.status, activeWallet) {
+    LaunchedEffect(route, state.status, activeWallet, activeNetwork) {
         if (route == "wallets") reloadWallets()
     }
-    // A tapped payment notification names one transaction. Wait until the node and wallet can
-    // answer, then open that transaction's detail screen instead of leaving the user on home.
-    LaunchedEffect(openTxid, state.status, state.blocks) {
+    // A tapped payment notification names one transaction and one wallet scope. Switch to that
+    // wallet first, and never search a different wallet for the transaction.
+    LaunchedEffect(openTxid, openScope, state.status, state.blocks, activeWallet, activeNetwork) {
         val txid = openTxid ?: return@LaunchedEffect
         if (state.status != NodeController.Status.READY && state.status != NodeController.Status.SYNCING) {
+            return@LaunchedEffect
+        }
+        val scopeNetwork = openScope?.substringBefore(':', missingDelimiterValue = "")
+            ?.takeIf { it.isNotBlank() }
+        val scopeWallet = openScope?.substringAfter(':', missingDelimiterValue = "")
+            ?.takeIf { it.isNotBlank() }
+        if (scopeNetwork != null && scopeNetwork != activeNetwork.name) {
+            toast(context, "This payment is on another network")
+            onOpenTxidConsumed()
+            return@LaunchedEffect
+        }
+        if (scopeWallet != null && scopeWallet != activeWallet) {
+            if (!state.isRunning) return@LaunchedEffect
+            val switched = runCatching { node.switchWallet(scopeWallet) }
+            if (switched.isFailure) {
+                toast(context, "Could not open wallet $scopeWallet: ${switched.exceptionOrNull()?.message}")
+                onOpenTxidConsumed()
+            }
             return@LaunchedEffect
         }
         val recent = runCatching { node.transactions(100) }.getOrNull()
@@ -762,6 +799,7 @@ fun StohnWalletScreen(
                             bumpGateway = node,
                             walletInfo = walletInfo,
                             feeBumpNotice = feeBumpNotice,
+                            addressBookDir = addressBookDir,
                             onBumped = { quote, newTxid ->
                                 scope.launch {
                                     var refreshed: List<WalletRpc.WalletTransaction> = emptyList()
@@ -811,6 +849,7 @@ fun StohnWalletScreen(
                             running = state.isRunning
                         )
                         "addressbook" -> AddressBookPage(
+                            addressBookDir = addressBookDir,
                             onSend = { addr -> pendingSendAddress = addr; pendingSendInputs = emptyList(); pendingSendAmount = ""; pendingSendSubtractFee = false; route = "send" }
                         )
                         "send" -> SendPage(
@@ -823,6 +862,7 @@ fun StohnWalletScreen(
                             initialSubtractFee = pendingSendSubtractFee,
                             selectedInputs = pendingSendInputs,
                             walletEncryptionAcknowledged = unencryptedAcked,
+                            addressBookDir = addressBookDir,
                             onAddressBook = { addressBookFrom = "send"; route = "addressbook" },
                             onBusy = { busy = it },
                             onTransactions = { route = "activity" },

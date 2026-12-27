@@ -5,6 +5,8 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.spec.GCMParameterSpec
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -154,6 +156,71 @@ class AddressBookEncryptionTest {
             listOf(AddressBookLabel("SaddrA", "Plain")),
             AddressBook.load(folder, key()).labels
         )
+    }
+
+    @Test
+    fun `each network and wallet has its own address book and the old book is claimed once`() {
+        val files = temporaryFolder.newFolder("scoped-files")
+        val legacyDir = File(files, "addressbook").apply { mkdirs() }
+        AddressBook.save(
+            legacyDir,
+            listOf(AddressBookLabel("SaddrOld", "Old name")),
+            plaintextOk = true
+        )
+
+        val walletA = AddressBook.scopedDir(files, "MAINNET", "wallet-a", claimLegacy = true)
+        assertEquals(listOf(AddressBookLabel("SaddrOld", "Old name")), AddressBook.load(walletA).labels)
+        assertFalse("the old shared book is moved away after one wallet claims it", File(legacyDir, "labels.json").exists())
+
+        val walletB = AddressBook.scopedDir(files, "MAINNET", "wallet-b", claimLegacy = true)
+        assertTrue("a second wallet must not see the first wallet's labels", AddressBook.load(walletB).labels.isEmpty())
+        assertNotEquals(walletA, walletB)
+        assertNotEquals(
+            "the same wallet name on another network uses another book",
+            walletA,
+            AddressBook.scopedDir(files, "TESTNET", "wallet-a")
+        )
+    }
+
+    @Test
+    fun `a failed legacy move leaves the old book unclaimed`() {
+        val files = temporaryFolder.newFolder("move-fails-files")
+        val legacyDir = File(files, "addressbook").apply { mkdirs() }
+        AddressBook.save(
+            legacyDir,
+            listOf(AddressBookLabel("SaddrOld", "Old name")),
+            plaintextOk = true
+        )
+        val legacyFile = File(legacyDir, "labels.json")
+        val original = legacyFile.readBytes()
+
+        val walletA = AddressBook.scopedDir(files, "MAINNET", "wallet-a", claimLegacy = true) { _, target ->
+            // Simulate a move that creates a partial target before it fails.
+            target.writeText("partial")
+            throw java.io.IOException("move failed")
+        }
+
+        assertTrue("the old shared book must stay intact after a failed move", legacyFile.isFile)
+        assertTrue("the old shared book must keep its bytes", original.contentEquals(legacyFile.readBytes()))
+        assertFalse("a failed move must not leave a claimed copy", File(walletA, "labels.json").exists())
+        assertTrue("the failed wallet must not see the old labels", AddressBook.load(walletA).labels.isEmpty())
+
+        val walletB = AddressBook.scopedDir(files, "MAINNET", "wallet-b", claimLegacy = true)
+        assertEquals(
+            listOf(AddressBookLabel("SaddrOld", "Old name")),
+            AddressBook.load(walletB).labels
+        )
+        assertFalse("the old shared book moves away after one wallet claims it", legacyFile.exists())
+    }
+
+    @Test
+    fun `a wallet name cannot escape its address book directory`() {
+        val files = temporaryFolder.newFolder("escape-files")
+        val dir = AddressBook.scopedDir(files, "MAINNET", "../escape")
+
+        val root = File(files, "addressbook").canonicalFile
+        assertEquals(root, dir.canonicalFile.parentFile?.parentFile)
+        assertTrue("the scoped directory must stay under the address book root", dir.canonicalPath.startsWith(root.canonicalPath))
     }
 
     @Test

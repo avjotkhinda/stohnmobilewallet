@@ -86,6 +86,13 @@ class WalletBackupManagerTest {
     private val addressBookKey: javax.crypto.SecretKey =
         javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
 
+    private fun scopedAddressBookDir(
+        files: File,
+        network: String = "MAINNET"
+    ): (String) -> File = { walletName ->
+        AddressBook.scopedDir(files, network, walletName)
+    }
+
     private fun newManager(
         cache: File,
         files: File,
@@ -98,7 +105,8 @@ class WalletBackupManagerTest {
             files,
             runtime,
             receiveAddresses,
-            restoreReceiveAddresses
+            restoreReceiveAddresses,
+            scopedAddressBookDir(files)
         ) { addressBookKey }
 
     private fun cacheDir(): File = temporaryFolder.newFolder("cache-${System.nanoTime()}")
@@ -111,14 +119,20 @@ class WalletBackupManagerTest {
     private fun snapshot(name: String = "wallet.dat"): File =
         temporaryFolder.newFile(name).apply { writeBytes(ByteArray(200) { (it % 97).toByte() }) }
 
-    private fun saveLabels(filesDir: File, labels: List<AddressBookLabel>) {
-        val dir = File(filesDir, "addressbook")
-        dir.mkdirs()
+    private fun saveLabels(
+        filesDir: File,
+        labels: List<AddressBookLabel>,
+        walletName: String = "stohn-wallet"
+    ) {
+        val dir = AddressBook.scopedDir(filesDir, "MAINNET", walletName)
         AddressBook.save(dir, labels, plaintextOk = true)
     }
 
-    private fun loadLabels(filesDir: File): List<AddressBookLabel> =
-        AddressBook.load(File(filesDir, "addressbook"), addressBookKey).labels
+    private fun loadLabels(
+        filesDir: File,
+        walletName: String = "stohn-wallet"
+    ): List<AddressBookLabel> =
+        AddressBook.load(AddressBook.scopedDir(filesDir, "MAINNET", walletName), addressBookKey).labels
 
     /** Builds a container the way a backup does, so restore has something real to open. */
     private fun backupFile(name: String = "backup.stohnbackup"): File {
@@ -342,12 +356,14 @@ class WalletBackupManagerTest {
     @Test
     fun `restoreCoreBackup brings the address book back and keeps labels saved since the backup`() {
         val filesDir = filesDir()
+        val destination = File(temporaryFolder.root, "restored-labels.dat")
         saveLabels(
             filesDir,
             listOf(
                 AddressBookLabel("SaddrOld", "Saved after the backup"),
                 AddressBookLabel("SaddrAlice", "Stale name")
-            )
+            ),
+            destination.name
         )
         val backup = File(temporaryFolder.root, "labels.stohnbackup")
         val packingFiles = filesDir()
@@ -357,14 +373,44 @@ class WalletBackupManagerTest {
 
         val result = runBlocking {
             newManager(cacheDir(), filesDir, FakeRuntime(temporaryFolder.root))
-                .restoreCoreBackup(backup, password.toCharArray(), File(temporaryFolder.root, "restored-labels.dat"))
+                .restoreCoreBackup(backup, password.toCharArray(), destination)
         }
 
         assertTrue("a keyed restore must report its labels as applied", result.labelsRestored)
-        val restored = loadLabels(filesDir).associate { it.raw to it.label }
+        val restored = loadLabels(filesDir, destination.name).associate { it.raw to it.label }
         assertEquals("Saved after the backup", restored["SaddrOld"])
         assertEquals("the backup wins for an address it contains", "Alice", restored["SaddrAlice"])
         assertEquals("Bob", restored["SaddrBob"])
+    }
+
+    @Test
+    fun `a scoped backup and restore use only the wallet's own address book`() {
+        val files = filesDir()
+        AddressBook.save(
+            AddressBook.scopedDir(files, "MAINNET", "wallet-a"),
+            listOf(AddressBookLabel("SaddrA", "Alice")),
+            plaintextOk = true
+        )
+        val backup = File(temporaryFolder.root, "scoped.stohnbackup")
+        newManager(cacheDir(), files, FakeRuntime(temporaryFolder.root))
+            .packageMigrationSnapshot(snapshot(), backup, password.toCharArray(), "wallet-a", 1L)
+
+        val destination = File(temporaryFolder.root, "restored-wallet-b")
+        val result = runBlocking {
+            newManager(cacheDir(), files, FakeRuntime(temporaryFolder.root))
+                .restoreCoreBackup(backup, password.toCharArray(), destination)
+        }
+
+        assertTrue(result.labelsRestored)
+        assertEquals(
+            listOf(AddressBookLabel("SaddrA", "Alice")),
+            AddressBook.load(AddressBook.scopedDir(files, "MAINNET", destination.name), addressBookKey).labels
+        )
+        assertEquals(
+            "wallet-a's own book stays unchanged",
+            listOf(AddressBookLabel("SaddrA", "Alice")),
+            AddressBook.load(AddressBook.scopedDir(files, "MAINNET", "wallet-a"), addressBookKey).labels
+        )
     }
 
     @Test
@@ -470,8 +516,13 @@ class WalletBackupManagerTest {
         val destination = File(temporaryFolder.root, "restored-nokey.dat")
 
         val result = runBlocking {
-            WalletBackupManager(cacheDir(), filesDir, FakeRuntime(temporaryFolder.root)) { null }
-                .restoreCoreBackup(backup, password.toCharArray(), destination)
+            WalletBackupManager(
+                cacheDir(),
+                filesDir,
+                FakeRuntime(temporaryFolder.root),
+                addressBookDir = scopedAddressBookDir(filesDir),
+                addressBookKey = { null }
+            ).restoreCoreBackup(backup, password.toCharArray(), destination)
         }
 
         assertEquals("the wallet import must count as done", destination, result.import.destination)
@@ -479,7 +530,7 @@ class WalletBackupManagerTest {
         assertFalse("labels that could not be written must be reported", result.labelsRestored)
         assertFalse(
             "a book must never be written in plaintext when the key is unavailable",
-            File(File(filesDir, "addressbook"), "labels.json").exists()
+            File(AddressBook.scopedDir(filesDir, "MAINNET", destination.name), "labels.json").exists()
         )
     }
 
@@ -496,9 +547,13 @@ class WalletBackupManagerTest {
         val destination = File(temporaryFolder.root, "restored-keythrows.dat")
 
         val result = runBlocking {
-            WalletBackupManager(cacheDir(), filesDir, FakeRuntime(temporaryFolder.root)) {
-                throw IllegalStateException("Keystore unavailable")
-            }.restoreCoreBackup(backup, password.toCharArray(), destination)
+            WalletBackupManager(
+                cacheDir(),
+                filesDir,
+                FakeRuntime(temporaryFolder.root),
+                addressBookDir = scopedAddressBookDir(filesDir),
+                addressBookKey = { throw IllegalStateException("Keystore unavailable") }
+            ).restoreCoreBackup(backup, password.toCharArray(), destination)
         }
 
         assertEquals("the wallet import must count as done", destination, result.import.destination)
@@ -506,15 +561,17 @@ class WalletBackupManagerTest {
         assertFalse("a thrown key failure must be reported as missing labels", result.labelsRestored)
         assertFalse(
             "a book must never be written in plaintext when the key is unavailable",
-            File(File(filesDir, "addressbook"), "labels.json").exists()
+            File(AddressBook.scopedDir(filesDir, "MAINNET", destination.name), "labels.json").exists()
         )
     }
 
     @Test
     fun `restoreCoreBackup keeps an existing encrypted book when no key is available`() {
         val filesDir = filesDir()
-        AddressBook.save(File(filesDir, "addressbook"), listOf(AddressBookLabel("SaddrKeep", "Keep")), addressBookKey)
-        val book = File(File(filesDir, "addressbook"), "labels.json")
+        val destination = File(temporaryFolder.root, "restored-nokey-keep.dat")
+        val destinationDir = AddressBook.scopedDir(filesDir, "MAINNET", destination.name)
+        AddressBook.save(destinationDir, listOf(AddressBookLabel("SaddrKeep", "Keep")), addressBookKey)
+        val book = File(destinationDir, "labels.json")
         val before = book.readBytes().toList()
 
         val packingFiles = filesDir()
@@ -525,13 +582,18 @@ class WalletBackupManagerTest {
             .packageMigrationSnapshot(snapshot(), backup, password.toCharArray(), "stohn-wallet", 1L)
 
         val result = runBlocking {
-            WalletBackupManager(cacheDir(), filesDir, FakeRuntime(temporaryFolder.root)) { null }
-                .restoreCoreBackup(backup, password.toCharArray(), File(temporaryFolder.root, "restored-nokey-keep.dat"))
+            WalletBackupManager(
+                cacheDir(),
+                filesDir,
+                FakeRuntime(temporaryFolder.root),
+                addressBookDir = scopedAddressBookDir(filesDir),
+                addressBookKey = { null }
+            ).restoreCoreBackup(backup, password.toCharArray(), destination)
         }
 
         assertFalse(result.labelsRestored)
         assertEquals("the readable book must survive a failed label write", before, book.readBytes().toList())
-        assertEquals(listOf(AddressBookLabel("SaddrKeep", "Keep")), loadLabels(filesDir))
+        assertEquals(listOf(AddressBookLabel("SaddrKeep", "Keep")), loadLabels(filesDir, destination.name))
     }
 
     @Test
@@ -656,15 +718,21 @@ class WalletBackupManagerTest {
     fun `a backup refuses to run when an existing encrypted address book cannot be read`() {
         val files = filesDir()
         val cache = cacheDir()
-        AddressBook.save(File(files, "addressbook"), listOf(AddressBookLabel("SaddrKeep", "Keep")), addressBookKey)
+        AddressBook.save(
+            AddressBook.scopedDir(files, "MAINNET", "stohn-wallet"),
+            listOf(AddressBookLabel("SaddrKeep", "Keep")),
+            addressBookKey
+        )
         val destination = File(temporaryFolder.root, "no-labels.stohnbackup")
         val manager = WalletBackupManager(
             cache,
             files,
             FakeRuntime(temporaryFolder.root),
-            { emptyList() },
-            { _, _ -> true }
-        ) { null }
+            receiveAddresses = { emptyList() },
+            restoreReceiveAddresses = { _, _ -> true },
+            addressBookDir = scopedAddressBookDir(files),
+            addressBookKey = { null }
+        )
 
         expectFailure("Address-book labels could not be read") {
             manager.packageMigrationSnapshot(snapshot(), destination, password.toCharArray(), "stohn-wallet", 1L)

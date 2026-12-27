@@ -173,7 +173,13 @@ class BackupHeapFootprintTest {
         val backup = File(root, "wallet.stohnbackup")
         val restored = File(root, "restored-wallet.dat")
         val key: SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-        val manager = WalletBackupManager(cache, files, FakeRuntime(runtimeRoot), addressBookKey = { key })
+        val manager = WalletBackupManager(
+            cache,
+            files,
+            FakeRuntime(runtimeRoot),
+            addressBookDir = { walletName -> AddressBook.scopedDir(files, "MAINNET", walletName) },
+            addressBookKey = { key }
+        )
         val export = measure("export") {
             manager.packageMigrationSnapshot(
                 snapshot,

@@ -289,15 +289,74 @@ class PaymentNotifierTest {
     fun observeStoresBaselineThenMarksNewPaymentsSeen() {
         val old = tx("old", "receive", 250L)
         val fresh = tx("fresh", "receive", 500L, time = 200L)
+        val scope = "MAINNET:stohn-wallet"
 
-        PaymentNotifier.observe(context, listOf(old), "MAINNET:stohn-wallet")
+        PaymentNotifier.observe(context, listOf(old), scope)
         val prefs = context.getSharedPreferences(PaymentNotifier.PREFS, Context.MODE_PRIVATE)
-        assertTrue(prefs.getBoolean("baseline_MAINNET:stohn-wallet", false))
-        assertFalse(prefs.getStringSet(PaymentNotifier.KEY_SEEN, emptySet()).orEmpty().contains("fresh"))
+        assertTrue(prefs.getBoolean("baseline_$scope", false))
+        assertFalse(prefs.getStringSet(PaymentNotifier.seenKey(scope), emptySet()).orEmpty().contains("fresh"))
 
-        PaymentNotifier.observe(context, listOf(fresh, old), "MAINNET:stohn-wallet")
-        val seen = prefs.getStringSet(PaymentNotifier.KEY_SEEN, emptySet()).orEmpty()
+        PaymentNotifier.observe(context, listOf(fresh, old), scope)
+        val seen = prefs.getStringSet(PaymentNotifier.seenKey(scope), emptySet()).orEmpty()
         assertTrue(seen.contains("old"))
         assertTrue(seen.contains("fresh"))
+    }
+
+    @Test
+    fun eachWalletKeepsItsOwnSeenSet() {
+        val walletA = "MAINNET:stohn-wallet"
+        val walletB = "MAINNET:savings"
+        val oldA = tx("a-old", "receive", 250L)
+        val oldB = tx("b-old", "receive", 500L)
+
+        PaymentNotifier.observe(context, listOf(oldA), walletA)
+        PaymentNotifier.observe(context, listOf(oldB), walletB)
+        val prefs = context.getSharedPreferences(PaymentNotifier.PREFS, Context.MODE_PRIVATE)
+
+        assertEquals(setOf("a-old"), prefs.getStringSet(PaymentNotifier.seenKey(walletA), emptySet()))
+        assertEquals(setOf("b-old"), prefs.getStringSet(PaymentNotifier.seenKey(walletB), emptySet()))
+        assertFalse(prefs.getStringSet(PaymentNotifier.seenKey(walletA), emptySet()).orEmpty().contains("b-old"))
+    }
+
+    @Test
+    fun claimedLegacyHistoryIsNotClearedByALaterWalletSync() {
+        val prefs = context.getSharedPreferences(PaymentNotifier.PREFS, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putStringSet(PaymentNotifier.KEY_SEEN, setOf("old"))
+            .putStringSet(PaymentNotifier.KEY_CONFIRMED, setOf("old"))
+            .commit()
+        val walletA = "MAINNET:stohn-wallet"
+        val walletB = "MAINNET:savings"
+
+        PaymentNotifier.observe(context, listOf(tx("old", "receive", 250L, confirmations = 1)), walletA)
+
+        assertEquals(setOf("old"), prefs.getStringSet(PaymentNotifier.seenKey(walletA), emptySet()))
+        assertEquals(setOf("old"), prefs.getStringSet(PaymentNotifier.confirmedKey(walletA), emptySet()))
+        assertFalse("the old shared seen set must be moved", prefs.contains(PaymentNotifier.KEY_SEEN))
+        assertFalse("the old shared confirmed set must be moved", prefs.contains(PaymentNotifier.KEY_CONFIRMED))
+        assertEquals(walletA, prefs.getString(PaymentNotifier.KEY_LEGACY_OWNER, null))
+
+        PaymentNotifier.observe(context, emptyList(), walletB)
+
+        assertEquals(
+            "a later wallet sync must keep the claimed history",
+            setOf("old"),
+            prefs.getStringSet(PaymentNotifier.seenKey(walletA), emptySet())
+        )
+        assertEquals(
+            "a later wallet sync must keep the claimed confirmed history",
+            setOf("old"),
+            prefs.getStringSet(PaymentNotifier.confirmedKey(walletA), emptySet())
+        )
+        assertTrue(prefs.getStringSet(PaymentNotifier.seenKey(walletB), emptySet()).orEmpty().isEmpty())
+        assertEquals(walletA, prefs.getString(PaymentNotifier.KEY_LEGACY_OWNER, null))
+    }
+
+    @Test
+    fun notificationTapIntentCarriesTheWalletScope() {
+        val intent = PaymentNotifier.openIntent(context, "tx-123", "MAINNET:savings")
+
+        assertEquals("tx-123", intent.getStringExtra(PaymentNotifier.EXTRA_OPEN_TXID))
+        assertEquals("MAINNET:savings", intent.getStringExtra(PaymentNotifier.EXTRA_OPEN_SCOPE))
     }
 }

@@ -1035,6 +1035,71 @@ class NodeControllerNetworkTest {
         assertNull(node.skippedPeer())
     }
 
+    /** Preferences whose commit fails only when it writes the legacy backup-reminder owner. */
+    private class FailOnBackupOwnerPrefs(
+        private val delegate: android.content.SharedPreferences
+    ) : android.content.SharedPreferences {
+        override fun getAll(): MutableMap<String, *> = delegate.all
+        override fun getString(key: String?, defValue: String?): String? = delegate.getString(key, defValue)
+        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
+            delegate.getStringSet(key, defValues)
+        override fun getInt(key: String?, defValue: Int): Int = delegate.getInt(key, defValue)
+        override fun getLong(key: String?, defValue: Long): Long = delegate.getLong(key, defValue)
+        override fun getFloat(key: String?, defValue: Float): Float = delegate.getFloat(key, defValue)
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean = delegate.getBoolean(key, defValue)
+        override fun contains(key: String?): Boolean = delegate.contains(key)
+        override fun edit(): android.content.SharedPreferences.Editor = FailOnOwnerEditor(delegate.edit())
+        override fun registerOnSharedPreferenceChangeListener(
+            listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?
+        ) = Unit
+        override fun unregisterOnSharedPreferenceChangeListener(
+            listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?
+        ) = Unit
+
+        private class FailOnOwnerEditor(
+            private val real: android.content.SharedPreferences.Editor
+        ) : android.content.SharedPreferences.Editor {
+            private var fail = false
+            override fun putString(key: String?, value: String?): android.content.SharedPreferences.Editor {
+                if (key == "backup_reminder_owner") fail = true
+                real.putString(key, value)
+                return this
+            }
+            override fun putStringSet(key: String?, values: MutableSet<String>?): android.content.SharedPreferences.Editor {
+                real.putStringSet(key, values)
+                return this
+            }
+            override fun putInt(key: String?, value: Int): android.content.SharedPreferences.Editor {
+                real.putInt(key, value)
+                return this
+            }
+            override fun putLong(key: String?, value: Long): android.content.SharedPreferences.Editor {
+                real.putLong(key, value)
+                return this
+            }
+            override fun putFloat(key: String?, value: Float): android.content.SharedPreferences.Editor {
+                real.putFloat(key, value)
+                return this
+            }
+            override fun putBoolean(key: String?, value: Boolean): android.content.SharedPreferences.Editor {
+                real.putBoolean(key, value)
+                return this
+            }
+            override fun remove(key: String?): android.content.SharedPreferences.Editor {
+                real.remove(key)
+                return this
+            }
+            override fun clear(): android.content.SharedPreferences.Editor {
+                real.clear()
+                return this
+            }
+            override fun commit(): Boolean = if (fail) false else real.commit()
+            override fun apply() {
+                if (!fail) real.apply()
+            }
+        }
+    }
+
     private class WalletBackend(
         loaded: List<String>,
         onDisk: List<String>,
@@ -1144,6 +1209,97 @@ class NodeControllerNetworkTest {
             kotlinx.coroutines.runBlocking { node.switchWallet("savings") }
             assertTrue("an already loaded wallet needs no loadwallet", backend.loadCalls.isEmpty())
             assertEquals("savings", activeWalletField().get(node))
+        }
+    }
+
+    @Test
+    fun switchWalletRefusesANameThatIsNeitherLoadedNorOnDisk() {
+        val backend = WalletBackend(loaded = listOf("stohn-wallet"), onDisk = listOf("stohn-wallet"))
+        withWalletBackend(backend, active = "stohn-wallet") { node ->
+            val failure = runCatching { kotlinx.coroutines.runBlocking { node.switchWallet("missing") } }
+            assertTrue("a wallet that does not exist must be refused", failure.isFailure)
+            assertTrue("Core must not be asked to load a wallet that is not listed", backend.loadCalls.isEmpty())
+            assertEquals("stohn-wallet", activeWalletField().get(node))
+        }
+    }
+
+    @Test
+    fun backupReminderIsReadPerActiveWallet() {
+        val node = node()
+        prefs(node).edit()
+            .putLong("last_backup_at_MAINNET:stohn-wallet", 111L)
+            .putInt("sends_since_backup_MAINNET:stohn-wallet", 2)
+            .putLong("last_backup_at_MAINNET:savings", 222L)
+            .putInt("sends_since_backup_MAINNET:savings", 5)
+            .commit()
+        val backend = WalletBackend(loaded = listOf("stohn-wallet"), onDisk = listOf("stohn-wallet", "savings"))
+        try {
+            withWalletBackend(backend, active = "stohn-wallet") { controller ->
+                kotlinx.coroutines.runBlocking { controller.switchWallet("savings") }
+                assertEquals(222L, controller.backupReminder.value.lastBackupAt)
+                assertEquals(5, controller.backupReminder.value.sendsSinceBackup)
+                kotlinx.coroutines.runBlocking { controller.switchWallet("stohn-wallet") }
+                assertEquals(111L, controller.backupReminder.value.lastBackupAt)
+                assertEquals(2, controller.backupReminder.value.sendsSinceBackup)
+            }
+        } finally {
+            prefs(node).edit()
+                .remove("last_backup_at_MAINNET:stohn-wallet")
+                .remove("sends_since_backup_MAINNET:stohn-wallet")
+                .remove("last_backup_at_MAINNET:savings")
+                .remove("sends_since_backup_MAINNET:savings")
+                .commit()
+        }
+    }
+
+    @Test
+    fun legacyBackupReminderWriteFailureDoesNotLetAnotherWalletClaimTheOldCounters() {
+        val node = node()
+        val prefsField = NodeController::class.java.getDeclaredField("prefs").apply { isAccessible = true }
+        val realPrefs = prefsField.get(node) as android.content.SharedPreferences
+        realPrefs.edit()
+            .putLong("last_backup_at", 500L)
+            .putInt("sends_since_backup", 4)
+            .remove("backup_reminder_owner")
+            .remove("last_backup_at_MAINNET:stohn-wallet")
+            .remove("sends_since_backup_MAINNET:stohn-wallet")
+            .remove("last_backup_at_MAINNET:savings")
+            .remove("sends_since_backup_MAINNET:savings")
+            .commit()
+        val backend = WalletBackend(
+            loaded = listOf("savings"),
+            onDisk = listOf("savings", "stohn-wallet")
+        )
+        try {
+            withWalletBackend(backend, active = "savings") { controller ->
+                // Only the owner write fails, so switching wallets still works.
+                prefsField.set(controller, FailOnBackupOwnerPrefs(realPrefs))
+                kotlinx.coroutines.runBlocking { controller.switchWallet("stohn-wallet") }
+                assertEquals(500L, controller.backupReminder.value.lastBackupAt)
+                assertEquals(4, controller.backupReminder.value.sendsSinceBackup)
+                assertNull("the failed claim must not save an owner", realPrefs.getString("backup_reminder_owner", null))
+
+                kotlinx.coroutines.runBlocking { controller.switchWallet("savings") }
+                assertEquals("another wallet must not claim the old time", 0L, controller.backupReminder.value.lastBackupAt)
+                assertEquals("another wallet must not claim the old count", 0, controller.backupReminder.value.sendsSinceBackup)
+                assertNull(realPrefs.getString("backup_reminder_owner", null))
+
+                kotlinx.coroutines.runBlocking { controller.switchWallet("stohn-wallet") }
+                assertEquals("the first wallet still owns the old time", 500L, controller.backupReminder.value.lastBackupAt)
+                assertEquals("the first wallet still owns the old count", 4, controller.backupReminder.value.sendsSinceBackup)
+                prefsField.set(controller, realPrefs)
+            }
+        } finally {
+            prefsField.set(node, realPrefs)
+            realPrefs.edit()
+                .remove("last_backup_at")
+                .remove("sends_since_backup")
+                .remove("backup_reminder_owner")
+                .remove("last_backup_at_MAINNET:stohn-wallet")
+                .remove("sends_since_backup_MAINNET:stohn-wallet")
+                .remove("last_backup_at_MAINNET:savings")
+                .remove("sends_since_backup_MAINNET:savings")
+                .commit()
         }
     }
 

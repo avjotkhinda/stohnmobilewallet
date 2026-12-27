@@ -111,7 +111,8 @@ fun TransactionDetailPage(
     bumpGateway: FeeBumpGateway? = null,
     walletInfo: WalletRpc.WalletInfoSnapshot? = null,
     feeBumpNotice: FeeBumpNotice? = null,
-    onBumped: (WalletRpc.FeeBumpQuote, String) -> Unit = { _, _ -> }
+    onBumped: (WalletRpc.FeeBumpQuote, String) -> Unit = { _, _ -> },
+    addressBookDir: java.io.File? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -162,10 +163,11 @@ fun TransactionDetailPage(
             java.text.SimpleDateFormat("dd MMM yyyy, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(tx.time * 1000))
         }.getOrDefault("Unknown")
     }
-    // Labels live in the app's address book, outside the wallet, so look them up by address.
-    val savedLabel = remember(tx.address) {
+    // Labels live in this wallet's address book, outside the wallet database, so look them up by address.
+    val bookDir = addressBookDir ?: File(context.filesDir, org.stohncoin.wallet.ui.ADDRESS_BOOK_DIR)
+    val savedLabel = remember(tx.address, bookDir) {
         val state = runCatching {
-            AddressBook.loadState(File(context.filesDir, "addressbook"), org.stohncoin.wallet.security.AddressBookKey.get())
+            AddressBook.loadState(bookDir, org.stohncoin.wallet.security.AddressBookKey.get())
         }.getOrNull()
         (state as? AddressBookLoadState.Loaded)?.book?.labelFor(tx.address)
     }

@@ -31,6 +31,7 @@ import org.stohncoin.wallet.runtime.RuntimePins
 import org.stohncoin.wallet.runtime.SignedRuntimeManifest
 import org.stohncoin.wallet.runtime.StaleCore
 import org.stohncoin.wallet.runtime.TestnetPeer
+import org.stohncoin.wallet.wallet.AddressBook
 import org.stohncoin.wallet.wallet.BackupManifest
 import org.stohncoin.wallet.wallet.CoreWalletMigration
 import org.stohncoin.wallet.wallet.WalletBackupManager
@@ -61,8 +62,6 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     private val dataDir = RuntimeBackend.dataDirectory(appContext)
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
-    private val _backupReminder = MutableStateFlow(readBackupReminder())
-    val backupReminder: StateFlow<BackupReminder.State> = _backupReminder
 
     // Set when Core does not confirm that the wallet is locked after a secret was used. The UI
     // shows it once and clears it; the wallet stays protected by Core's unlock timeout either way.
@@ -82,6 +81,13 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     private val _activeWallet = MutableStateFlow(activeWalletName)
     /** The wallet name the active wallet uses, or null before a wallet is chosen. */
     val activeWallet: StateFlow<String?> = _activeWallet
+    private val _activeNetwork = MutableStateFlow(activeNetwork)
+    /** The network the active wallet belongs to. */
+    val networkState: StateFlow<RuntimeBackend.Network> = _activeNetwork
+    private val backupReminderLock = Any()
+    @Volatile private var legacyBackupClaim: LegacyBackupClaim? = null
+    private val _backupReminder = MutableStateFlow(readBackupReminder())
+    val backupReminder: StateFlow<BackupReminder.State> = _backupReminder
     // Pending sends are kept per network and wallet. Kept as a field so tests can inspect and
     // clear the store for the active wallet; operations that span a suspension use a snapshot.
     private val pendingSendStore = PendingSendStore(prefs, key = { pendingSendKey(activeNetwork, activeWalletName) })
@@ -114,6 +120,13 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
 
     /** The manifest peers one Core run was launched with, and the network that run belongs to. */
     private data class ManifestPeers(val network: Network, val peers: List<String>)
+
+    /** A failed legacy counter claim kept in memory so another wallet cannot claim it later. */
+    private data class LegacyBackupClaim(
+        val scope: String,
+        val lastBackupAt: Long,
+        val sendsSinceBackup: Int
+    )
 
     /** Core exited because another Core still holds the data directory lock. */
     private class DataDirectoryLocked(message: String) : IllegalStateException(message)
@@ -418,9 +431,13 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         names.firstOrNull { it == DEFAULT_WALLET_NAME } ?: names.firstOrNull { it.isNotBlank() }
 
     private fun setActiveWalletName(name: String) {
+        requirePrefsCommit(
+            prefs.edit().putString(walletNameKey(activeNetwork), name).commit(),
+            "Saving the active wallet"
+        )
         activeWalletName = name
         _activeWallet.value = name
-        prefs.edit { putString(walletNameKey(activeNetwork), name) }
+        refreshBackupReminder()
     }
 
     private suspend fun poll(b: RuntimeBackend, runStartedAtMillis: Long) {
@@ -493,14 +510,19 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
 
     /** Scans the active wallet for newly received or sent payments while the node runs. */
     internal suspend fun checkNewPayments(b: RuntimeBackend) {
+        val network = activeNetwork
         val wallet = activeWalletName ?: return
         guardStorage("Checking for new payments") {
             val txs = WalletRpc(b, wallet).transactions(50)
             guardStorage("Saving payment notification state") {
-                PaymentNotifier.observe(appContext, txs, "${activeNetwork.name}:$wallet")
+                PaymentNotifier.observe(appContext, txs, notificationScope(network, wallet))
             }
         }
     }
+
+    /** Notification scope: one network and one wallet, so notification state never mixes. */
+    private fun notificationScope(network: Network, walletName: String?): String =
+        "${network.name}:${walletName?.trim().orEmpty().ifEmpty { "default" }}"
 
     /**
      * The one saved peer the automatic zero-peer probe tests.
@@ -799,10 +821,11 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
      */
     override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String =
         sendMutex.withLock {
-            // Keep the wallet and its pending records together for the whole send, so a wallet
+            // Keep the network, wallet and pending records together for the whole send, so a
             // switch cannot make one wallet's record gate or settle another wallet.
+            val network = activeNetwork
             val walletName = activeWalletName
-            val store = pendingStore(activeNetwork, walletName)
+            val store = pendingStore(network, walletName)
             // A damaged record may describe a payment whose outcome is unknown, so nothing may be
             // sent while it cannot be read. Checked before the unresolved list, which cannot see it.
             if (store.isCorrupt()) throw PendingSendStateCorruptException()
@@ -851,7 +874,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                         // A spend is when a stale backup starts losing real money, so count it. The
                         // payment has already gone out, so a bookkeeping failure must never turn
                         // this success into an error the screen calls a failed send.
-                        runCatching { recordSend() }
+                        runCatching { recordSend(network, walletName) }
                             .onFailure { failure ->
                                 Log.w("NodeController", "send bookkeeping failed after payment", failure)
                                 logDiagnostic("send", "send bookkeeping failed after payment", failure)
@@ -869,7 +892,13 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                         .onFailure { Log.w("NodeController", "pending send removal failed after success", it) }
                 }
                 runCatching {
-                    PaymentNotifier.notifySent(appContext, txid, estimate.recipientSatoshis, estimate.address)
+                    PaymentNotifier.notifySent(
+                        appContext,
+                        txid,
+                        estimate.recipientSatoshis,
+                        estimate.address,
+                        notificationScope(network, walletName)
+                    )
                 }.onFailure { failure ->
                     Log.w("NodeController", "sent notification failed", failure)
                     logDiagnostic("send", "sent notification failed", failure)
@@ -885,7 +914,8 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                                 appContext,
                                 settled.txid,
                                 estimate.recipientSatoshis,
-                                estimate.address
+                                estimate.address,
+                                notificationScope(network, walletName)
                             )
                         }.onFailure { failure ->
                             Log.w("NodeController", "already-known notification failed", failure)
@@ -932,8 +962,9 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
      * payment failed. The user can resolve a record by hand after checking Transactions.
      */
     override suspend fun pendingSends(): List<PendingSend> {
+        val network = activeNetwork
         val walletName = activeWalletName
-        return pendingSendsFor(pendingStore(activeNetwork, walletName), walletName)
+        return pendingSendsFor(pendingStore(network, walletName), walletName)
     }
 
     /** Pending sends for one wallet, after dropping the ones that wallet reports. */
@@ -1025,8 +1056,9 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
      * raw text is kept under its own key by the store, so nothing is silently thrown away.
      */
     override suspend fun discardCorruptPendingSends(): Boolean = sendMutex.withLock {
+        val network = activeNetwork
         val walletName = activeWalletName
-        val store = pendingStore(activeNetwork, walletName)
+        val store = pendingStore(network, walletName)
         if (!store.isCorrupt()) return@withLock false
         // Ask the wallet once more before clearing. Any successful wallet answer counts; the
         // exact list is not readable while the record is damaged, so only reachability is checked.
@@ -1152,18 +1184,20 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     suspend fun inspectWalletDat(source: File): WalletInfo = CoreWalletMigration(node()).inspect(source)
 
     suspend fun importWalletDat(source: File, destination: File): ImportResult =
-    walletMutex.withLock {
-        val result = guardStorage("Importing the wallet") {
-            val imported = CoreWalletMigration(node()).import(source, destination)
-            node().rpcCall(
-                "loadwallet",
-                org.json.JSONArray().put(destination.name),
-                readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
-            )
-            imported
+    sendMutex.withLock {
+        walletMutex.withLock {
+            val result = guardStorage("Importing the wallet") {
+                val imported = CoreWalletMigration(node()).import(source, destination)
+                node().rpcCall(
+                    "loadwallet",
+                    org.json.JSONArray().put(destination.name),
+                    readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
+                )
+                imported
+            }
+            setActiveWalletName(destination.name)
+            result
         }
-        setActiveWalletName(destination.name)
-        result
     }
 
     /** Lists the wallets on the active network, active first, then by name. */
@@ -1190,40 +1224,49 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     suspend fun switchWallet(name: String) = withContext(Dispatchers.IO) {
         val walletName = name.trim()
         require(walletName.isNotEmpty()) { "Wallet name is required" }
-        walletMutex.withLock {
-            val b = backend ?: error("Start the node before switching wallets")
-            val loaded = guardStorage("Listing wallets") { loadedWalletNames(b) }
-            if (walletName == activeWalletName && walletName in loaded) return@withLock
-            if (walletName !in loaded) {
-                guardStorage("Opening wallet '$walletName'") {
-                    b.rpcCall(
-                        "loadwallet",
-                        org.json.JSONArray().put(walletName),
-                        readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
-                    )
+        // Hold the send lock too, so the active wallet cannot change while a send is in flight.
+        sendMutex.withLock {
+            walletMutex.withLock {
+                val b = backend ?: error("Start the node before switching wallets")
+                val loaded = guardStorage("Listing wallets") { loadedWalletNames(b) }
+                if (walletName == activeWalletName && walletName in loaded) return@withLock
+                if (walletName !in loaded) {
+                    val onDisk = guardStorage("Listing wallets") { walletNamesOnDisk(b) }
+                    check(walletName in onDisk) {
+                        "Wallet '$walletName' was not found on this network"
+                    }
+                    guardStorage("Opening wallet '$walletName'") {
+                        b.rpcCall(
+                            "loadwallet",
+                            org.json.JSONArray().put(walletName),
+                            readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
+                        )
+                    }
                 }
+                setActiveWalletName(walletName)
             }
-            setActiveWalletName(walletName)
         }
     }
 
     /** Creates a new wallet on the active network and makes it the active wallet. */
     suspend fun createWallet(name: String) = withContext(Dispatchers.IO) {
         val walletName = validateWalletName(name)
-        walletMutex.withLock {
-            val b = backend ?: error("Start the node before creating a wallet")
-            val existing = guardStorage("Listing wallets") {
-                loadedWalletNames(b) + walletNamesOnDisk(b)
+        sendMutex.withLock {
+            walletMutex.withLock {
+                val b = backend ?: error("Start the node before creating a wallet")
+                val existing = guardStorage("Listing wallets") {
+                    loadedWalletNames(b) + walletNamesOnDisk(b)
+                }
+                check(walletName !in existing) { "A wallet named '$walletName' already exists" }
+                guardStorage("Creating wallet '$walletName'") {
+                    b.rpcCall(
+                        "createwallet",
+                        org.json.JSONArray().put(walletName),
+                        readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
+                    )
+                }
+                setActiveWalletName(walletName)
             }
-            check(walletName !in existing) { "A wallet named '$walletName' already exists" }
-            guardStorage("Creating wallet '$walletName'") {
-                b.rpcCall(
-                    "createwallet",
-                    org.json.JSONArray().put(walletName),
-                    readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
-                )
-            }
-            setActiveWalletName(walletName)
         }
     }
 
@@ -1234,19 +1277,21 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     suspend fun unloadWallet(name: String) = withContext(Dispatchers.IO) {
         val walletName = name.trim()
         require(walletName.isNotEmpty()) { "Wallet name is required" }
-        walletMutex.withLock {
-            val b = backend ?: error("Start the node before unloading a wallet")
-            check(walletName != activeWalletName) {
-                "Switch to another wallet before unloading '$walletName'"
-            }
-            val loaded = guardStorage("Listing wallets") { loadedWalletNames(b) }
-            check(walletName in loaded) { "Wallet '$walletName' is not loaded" }
-            guardStorage("Unloading wallet '$walletName'") {
-                b.rpcCall(
-                    "unloadwallet",
-                    org.json.JSONArray().put(walletName),
-                    readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
-                )
+        sendMutex.withLock {
+            walletMutex.withLock {
+                val b = backend ?: error("Start the node before unloading a wallet")
+                check(walletName != activeWalletName) {
+                    "Switch to another wallet before unloading '$walletName'"
+                }
+                val loaded = guardStorage("Listing wallets") { loadedWalletNames(b) }
+                check(walletName in loaded) { "Wallet '$walletName' is not loaded" }
+                guardStorage("Unloading wallet '$walletName'") {
+                    b.rpcCall(
+                        "unloadwallet",
+                        org.json.JSONArray().put(walletName),
+                        readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
+                    )
+                }
             }
         }
     }
@@ -1280,22 +1325,32 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
 
     suspend fun createWalletBackup(destination: File, password: CharArray): WalletBackupManager.BackupResult =
         walletMutex.withLock {
-            val name = activeWalletName ?: DEFAULT_WALLET_NAME
+            val network = activeNetwork
+            val activeName = activeWalletName
+            val name = activeName ?: DEFAULT_WALLET_NAME
             val addresses = ReceiveAddressBook(
                 prefs,
-                ReceiveAddressBook.key(activeNetwork.name, name)
+                ReceiveAddressBook.key(network.name, name)
             ).all()
             val result = WalletBackupManager(
                 appContext,
                 node(),
-                receiveAddresses = { addresses }
+                receiveAddresses = { addresses },
+                addressBookDir = { walletName ->
+                    AddressBook.scopedDir(
+                        appContext.filesDir,
+                        network.name,
+                        walletName,
+                        claimLegacy = walletName == activeName
+                    )
+                }
             ).createCoreBackup(
                 destination,
                 password,
                 name,
-                walletCreationHeight(name)
+                walletCreationHeight(name, network)
             )
-            recordBackupCreated()
+            recordBackupCreated(network, name)
             result
         }
 
@@ -1306,23 +1361,37 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
      * and is never undone, so it must not be described as a failed restore.
      */
     suspend fun restoreWalletBackup(input: File, password: CharArray, destination: File): WalletBackupManager.RestoreResult =
-        walletMutex.withLock {
-            val restored = WalletBackupManager(
-                appContext,
-                node(),
-                restoreReceiveAddresses = { walletName, records ->
-                    restoreReceiveAddressRecords(walletName, records)
+        sendMutex.withLock {
+            walletMutex.withLock {
+                val network = activeNetwork
+                val restored = WalletBackupManager(
+                    appContext,
+                    node(),
+                    restoreReceiveAddresses = { walletName, records ->
+                        restoreReceiveAddressRecords(network, walletName, records)
+                    },
+                    addressBookDir = { walletName ->
+                        AddressBook.scopedDir(
+                            appContext.filesDir,
+                            network.name,
+                            walletName,
+                            claimLegacy = false
+                        )
+                    }
+                ).restoreCoreBackup(input, password, destination)
+                val walletName = destination.name
+                // The wallet file is in place from here on, so a failed load is not a failed
+                // restore: it is a finished restore whose wallet Core has not opened yet.
+                // Throwing here would also make every retry refuse, because the destination
+                // already exists.
+                val walletLoaded = loadRestoredWallet(walletName)
+                // The creation height belongs to the wallet, not to this restore: carry it
+                // forward so the next backup still says when the wallet began.
+                restored.manifest.creationHeight?.let {
+                    rememberWalletCreationHeight(walletName, it, network)
                 }
-            ).restoreCoreBackup(input, password, destination)
-            val walletName = destination.name
-            // The wallet file is in place from here on, so a failed load is not a failed restore:
-            // it is a finished restore whose wallet Core has not opened yet. Throwing here would
-            // also make every retry refuse, because the destination already exists.
-            val walletLoaded = loadRestoredWallet(walletName)
-            // The creation height belongs to the wallet, not to this restore: carry it forward so
-            // the next backup still says when the wallet began.
-            restored.manifest.creationHeight?.let { rememberWalletCreationHeight(walletName, it) }
-            restored.copy(walletLoaded = walletLoaded)
+                restored.copy(walletLoaded = walletLoaded)
+            }
         }
 
     /**
@@ -1333,16 +1402,31 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
      */
     /** Merges the backup's saved receiving addresses into the restored wallet's own list. */
     private fun restoreReceiveAddressRecords(
+        network: Network,
         walletName: String,
         records: List<ReceiveAddressRecord>
     ): Boolean = runCatching {
         val book = ReceiveAddressBook(
             prefs,
-            ReceiveAddressBook.key(activeNetwork.name, walletName)
+            ReceiveAddressBook.key(network.name, walletName)
         )
         book.prepend(records.map { it.address })
         true
     }.getOrDefault(false)
+
+    /**
+     * Address-book directory for the active wallet. The older shared book is claimed once by
+     * the wallet in use, so old labels stay with that wallet and never appear in another.
+     */
+    fun addressBookDirectory(): File {
+        val wallet = activeWalletName
+        return AddressBook.scopedDir(
+            appContext.filesDir,
+            activeNetwork.name,
+            wallet,
+            claimLegacy = !wallet.isNullOrBlank()
+        )
+    }
 
     internal suspend fun loadRestoredWallet(walletName: String): Boolean {
         val loaded = runCatching {
@@ -1404,45 +1488,173 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
      * The wallet's birthday on this device: remembered the first time this wallet is seen and
      * carried forward by restores, so every backup repeats one value instead of inventing a new one.
      */
-    private suspend fun walletCreationHeight(walletName: String): Long {
-        prefs.getLong(creationHeightKey(walletName), -1L).takeIf { it >= 0L }?.let { return it }
+    private suspend fun walletCreationHeight(walletName: String, network: Network): Long {
+        val key = creationHeightKey(network, walletName)
+        prefs.getLong(key, -1L).takeIf { it >= 0L }?.let { return it }
+        migrateLegacyCreationHeight(network, walletName)
+        prefs.getLong(key, -1L).takeIf { it >= 0L }?.let { return it }
         val height = currentChainHeight()
             ?: error("The node did not report a chain height, so this wallet's creation height is unknown")
-        rememberWalletCreationHeight(walletName, height)
+        rememberWalletCreationHeight(walletName, height, network)
         return height
     }
 
-    /** Keeps the earliest height known for a wallet: a birthday only moves earlier, never later. */
-    private fun rememberWalletCreationHeight(walletName: String, height: Long) {
+    /** Keeps the earliest height known for a wallet on its network: a birthday only moves earlier. */
+    private fun rememberWalletCreationHeight(walletName: String, height: Long, network: Network) {
         if (height < 0L) return
-        val key = creationHeightKey(walletName)
+        val key = creationHeightKey(network, walletName)
         val current = prefs.getLong(key, -1L)
         if (current >= 0L && current <= height) return
-        prefs.edit { putLong(key, height) }
+        prefs.edit().putLong(key, height).commit()
     }
 
-    private fun creationHeightKey(walletName: String) = KEY_CREATED_HEIGHT + walletName
+    /** Moves the old network-agnostic birthday to the first network that reads it. */
+    private fun migrateLegacyCreationHeight(network: Network, walletName: String) {
+        val key = creationHeightKey(network, walletName)
+        val legacyKey = LEGACY_KEY_CREATED_HEIGHT + walletName
+        if (prefs.contains(key) || !prefs.contains(legacyKey)) return
+        val legacy = prefs.getLong(legacyKey, -1L)
+        if (legacy < 0L) return
+        prefs.edit().putLong(key, legacy).remove(legacyKey).commit()
+    }
 
-    private fun readBackupReminder(): BackupReminder.State = BackupReminder.State(
-        lastBackupAt = prefs.getLong(KEY_LAST_BACKUP_AT, 0L),
-        sendsSinceBackup = prefs.getInt(KEY_SENDS_SINCE_BACKUP, 0)
-    )
+    private fun creationHeightKey(network: Network, walletName: String) =
+        "$KEY_CREATED_HEIGHT${network.name}:$walletName"
 
-    private fun recordBackupCreated() {
-        val now = System.currentTimeMillis()
-        prefs.edit {
-            putLong(KEY_LAST_BACKUP_AT, now)
-            putInt(KEY_SENDS_SINCE_BACKUP, 0)
+    private fun backupScope(network: Network, walletName: String?): String? {
+        val wallet = walletName?.trim().orEmpty()
+        if (wallet.isEmpty()) return null
+        return "${network.name}:$wallet"
+    }
+
+    private fun backupLastKey(scope: String) = "${KEY_LAST_BACKUP_AT}_$scope"
+
+    private fun backupSendsKey(scope: String) = "${KEY_SENDS_SINCE_BACKUP}_$scope"
+
+    /**
+     * Copies the old shared reminder values to [scope] and makes that scope the owner.
+     *
+     * The owner is remembered before the commit. If the write fails, this process still treats
+     * [scope] as the owner, so a later wallet cannot claim the same old counters. A later read
+     * retries the owner write while storage may work again. The memory mark is ignored when the
+     * legacy keys change or disappear, so a cleared preference store starts fresh.
+     */
+    private fun claimLegacyBackupReminder(scope: String): Boolean =
+        synchronized(backupReminderLock) {
+            val owner = prefs.getString(KEY_BACKUP_REMINDER_OWNER, null)
+            if (owner != null) {
+                legacyBackupClaim = null
+                return owner == scope
+            }
+            val hasLegacy = prefs.contains(KEY_LAST_BACKUP_AT) || prefs.contains(KEY_SENDS_SINCE_BACKUP)
+            if (!hasLegacy) {
+                legacyBackupClaim = null
+                return true
+            }
+            val legacyLast = prefs.getLong(KEY_LAST_BACKUP_AT, 0L)
+            val legacySends = prefs.getInt(KEY_SENDS_SINCE_BACKUP, 0)
+            val marker = legacyBackupClaim
+            if (marker != null &&
+                marker.lastBackupAt == legacyLast &&
+                marker.sendsSinceBackup == legacySends
+            ) {
+                if (marker.scope != scope) {
+                    // The earlier owner write failed. Try to save it again for the same wallet,
+                    // but never give the counters to the wallet asking now.
+                    persistLegacyBackupClaim(marker.scope, legacyLast, legacySends)
+                    return false
+                }
+            } else {
+                legacyBackupClaim = LegacyBackupClaim(scope, legacyLast, legacySends)
+            }
+            persistLegacyBackupClaim(scope, legacyLast, legacySends)
+            true
         }
-        _backupReminder.value = BackupReminder.State(lastBackupAt = now, sendsSinceBackup = 0)
+
+    private fun persistLegacyBackupClaim(scope: String, legacyLast: Long, legacySends: Int): Boolean {
+        val lastKey = backupLastKey(scope)
+        val sendsKey = backupSendsKey(scope)
+        val editor = prefs.edit()
+        if (!prefs.contains(lastKey)) editor.putLong(lastKey, legacyLast)
+        if (!prefs.contains(sendsKey)) editor.putInt(sendsKey, legacySends)
+        return editor.putString(KEY_BACKUP_REMINDER_OWNER, scope).commit()
     }
 
-    private fun recordSend() {
-        val sends = prefs.getInt(KEY_SENDS_SINCE_BACKUP, 0) + 1
-        if (!prefs.edit().putInt(KEY_SENDS_SINCE_BACKUP, sends).commit()) {
+    private fun readBackupReminder(
+        network: Network = activeNetwork,
+        walletName: String? = activeWalletName
+    ): BackupReminder.State {
+        val scope = backupScope(network, walletName)
+            ?: return BackupReminder.State(
+                lastBackupAt = prefs.getLong(KEY_LAST_BACKUP_AT, 0L),
+                sendsSinceBackup = prefs.getInt(KEY_SENDS_SINCE_BACKUP, 0)
+            )
+        val lastKey = backupLastKey(scope)
+        val sendsKey = backupSendsKey(scope)
+        val ownsLegacy = claimLegacyBackupReminder(scope)
+        val hasLegacy = prefs.contains(KEY_LAST_BACKUP_AT) || prefs.contains(KEY_SENDS_SINCE_BACKUP)
+        val useLegacy = ownsLegacy && hasLegacy
+        return BackupReminder.State(
+            lastBackupAt = if (!prefs.contains(lastKey) && useLegacy) {
+                prefs.getLong(KEY_LAST_BACKUP_AT, 0L)
+            } else {
+                prefs.getLong(lastKey, 0L)
+            },
+            sendsSinceBackup = if (!prefs.contains(sendsKey) && useLegacy) {
+                prefs.getInt(KEY_SENDS_SINCE_BACKUP, 0)
+            } else {
+                prefs.getInt(sendsKey, 0)
+            }
+        )
+    }
+
+    private fun refreshBackupReminder() {
+        _backupReminder.value = readBackupReminder()
+    }
+
+    private fun recordBackupCreated(network: Network, walletName: String?) {
+        val now = System.currentTimeMillis()
+        val scope = backupScope(network, walletName)
+        if (scope == null) {
+            prefs.edit {
+                putLong(KEY_LAST_BACKUP_AT, now)
+                putInt(KEY_SENDS_SINCE_BACKUP, 0)
+            }
+            if (backupScope(activeNetwork, activeWalletName) == null) {
+                _backupReminder.value = BackupReminder.State(lastBackupAt = now, sendsSinceBackup = 0)
+            }
+            return
+        }
+        val lastKey = backupLastKey(scope)
+        val sendsKey = backupSendsKey(scope)
+        claimLegacyBackupReminder(scope)
+        val saved = prefs.edit().putLong(lastKey, now).putInt(sendsKey, 0).commit()
+        if (saved && backupScope(activeNetwork, activeWalletName) == scope) {
+            _backupReminder.value = BackupReminder.State(lastBackupAt = now, sendsSinceBackup = 0)
+        }
+    }
+
+    private fun recordSend(network: Network, walletName: String?) {
+        val scope = backupScope(network, walletName)
+        if (scope == null) {
+            val sends = prefs.getInt(KEY_SENDS_SINCE_BACKUP, 0) + 1
+            if (!prefs.edit().putInt(KEY_SENDS_SINCE_BACKUP, sends).commit()) {
+                throw StorageFailureException("Could not save the send counter; storage may be full. Try again")
+            }
+            if (backupScope(activeNetwork, activeWalletName) == null) {
+                _backupReminder.value = _backupReminder.value.copy(sendsSinceBackup = sends)
+            }
+            return
+        }
+        val sendsKey = backupSendsKey(scope)
+        val current = readBackupReminder(network, walletName)
+        val sends = current.sendsSinceBackup + 1
+        if (!prefs.edit().putInt(sendsKey, sends).commit()) {
             throw StorageFailureException("Could not save the send counter; storage may be full. Try again")
         }
-        _backupReminder.value = _backupReminder.value.copy(sendsSinceBackup = sends)
+        if (backupScope(activeNetwork, activeWalletName) == scope) {
+            _backupReminder.value = current.copy(sendsSinceBackup = sends)
+        }
     }
 
     /** The prune mode the next Core start will use. */
@@ -1581,24 +1793,29 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     suspend fun applyNetwork(network: RuntimeBackend.Network) = withContext(Dispatchers.IO) {
         logDiagnostic("applyNetwork", "request ${network.name}; current ${activeNetwork.name}; state ${_state.value.status}")
         try {
-        if (network == activeNetwork) return@withContext
-        val wasRunning = _state.value.isRunning || _state.value.status == Status.STOPPING
-        // Save before stopping: a failed commit must leave a running node on its old network.
-        requirePrefsCommit(
-            prefs.edit().putString(KEY_NETWORK, network.name).commit(),
-            "Could not save the network"
-        )
-        if (wasRunning) stopCoreInPlace("Switching network…")
-        activeNetwork = network
-        cachedPinnedPeers = null
-        // Each network has its own wallet namespace; do not carry a mainnet wallet name onto testnet.
-        activeWalletName = prefs.getString(walletNameKey(activeNetwork), null)
-        _activeWallet.value = activeWalletName
-        if (wasRunning) {
-            userStopped = false
-            startCoreFromService()
-        }
-        logDiagnostic("applyNetwork", "completed; now ${activeNetwork.name}")
+            // Wait for a send to finish, so a network switch cannot stop Core mid-broadcast.
+            sendMutex.withLock {
+                if (network == activeNetwork) return@withLock
+                val wasRunning = _state.value.isRunning || _state.value.status == Status.STOPPING
+                // Save before stopping: a failed commit must leave a running node on its old network.
+                requirePrefsCommit(
+                    prefs.edit().putString(KEY_NETWORK, network.name).commit(),
+                    "Could not save the network"
+                )
+                if (wasRunning) stopCoreInPlace("Switching network…")
+                activeNetwork = network
+                cachedPinnedPeers = null
+                // Each network has its own wallet namespace; do not carry a mainnet name onto testnet.
+                activeWalletName = prefs.getString(walletNameKey(activeNetwork), null)
+                _activeWallet.value = activeWalletName
+                _activeNetwork.value = activeNetwork
+                refreshBackupReminder()
+                if (wasRunning) {
+                    userStopped = false
+                    startCoreFromService()
+                }
+                logDiagnostic("applyNetwork", "completed; now ${activeNetwork.name}")
+            }
         } catch (t: Throwable) {
             Log.e("NodeController", "applyNetwork failed", t)
             logDiagnostic("applyNetwork", "failed", t)
@@ -1735,7 +1952,9 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
 
         private const val KEY_LAST_BACKUP_AT = "last_backup_at"
         private const val KEY_SENDS_SINCE_BACKUP = "sends_since_backup"
-        private const val KEY_CREATED_HEIGHT = "created_height:"
+        private const val KEY_BACKUP_REMINDER_OWNER = "backup_reminder_owner"
+        private const val KEY_CREATED_HEIGHT = "created_height_"
+        private const val LEGACY_KEY_CREATED_HEIGHT = "created_height:"
         private const val KEY_PRUNE_MODE = "prune_mode"
         private const val KEY_NETWORK = "network"
         private const val KEY_TESTNET_PEER = "testnet_peer"

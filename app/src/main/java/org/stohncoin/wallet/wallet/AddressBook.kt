@@ -2,6 +2,7 @@ package org.stohncoin.wallet.wallet
 
 import java.io.File
 import java.io.FileOutputStream
+import java.net.URLEncoder
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -36,6 +37,64 @@ sealed class AddressBookLoadState {
 data class AddressBook(val labels: List<AddressBookLabel>) {
     companion object {
         private const val FILENAME = "labels.json"
+
+        /** Root directory under filesDir that holds every wallet's address book. */
+        const val DIR_NAME = "addressbook"
+
+        /**
+         * Directory for one wallet on one network, so labels never mix between wallets.
+         *
+         * The wallet name is URL-encoded and prefixed, so a wallet name can never be a path
+         * segment such as `..` or contain a path separator.
+         */
+        fun scopedDir(filesDir: File, network: String, walletName: String?): File {
+            val safeNetwork = network.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val wallet = walletName?.trim().orEmpty().ifEmpty { "default" }
+            val encoded = URLEncoder.encode(wallet, "UTF-8").replace("+", "%20")
+            return File(File(File(filesDir, DIR_NAME), safeNetwork), "wallet-$encoded")
+        }
+
+        /**
+         * Directory for [network] and [walletName]. When [claimLegacy] is true and the old shared
+         * `addressbook/labels.json` still exists, it is moved into this wallet's directory. Only
+         * one wallet can claim it, so older labels stay with one wallet and never appear in another.
+         */
+        fun scopedDir(
+            filesDir: File,
+            network: String,
+            walletName: String?,
+            claimLegacy: Boolean
+        ): File = scopedDir(filesDir, network, walletName, claimLegacy, ::moveLegacyFile)
+
+        internal fun scopedDir(
+            filesDir: File,
+            network: String,
+            walletName: String?,
+            claimLegacy: Boolean,
+            legacyMover: (File, File) -> Unit
+        ): File {
+            val dir = scopedDir(filesDir, network, walletName)
+            if (!claimLegacy) return dir
+            val legacy = File(File(filesDir, DIR_NAME), FILENAME)
+            val target = File(dir, FILENAME)
+            if (!legacy.isFile || target.exists()) return dir
+            dir.mkdirs()
+            val moved = runCatching { legacyMover(legacy, target) }.isSuccess
+            val claimed = moved || (!legacy.exists() && target.isFile)
+            if (!claimed) {
+                // A failed move must not leave a partial target that looks claimed.
+                runCatching { if (target.exists()) target.delete() }
+            }
+            return dir
+        }
+
+        private fun moveLegacyFile(legacy: File, target: File) {
+            try {
+                Files.move(legacy.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(legacy.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
 
         /** Sensible bounds for a user-edited address book. */
         private const val MAX_ADDRESS_BOOK_TEXT_LENGTH = 1_048_576

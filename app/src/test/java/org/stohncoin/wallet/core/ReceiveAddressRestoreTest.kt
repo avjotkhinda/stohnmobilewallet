@@ -106,11 +106,15 @@ class ReceiveAddressRestoreTest {
             writeBytes(ByteArray(256) { (it % 251).toByte() })
         }
         val backup = File(temporaryFolder.root, "restore.stohnbackup")
+        val backupFiles = temporaryFolder.newFolder("files")
         WalletBackupManager(
             temporaryFolder.newFolder("cache"),
-            temporaryFolder.newFolder("files"),
+            backupFiles,
             fake,
             receiveAddresses = { records },
+            addressBookDir = { walletName ->
+                org.stohncoin.wallet.wallet.AddressBook.scopedDir(backupFiles, "MAINNET", walletName)
+            },
             addressBookKey = { null }
         ).packageMigrationSnapshot(
             snapshot,

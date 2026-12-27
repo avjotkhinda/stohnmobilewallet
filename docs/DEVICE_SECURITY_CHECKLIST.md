@@ -214,7 +214,8 @@ broadcast.
 | N8 | Mixed valid and malformed pending entry | On a debug build, force-stop the app. Read `shared_prefs/stohn_wallet.xml` with `adb exec-out run-as org.stohncoin.wallet cat shared_prefs/stohn_wallet.xml`. In the pending value for the active wallet (`pending_send_intents_<NETWORK>_<wallet>`, or the older unsuffixed `pending_send_intents` when no scoped value exists), put one valid object and one malformed object, keeping valid XML escaping. Copy the file back under `run-as` and relaunch. | The send screen says **Payment record damaged** and sends are blocked. The original text is unchanged on disk. Clearing is offered only after the user confirms and the wallet answers; the damaged text is kept under the scoped `_damaged` key (or `damaged_send_intents` for an older unsuffixed record). |
 | N9 | Truncated pending record | As in N8, set the pending value for the active wallet (or the older unsuffixed `pending_send_intents` when no scoped value exists) to a truncated JSON array such as `[{&quot;recipient&quot;:&quot;`. Relaunch. | Same damaged-record block as N8; no partial list is used; clearing keeps the raw text and unblocks only after the wallet answers. |
 | N10 | Backup tamper and wrong password | Export a backup. Make copies and modify one byte, reorder or cut off the end of another. Try **Test Backup** and restore with a wrong password, a modified copy, a truncated copy and the good copy. | Every modified, truncated and wrong-password attempt fails without touching the live wallet; the good copy verifies and restores. |
-| N11 | Restore merges labels and metadata | Save address labels and receive addresses, export, change the wallet (add a new label), then restore the backup. Check the restore result details. | Labels and receive addresses from the backup are applied, later labels for other addresses are kept, wallet name/creation height are shown, and any omission is reported rather than silently dropped. |
+| N11 | Restore merges labels and metadata | Save address labels and receive addresses, export, change the wallet (add a new label), then restore the backup. Check the restore result details. | Labels and receive addresses from the backup are applied to the restored wallet only; other wallets' labels and lists are unchanged. Later labels for other addresses in the restored wallet are kept, wallet name/creation height are shown, and any omission is reported rather than silently dropped. |
+| N13 | Wallet and network separation | Create two wallets on one network. Add an address label, receive address and pending-send test record in each. Switch between them, then switch network and open Address Book, Receive, Transactions, Send and Backup. Also tap a payment notification from the inactive wallet. | Each wallet shows only its own balance, transactions, addresses, labels and pending-send warning. The backup reminder and creation height stay with each wallet. A notification from another wallet switches to that wallet before opening the transaction. The old shared labels appear in only one wallet after upgrade. |
 | N12 | Temporary plaintext cleanup | After successful export, failed restore and a force-stopped export/restore, inspect app cache on a debug build with `adb shell run-as org.stohncoin.wallet ls -la cache`. | No backup staging or plaintext wallet file remains after success or a handled failure. Record any leftover after a force-stop as a finding. |
 
 ### Real-node recovery results
@@ -233,6 +234,7 @@ broadcast.
 | N10 Backup tamper/password |  |  |  |
 | N11 Restore labels/metadata |  |  |  |
 | N12 Temp file cleanup |  |  |  |
+| N13 Wallet and network separation |  |  |  |
 
 ## Part 4 — Storage-full (ENOSPC) and sync recovery
 
@@ -312,7 +314,7 @@ adb shell run-as org.stohncoin.wallet rm -f files/fill.bin
 
 ## Release rule
 
-Run R1–R7, L1–L15, N1–N12 and S1–S11 on at least one arm64 physical device (and the second device
+Run R1–R7, L1–L15, N1–N13 and S1–S11 on at least one arm64 physical device (and the second device
 for R3, R6 and R7). A FAIL in L11 or L13 means stop: a legacy PIN can lock the user out or the new
 six-digit rule is not enforced. A FAIL in R1–R3 means stop: the RPC endpoint or P2P listener is exposed. A FAIL in N2,
 N3, N4, N7, N8 or N9 means stop: the wallet can lose or duplicate payment evidence. A FAIL in S4 or

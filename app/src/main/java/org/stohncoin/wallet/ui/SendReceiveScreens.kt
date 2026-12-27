@@ -85,7 +85,9 @@ fun SendPage(
     onTransactions: () -> Unit = {},
     selectedInputs: List<WalletRpc.Utxo> = emptyList(),
     // False until the user has accepted that an unencrypted wallet is not protected by the app PIN.
-    walletEncryptionAcknowledged: Boolean = true
+    walletEncryptionAcknowledged: Boolean = true,
+    // Per-wallet address-book directory; null keeps the older shared directory for tests.
+    addressBookDir: File? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -93,7 +95,7 @@ fun SendPage(
     var amountText by rememberSaveable { mutableStateOf(initialAmount) }
     var subtractFee by rememberSaveable { mutableStateOf(initialSubtractFee) }
     var label by rememberSaveable { mutableStateOf("") }
-    val addressBookDir = remember { File(context.filesDir, "addressbook") }
+    val bookDir = addressBookDir ?: remember { File(context.filesDir, ADDRESS_BOOK_DIR) }
     val addressBookKey = remember { AddressBookKey.get() }
     // A saved contact this address imitates. Null when the address is saved itself or is close to
     // nothing, so the warning below only fires when there is something to say.
@@ -106,10 +108,10 @@ fun SendPage(
     var addressBookIssue by remember { mutableStateOf<String?>(null) }
     // The label field always follows the address being paid to, so a saved name shows up as soon
     // as the recipient is entered or scanned.
-    LaunchedEffect(address) {
+    LaunchedEffect(address, bookDir) {
         val trimmed = address.trim()
         val state = withContext(Dispatchers.IO) {
-            runCatching { AddressBook.loadState(addressBookDir, addressBookKey) }.getOrNull()
+            runCatching { AddressBook.loadState(bookDir, addressBookKey) }.getOrNull()
         }
         val book = (state as? AddressBookLoadState.Loaded)?.book
         addressBookIssue = addressBookStateProblem(state)
@@ -560,7 +562,7 @@ fun SendPage(
                         passphrase = ""
                         try {
                             val txid = node.send(confirmed, passChars)
-                            runCatching { withContext(Dispatchers.IO) { persistLabel(addressBookDir, address.trim(), label, addressBookKey) } }
+                            runCatching { withContext(Dispatchers.IO) { persistLabel(bookDir, address.trim(), label, addressBookKey) } }
                             passphrase = ""
                             if (onSent != null) {
                                 onSent(SentReceipt(txid, confirmed.recipientSatoshis, address.trim()))
@@ -725,15 +727,17 @@ fun SendPage(
  * here travels inside the encrypted backup container.
  */
 @Composable
-fun AddressBookPage(onSend: (String) -> Unit) {
+fun AddressBookPage(onSend: (String) -> Unit, addressBookDir: File? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val addressBookDir = remember { File(context.filesDir, "addressbook") }
+    val bookDir = addressBookDir ?: remember { File(context.filesDir, ADDRESS_BOOK_DIR) }
     val addressBookKey = remember { AddressBookKey.get() }
     var query by rememberSaveable { mutableStateOf("") }
-    val initialBook = remember { AddressBook.loadState(addressBookDir, addressBookKey) }
-    var entries by remember { mutableStateOf((initialBook as? AddressBookLoadState.Loaded)?.book?.labels ?: emptyList()) }
-    var bookProblem by remember { mutableStateOf(addressBookStateProblem(initialBook)) }
+    val initialBook = remember(bookDir) { AddressBook.loadState(bookDir, addressBookKey) }
+    var entries by remember(bookDir) {
+        mutableStateOf((initialBook as? AddressBookLoadState.Loaded)?.book?.labels ?: emptyList())
+    }
+    var bookProblem by remember(bookDir) { mutableStateOf(addressBookStateProblem(initialBook)) }
     var draftAddress by rememberSaveable { mutableStateOf("") }
     var draftLabel by rememberSaveable { mutableStateOf("") }
     var editingRaw by rememberSaveable { mutableStateOf("") }
@@ -742,9 +746,9 @@ fun AddressBookPage(onSend: (String) -> Unit) {
 
     fun write(next: List<AddressBookLabel>) {
         scope.launch {
-            val saved = withContext(Dispatchers.IO) { runCatching { AddressBook.save(addressBookDir, next, addressBookKey) } }
+            val saved = withContext(Dispatchers.IO) { runCatching { AddressBook.save(bookDir, next, addressBookKey) } }
             saved.onFailure { toast(context, "Could not save the address book", short = true) }
-            val state = withContext(Dispatchers.IO) { runCatching { AddressBook.loadState(addressBookDir, addressBookKey) }.getOrNull() }
+            val state = withContext(Dispatchers.IO) { runCatching { AddressBook.loadState(bookDir, addressBookKey) }.getOrNull() }
             bookProblem = addressBookStateProblem(state)
             entries = (state as? AddressBookLoadState.Loaded)?.book?.labels ?: entries
         }

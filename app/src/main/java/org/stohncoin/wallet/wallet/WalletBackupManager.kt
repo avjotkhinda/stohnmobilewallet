@@ -24,12 +24,16 @@ class WalletBackupManager internal constructor(
     private val runtime: RuntimeBackend,
     private val receiveAddresses: () -> List<ReceiveAddressRecord> = { emptyList() },
     private val restoreReceiveAddresses: (String, List<ReceiveAddressRecord>) -> Boolean = { _, _ -> true },
+    // Per-wallet address-book directory, scoped to the network and wallet. It has no shared
+    // fallback, so a caller must pass the wallet's own book or the build fails.
+    private val addressBookDir: (String) -> File,
     private val addressBookKey: () -> javax.crypto.SecretKey? = { AddressBookKey.get() }
 ) {
     /**
      * The app constructs it with a [Context]; the two directories it actually uses are taken
      * instead of the context itself so the backup and restore paths stay unit-testable on the JVM.
      *
+     * [addressBookDir] must return the wallet's own scoped address-book directory.
      * [addressBookKey] is a provider rather than a key so the Keystore is only touched when labels
      * are actually read or written, and a test can hand in its own AES key.
      */
@@ -38,8 +42,9 @@ class WalletBackupManager internal constructor(
         runtime: RuntimeBackend,
         receiveAddresses: () -> List<ReceiveAddressRecord> = { emptyList() },
         restoreReceiveAddresses: (String, List<ReceiveAddressRecord>) -> Boolean = { _, _ -> true },
+        addressBookDir: (String) -> File,
         addressBookKey: () -> javax.crypto.SecretKey? = { AddressBookKey.get() }
-    ) : this(context.cacheDir, context.filesDir, runtime, receiveAddresses, restoreReceiveAddresses, addressBookKey)
+    ) : this(context.cacheDir, context.filesDir, runtime, receiveAddresses, restoreReceiveAddresses, addressBookDir, addressBookKey)
 
     /**
      * [creationHeight] is the wallet's birthday as this app knows it: the chain height at which the
@@ -84,7 +89,7 @@ class WalletBackupManager internal constructor(
             // At this point the wallet is installed, so a label failure must not throw: that would
             // tell the user the restore failed and send them into a second import of a wallet that
             // is already on disk. It is reported as a partial result instead.
-            val labelsRestored = restoreAddressBook(contents.labels)
+            val labelsRestored = restoreAddressBook(contents.labels, destination.name)
             val receiveAddressesRestored = if (contents.receiveAddresses.isEmpty()) {
                 true
             } else {
@@ -121,10 +126,10 @@ class WalletBackupManager internal constructor(
      * This call runs after the wallet is installed, so it must never throw: any failure is one
      * missing part of a finished restore, not a failed restore.
      */
-    private fun restoreAddressBook(restored: List<AddressBookLabel>): Boolean = runCatching {
+    private fun restoreAddressBook(restored: List<AddressBookLabel>, walletName: String): Boolean = runCatching {
         val usable = restored.filter { it.raw.isNotBlank() && it.label.isNotBlank() }
         if (usable.isEmpty()) return@runCatching true
-        val dir = File(filesDir, "addressbook")
+        val dir = addressBookDir(walletName)
         val key = addressBookKey() ?: return@runCatching false
         // Keep labels saved after the backup was taken; the backup wins for the same address.
         // An unreadable existing book is left alone: merging into an empty stand-in would replace
@@ -164,7 +169,7 @@ class WalletBackupManager internal constructor(
             // Decrypt the address book into a temporary plaintext file so an encrypted book is
             // packaged as JSON rather than as ciphertext. If an existing book cannot be read,
             // refuse the backup instead of silently leaving contact labels out of it.
-            val labelsDir = File(filesDir, "addressbook")
+            val labelsDir = addressBookDir(walletName)
             val labelsKey = addressBookKey()
             val labelsBook = when (val state = AddressBook.loadState(labelsDir, labelsKey)) {
                 is AddressBookLoadState.Loaded -> state.book

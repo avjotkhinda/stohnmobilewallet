@@ -7,9 +7,21 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
 - Android app-data backup is disabled in the manifest.
 - PRoot, its loader, native dependencies, and downloaded runtime artifacts have pinned SHA-256 values and are checked by the installer/runtime before use. The four PRoot library digests are computed once per process and reused by the launcher, keyed on path, size and modification time, so a replaced file is hashed again and the pin is still compared every time.
 - Core RPC binds to `127.0.0.1` and uses Core's per-instance `.cookie` authentication. The app reads that cookie from its private data directory, and its client dials the `127.0.0.1` literal rather than `localhost`, so a hosts-file or resolver change cannot redirect a call that carries that cookie. The network security config permits cleartext HTTP only for loopback hosts: `localhost` and `127.0.0.1`.
+- Wallet state is separated per network and wallet. Pending sends, receive addresses, address
+  labels, payment-notification seen and confirmed sets, notification baselines, backup-reminder
+  counters and backup creation height each use a network-and-wallet key or directory. Switching a
+  wallet or network clears the displayed balance, transactions, receive addresses, selected
+  transaction and pending-send records before the new wallet loads. Switching and network changes
+  wait for an in-flight send, and a wallet can only be switched to if Core lists it as loaded or on
+  disk. A payment notification carries its network and wallet scope, so a tap opens the wallet that
+  produced it and never searches another wallet for the transaction. Older shared keys are claimed
+  once by the first wallet that reads them, so an upgrade keeps its records without sharing them
+  again.
 - Address-book labels are encrypted at rest with an Android Keystore key and live only in
-  app-private storage (`filesDir/addressbook/labels.json`); they also travel inside the same
-  password-encrypted backup container as `wallet.dat`. If the Keystore key is unavailable a save is
+  app-private storage (`filesDir/addressbook/<NETWORK>/<wallet>/labels.json`); they also travel
+  inside the same password-encrypted backup container as `wallet.dat`. Each wallet's labels are
+  packaged and restored only for that wallet. An older shared `filesDir/addressbook/labels.json` is
+  moved into the first wallet that claims it. If the Keystore key is unavailable a save is
   refused: the app reports the failure and never falls back to plaintext or replaces the encrypted
   file.
 - Payment integrity: the send screen funds one transaction, shows its fee, and the confirmation

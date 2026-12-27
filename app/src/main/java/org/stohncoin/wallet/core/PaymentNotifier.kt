@@ -31,6 +31,7 @@ import kotlin.math.abs
 object PaymentNotifier {
     const val CHANNEL_ID = "stohn_payments"
     const val EXTRA_OPEN_TXID = "org.stohncoin.wallet.OPEN_TXID"
+    const val EXTRA_OPEN_SCOPE = "org.stohncoin.wallet.OPEN_SCOPE"
     internal const val PREFS = "stohn_payment_notifications"
     internal const val KEY_ENABLED = "enabled"
     internal const val KEY_SEEN = "seen_txids"
@@ -38,7 +39,15 @@ object PaymentNotifier {
     internal const val KEY_BASELINE_PREFIX = "baseline_"
     internal const val KEY_CONFIRMED_BASELINE_PREFIX = "confirmed_baseline_"
     internal const val KEY_PRIVACY = "privacy_hide_details"
+    internal const val KEY_LEGACY_OWNER = "seen_txids_owner"
     private const val MAX_SEEN = 1000
+    private val LOCK = Any()
+
+    internal fun seenKey(scopeKey: String): String =
+        if (scopeKey.isBlank()) KEY_SEEN else "${KEY_SEEN}_$scopeKey"
+
+    internal fun confirmedKey(scopeKey: String): String =
+        if (scopeKey.isBlank()) KEY_CONFIRMED else "${KEY_CONFIRMED}_$scopeKey"
 
     data class Notice(
         val txid: String,
@@ -109,8 +118,14 @@ object PaymentNotifier {
         )
     }
 
-    /** Announces a payment Core accepted, and marks its transaction as already seen. */
-    fun notifySent(context: Context, txid: String, amountSatoshis: Long, address: String) {
+    /** Announces a payment Core accepted, and marks its transaction as already seen for its wallet. */
+    fun notifySent(
+        context: Context,
+        txid: String,
+        amountSatoshis: Long,
+        address: String,
+        scopeKey: String = ""
+    ) {
         val appContext = context.applicationContext
         val hide = isPrivacyEnabled(appContext)
         val notice = Notice(
@@ -118,35 +133,89 @@ object PaymentNotifier {
             title = if (hide) "✅ Sent payment" else "✅ Sent: ${Amounts.format(amountSatoshis)} STOHN",
             body = if (hide) "To a recipient" else "To ${shortAddress(address)}"
         )
-        markSeen(appContext, txid)
-        post(appContext, notice)
+        markSeen(appContext, txid, scopeKey)
+        post(appContext, notice, scopeKey)
     }
 
     /**
      * Compares the wallet's latest transactions with the stored seen set and posts a notification
      * for each new received or sent payment. [scopeKey] names the network and wallet, so each
-     * wallet gets its own first-scan baseline.
+     * wallet keeps its own seen set, confirmed set and first-scan baseline.
      */
     fun observe(context: Context, transactions: List<WalletRpc.WalletTransaction>, scopeKey: String) {
         val appContext = context.applicationContext
         val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val seen = prefs.getStringSet(KEY_SEEN, emptySet())?.toSet() ?: emptySet()
-        val confirmed = prefs.getStringSet(KEY_CONFIRMED, emptySet())?.toSet() ?: emptySet()
         val baselineKey = KEY_BASELINE_PREFIX + scopeKey
         val confirmedBaselineKey = KEY_CONFIRMED_BASELINE_PREFIX + scopeKey
-        val baselineReady = prefs.getBoolean(baselineKey, false)
-        val confirmedBaselineReady = prefs.getBoolean(confirmedBaselineKey, false)
         val hideDetails = isPrivacyEnabled(appContext)
-        val plan = plan(transactions, seen, baselineReady, confirmed, confirmedBaselineReady, hideDetails)
-        val editor = prefs.edit()
-        editor.putStringSet(KEY_SEEN, plan.seen)
-        editor.putStringSet(KEY_CONFIRMED, plan.confirmed)
-        if (plan.baselineReady) editor.putBoolean(baselineKey, true)
-        if (plan.confirmedBaselineReady) editor.putBoolean(confirmedBaselineKey, true)
-        // A failed commit during sync must be reported, not silently repeated every poll: the
-        // same payments would be announced again and the saved baseline would never advance.
-        if (!editor.commit()) throw PaymentStateWriteException()
-        plan.notices.forEach { post(appContext, it) }
+        val notices = synchronized(LOCK) {
+            val (seen, confirmed) = readScopeSets(prefs, scopeKey)
+            val baselineReady = prefs.getBoolean(baselineKey, false)
+            val confirmedBaselineReady = prefs.getBoolean(confirmedBaselineKey, false)
+            val plan = plan(transactions, seen, baselineReady, confirmed, confirmedBaselineReady, hideDetails)
+            val editor = prefs.edit()
+            editor.putStringSet(seenKey(scopeKey), plan.seen)
+            editor.putStringSet(confirmedKey(scopeKey), plan.confirmed)
+            if (plan.baselineReady) editor.putBoolean(baselineKey, true)
+            if (plan.confirmedBaselineReady) editor.putBoolean(confirmedBaselineKey, true)
+            // A failed commit during sync must be reported, not silently repeated every poll: the
+            // same payments would be announced again and the saved baseline would never advance.
+            if (!editor.commit()) throw PaymentStateWriteException()
+            plan.notices
+        }
+        notices.forEach { post(appContext, it, scopeKey) }
+    }
+
+    /**
+     * Reads one wallet's seen and confirmed sets. The old shared sets are claimed once by the
+     * first wallet that reads them, so an upgrade keeps its history without sharing it again.
+     */
+    private fun readScopeSets(
+        prefs: SharedPreferences,
+        scopeKey: String
+    ): Pair<Set<String>, Set<String>> {
+        if (scopeKey.isBlank()) {
+            return Pair(
+                prefs.getStringSet(KEY_SEEN, emptySet())?.toSet() ?: emptySet(),
+                prefs.getStringSet(KEY_CONFIRMED, emptySet())?.toSet() ?: emptySet()
+            )
+        }
+        val scopedSeen = seenKey(scopeKey)
+        val scopedConfirmed = confirmedKey(scopeKey)
+        val hasScoped = prefs.contains(scopedSeen) || prefs.contains(scopedConfirmed)
+        if (!hasScoped) {
+            val legacySeen = prefs.getStringSet(KEY_SEEN, null)?.toSet()
+            val legacyConfirmed = prefs.getStringSet(KEY_CONFIRMED, null)?.toSet()
+            if (legacySeen != null || legacyConfirmed != null) {
+                val claimed = synchronized(LOCK) {
+                    val owner = prefs.getString(KEY_LEGACY_OWNER, null)
+                    if (owner != null) return@synchronized owner == scopeKey
+                    val seen = prefs.getStringSet(KEY_SEEN, null)?.toSet()
+                    val confirmed = prefs.getStringSet(KEY_CONFIRMED, null)?.toSet()
+                    if (seen == null && confirmed == null) return@synchronized false
+                    // Move the old shared sets into this wallet and remove them in the same
+                    // commit, so a later wallet sync cannot read or clear the claimed history.
+                    prefs.edit()
+                        .putStringSet(scopedSeen, seen ?: emptySet())
+                        .putStringSet(scopedConfirmed, confirmed ?: emptySet())
+                        .putString(KEY_LEGACY_OWNER, scopeKey)
+                        .remove(KEY_SEEN)
+                        .remove(KEY_CONFIRMED)
+                        .commit()
+                    true
+                }
+                if (claimed) {
+                    return Pair(
+                        prefs.getStringSet(scopedSeen, null)?.toSet() ?: legacySeen ?: emptySet(),
+                        prefs.getStringSet(scopedConfirmed, null)?.toSet() ?: legacyConfirmed ?: emptySet()
+                    )
+                }
+            }
+        }
+        return Pair(
+            prefs.getStringSet(scopedSeen, emptySet())?.toSet() ?: emptySet(),
+            prefs.getStringSet(scopedConfirmed, emptySet())?.toSet() ?: emptySet()
+        )
     }
 
     internal fun plan(
@@ -239,26 +308,34 @@ object PaymentNotifier {
         return trimmed.take(6) + "…" + trimmed.takeLast(4)
     }
 
-    private fun markSeen(context: Context, txid: String) {
+    private fun markSeen(context: Context, txid: String, scopeKey: String) {
         if (txid.isBlank()) return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val seen = LinkedHashSet(prefs.getStringSet(KEY_SEEN, emptySet()) ?: emptySet())
-        seen += txid
-        if (!prefs.edit().putStringSet(KEY_SEEN, trim(seen)).commit()) throw PaymentStateWriteException()
+        val seenKey = seenKey(scopeKey)
+        synchronized(LOCK) {
+            val current = if (scopeKey.isBlank()) {
+                prefs.getStringSet(seenKey, emptySet())?.toSet() ?: emptySet()
+            } else {
+                readScopeSets(prefs, scopeKey).first
+            }
+            val seen = LinkedHashSet(current)
+            seen += txid
+            if (!prefs.edit().putStringSet(seenKey, trim(seen)).commit()) throw PaymentStateWriteException()
+        }
     }
 
     private fun trim(seen: LinkedHashSet<String>): Set<String> =
         if (seen.size <= MAX_SEEN) seen else LinkedHashSet(seen.toList().takeLast(MAX_SEEN))
 
-    private fun post(context: Context, notice: Notice) {
+    private fun post(context: Context, notice: Notice, scopeKey: String) {
         if (!isEnabled(context)) return
         if (!notificationsAvailable(context)) return
         ensureChannel(context)
-        val notificationId = notificationId(notice.txid + notice.idSuffix)
+        val notificationId = notificationId("$scopeKey:${notice.txid}${notice.idSuffix}")
         val pending = PendingIntent.getActivity(
             context,
             notificationId,
-            openIntent(context, notice.txid),
+            openIntent(context, notice.txid, scopeKey),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
@@ -278,10 +355,11 @@ object PaymentNotifier {
     }
 
     /** The activity intent a notification tap uses to open that transaction's details. */
-    internal fun openIntent(context: Context, txid: String): Intent =
+    internal fun openIntent(context: Context, txid: String, scopeKey: String? = null): Intent =
         Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             if (txid.isNotBlank()) putExtra(EXTRA_OPEN_TXID, txid)
+            if (!scopeKey.isNullOrBlank()) putExtra(EXTRA_OPEN_SCOPE, scopeKey)
         }
 
     private fun notificationId(txid: String): Int {
