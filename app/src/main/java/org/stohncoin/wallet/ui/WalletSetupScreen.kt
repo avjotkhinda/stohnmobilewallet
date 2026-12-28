@@ -80,7 +80,8 @@ fun WalletSetupPage(
     walletEncrypted: Boolean,
     walletReady: Boolean,
     onCreateWallet: suspend (String) -> Unit,
-    onFinished: () -> Unit
+    onFinished: () -> Unit,
+    writeBackup: (suspend (Context, Uri, CharArray) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -132,7 +133,8 @@ fun WalletSetupPage(
         scope.launch {
             working = true
             try {
-                saveWalletBackupToUri(context, node, uri, passChars)
+                if (writeBackup != null) writeBackup(context, uri, passChars)
+                else saveWalletBackupToUri(context, node, uri, passChars)
                 backupUri = uri
                 backupSaved = true
                 backupError = null
