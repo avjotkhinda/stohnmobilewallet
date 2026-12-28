@@ -291,7 +291,8 @@ fun WalletSetupPage(
                                 Icon(Icons.Default.CheckCircle, null, tint = Success, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.width(7.dp))
                                 Text(
-                                    if (backupVerification != null) "Backup verified" else "Backup saved (not yet verified)",
+                                    "Backup " + backupStatusText(true, backupVerification != null)
+                                        .replaceFirstChar { it.lowercase() },
                                     color = Success,
                                     fontSize = 12.sp
                                 )
@@ -308,7 +309,6 @@ fun WalletSetupPage(
                                     scope.launch {
                                         verifyingBackup = true
                                         try {
-                                            require(backupPassword.isNotBlank()) { "Enter the backup password" }
                                             val verification = verifySavedBackup(context, node, uri, chars)
                                             backupVerification = verification
                                             backupVerifyError = null
@@ -542,6 +542,13 @@ fun WalletSetupPage(
     }
 }
 
+/** The one wording both the backup step and the completion summary use for the backup state. */
+internal fun backupStatusText(saved: Boolean, verified: Boolean): String = when {
+    !saved -> "Skipped"
+    verified -> "Saved and verified"
+    else -> "Saved, not verified"
+}
+
 /**
  * The final setup summary. It states plainly whether the backup was saved and verified, so the
  * completion screen cannot claim more than the backup step proved.
@@ -569,11 +576,7 @@ internal fun SetupCompletionScreen(
         Spacer(Modifier.width(8.dp))
         Text("Backup", fontSize = 12.sp, modifier = Modifier.weight(1f))
         Text(
-            when {
-                !backupSaved -> "Skipped"
-                backupVerified -> "Saved and verified"
-                else -> "Saved, not verified"
-            },
+            backupStatusText(backupSaved, backupVerified),
             color = if (backupSaved) Success else DarkMuted,
             fontSize = 11.sp
         )

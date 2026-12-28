@@ -49,32 +49,26 @@ class WalletSetupVerifyBackupTest {
         archive.delete()
     }
 
+    private fun verify(name: String, givenPassword: String) = runCatching {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val backup = File(temp.root, "$name.stohnbackup")
+        buildBackup(backup)
+        runBlocking {
+            verifySavedBackup(context, NodeController.get(context), Uri.fromFile(backup), givenPassword.toCharArray())
+        }
+    }
+
     @Test
     fun `a valid saved backup verifies`() {
-        val context: Context = ApplicationProvider.getApplicationContext()
-        val backup = File(temp.root, "backup.stohnbackup")
-        buildBackup(backup)
-        val uri = Uri.fromFile(backup)
-
-        val result = runBlocking {
-            verifySavedBackup(context, NodeController.get(context), uri, password.toCharArray())
-        }
+        val result = verify("backup", password).getOrThrow()
 
         assertTrue(result.walletBytes > 0)
+        assertTrue(result.walletSha256.isNotBlank())
     }
 
     @Test
     fun `a wrong password is refused`() {
-        val context: Context = ApplicationProvider.getApplicationContext()
-        val backup = File(temp.root, "backup2.stohnbackup")
-        buildBackup(backup)
-        val uri = Uri.fromFile(backup)
-
-        val failure = runCatching {
-            runBlocking {
-                verifySavedBackup(context, NodeController.get(context), uri, "wrong password".toCharArray())
-            }
-        }.exceptionOrNull()
+        val failure = verify("backup2", "wrong password").exceptionOrNull()
 
         assertTrue("expected a failure but got $failure", failure != null)
     }
