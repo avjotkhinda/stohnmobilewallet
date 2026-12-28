@@ -142,14 +142,6 @@ fun StohnWalletScreen(
     // A chosen backup that has been unpacked and checked but not yet installed; confirmed first.
     var pendingRestore by remember { mutableStateOf<PendingRestore?>(null) }
     var dialog by remember { mutableStateOf<DialogKind?>(null) }
-    // Screenshots are allowed everywhere except where key/backup material is visible.
-    val window = (context as? android.app.Activity)?.window
-    LaunchedEffect(route, dialog, backupPassword, pendingRestore, backupVerification) {
-        val sensitive = route == "security" || dialog == DialogKind.Security ||
-            backupPassword.isNotBlank() || pendingRestore != null || backupVerification != null
-        if (sensitive) window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        else window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-    }
     // A failed lock after a passkey use is security-relevant; show it once, then clear it.
     LaunchedEffect(lockWarning) {
         val warning = lockWarning ?: return@LaunchedEffect

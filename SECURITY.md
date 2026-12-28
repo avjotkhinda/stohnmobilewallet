@@ -91,7 +91,8 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   clock, so moving the wall clock cannot shorten the grace. A reboot resets that clock, so a stored
   timestamp larger than the current clock locks the app instead of granting grace. The grace keeps
   a short trip into the biometric prompt, scanner or file picker from bouncing the user back to the
-  lock.
+  lock. A return from a scanner or file picker uses the same grace check as any other return from
+  the background; it never unlocks unconditionally.
 - A new wallet starts a guided setup: the app asks for the wallet name before Core creates the
   wallet, then offers a backup location (the system file picker), a wallet passkey and the app
   lock (PIN, and biometric unlock when the device supports it). The passkey, the app lock and the
@@ -115,9 +116,9 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   confusable characters is a lookalike, not the saved contact.
 - Inbound P2P listening is off by default (`listen=0`, outbound-only). Node Status can turn it on
   and explains that inbound peers may reach the phone and learn its network address.
-  `FLAG_SECURE` is set on the activity, and the node-service notification is `VISIBILITY_SECRET`
-  with a coarse public version, so neither wallet content nor node state leaks into screenshots,
-  the recents thumbnail or the lock-screen shade. Payment notifications ignore conflicted and
+  `FLAG_SECURE` is set on the activity and never cleared on any wallet screen, and the node-service
+  notification is `VISIBILITY_SECRET` with a coarse public version, so neither wallet content nor
+  node state leaks into screenshots, the recents thumbnail or the lock-screen shade. Payment notifications ignore conflicted and
   abandoned transactions, so an RBF-replaced original is not announced as a second payment.
 - Runtime pins are not merely documented: `RuntimeBackendFactory` selects the native backend only
   when both native binaries match their `RuntimeManifest` pins, and a malformed or mismatched pin is

@@ -94,6 +94,9 @@ grep -F 'if (enabled && !hasPin(store))' "$AUTH" >/dev/null || fail "biometric u
 grep -F 'setBiometricEnabled(prefs(context), enabled)' "$AUTH" >/dev/null \
   || fail "context entry point bypasses the biometric PIN guard"
 grep -F 'FLAG_SECURE' "$MAIN" >/dev/null || fail "FLAG_SECURE missing: wallet content would appear in recents"
+! grep -F 'clearFlags' "$UI" >/dev/null || fail "a wallet screen clears FLAG_SECURE: content could appear in screenshots or recents"
+! grep -F 'systemDialogInFlight' "$MAIN" >/dev/null \
+  || fail "MainActivity unlocks unconditionally after a picker or scanner instead of using the grace check"
 grep -F 'VISIBILITY_SECRET' "$SERVICE" >/dev/null || fail "node notification is not redacted on the lock screen"
 [[ ! -f "$ROOT/app/src/main/java/org/stohncoin/wallet/security/WalletKeystore.kt" ]] || fail "unused WalletKeystore class reappeared"
 [[ ! -f "$ROOT/app/src/main/java/org/stohncoin/wallet/wallet/WalletManager.kt" ]] || fail "unused WalletManager class reappeared"
