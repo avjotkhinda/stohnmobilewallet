@@ -527,56 +527,79 @@ fun WalletSetupPage(
                     }
 
                     else -> {
-                        Text("Your wallet is ready", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                        createdName?.let { set ->
-                            Text("Wallet name · $set", color = DarkMuted, fontSize = 12.sp)
-                        }
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                if (backupSaved) Icons.Default.CheckCircle else Icons.Default.Info,
-                                null,
-                                tint = if (backupSaved) Success else DarkMuted,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text("Backup", fontSize = 12.sp, modifier = Modifier.weight(1f))
-                            Text(
-                                when {
-                                    !backupSaved -> "Skipped"
-                                    backupVerification != null -> "Saved and verified"
-                                    else -> "Saved, not verified"
-                                },
-                                color = if (backupSaved) Success else DarkMuted,
-                                fontSize = 11.sp
-                            )
-                        }
-                        SetupSummaryRow("Wallet passkey", walletHasPasskey)
-                        SetupSummaryRow("App lock", appLockSet)
-                        if (!backupSaved) {
-                            Text(
-                                "No backup was saved. A lost or broken phone loses this wallet for good. Save one later in Settings, then Security.",
-                                color = Danger,
-                                fontSize = 11.sp
-                            )
-                        }
-                        // The setup text and the send rule must tell the same story: a wallet with no
-                        // passkey can receive and send, but its file stays unencrypted.
-                        if (!walletHasPasskey) SendingNeedsPasskeyNote()
-                        Text(
-                            "You can change any of these later. Open Settings, then Security.",
-                            color = DarkMuted,
-                            fontSize = 11.sp
+                        SetupCompletionScreen(
+                            backupSaved = backupSaved,
+                            backupVerified = backupVerification != null,
+                            walletHasPasskey = walletHasPasskey,
+                            appLockSet = appLockSet,
+                            createdName = createdName,
+                            onFinished = onFinished
                         )
-                        Button(
-                            onClick = onFinished,
-                            modifier = Modifier.fillMaxWidth().height(50.dp),
-                            shape = RoundedCornerShape(15.dp)
-                        ) { Text("Open my wallet") }
                     }
                 }
             }
         }
     }
+}
+
+/**
+ * The final setup summary. It states plainly whether the backup was saved and verified, so the
+ * completion screen cannot claim more than the backup step proved.
+ */
+@Composable
+internal fun SetupCompletionScreen(
+    backupSaved: Boolean,
+    backupVerified: Boolean,
+    walletHasPasskey: Boolean,
+    appLockSet: Boolean,
+    createdName: String?,
+    onFinished: () -> Unit
+) {
+    Text("Your wallet is ready", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+    createdName?.let { set ->
+        Text("Wallet name · $set", color = DarkMuted, fontSize = 12.sp)
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            if (backupSaved) Icons.Default.CheckCircle else Icons.Default.Info,
+            null,
+            tint = if (backupSaved) Success else DarkMuted,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text("Backup", fontSize = 12.sp, modifier = Modifier.weight(1f))
+        Text(
+            when {
+                !backupSaved -> "Skipped"
+                backupVerified -> "Saved and verified"
+                else -> "Saved, not verified"
+            },
+            color = if (backupSaved) Success else DarkMuted,
+            fontSize = 11.sp
+        )
+    }
+    SetupSummaryRow("Wallet passkey", walletHasPasskey)
+    SetupSummaryRow("App lock", appLockSet)
+    if (!backupSaved) {
+        Text(
+            "No backup was saved. A lost or broken phone loses this wallet for good. Save one later in Settings, then Security.",
+            color = Danger,
+            fontSize = 11.sp
+        )
+    }
+    // The setup text and the send rule must tell the same story: a wallet with no passkey can
+    // receive and send, but its file stays unencrypted.
+    if (!walletHasPasskey) SendingNeedsPasskeyNote()
+    Text(
+        "You can change any of these later. Open Settings, then Security.",
+        color = DarkMuted,
+        fontSize = 11.sp
+    )
+    Button(
+        onClick = onFinished,
+        modifier = Modifier.fillMaxWidth().height(50.dp),
+        shape = RoundedCornerShape(15.dp)
+    ) { Text("Open my wallet") }
 }
 
 /**
