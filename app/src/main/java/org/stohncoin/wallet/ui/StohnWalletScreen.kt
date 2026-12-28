@@ -55,6 +55,7 @@ import org.stohncoin.wallet.runtime.RuntimeBackend
 import org.stohncoin.wallet.core.PendingSend
 import org.stohncoin.wallet.wallet.Amounts
 import org.stohncoin.wallet.wallet.BackupReminder
+import org.stohncoin.wallet.wallet.BackupStagingCleanup
 import org.stohncoin.wallet.wallet.BackupVerification
 import org.stohncoin.wallet.wallet.WalletRpc
 import org.stohncoin.wallet.security.AppAuthManager
@@ -439,7 +440,7 @@ fun StohnWalletScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             if (rejectBadDat(uri, DatFileKind.BACKUP, MAX_BACKUP_BYTES)) return@launch
-            val staged = File(context.cacheDir, "stohn-backup-verify-${System.currentTimeMillis()}.dat")
+            val staged = BackupStagingCleanup.verificationStagingFile(context.cacheDir)
             busy = true
             val verifyChars = backupPassword.toCharArray()
             try {

@@ -234,6 +234,35 @@ class PendingSendTest {
     }
 
     @Test
+    fun `a replacement record keeps both txids across a restart and replaces the original record`() {
+        val original = intent(txid = "aa".repeat(32))
+        val replacement = intent(amount = 125_000_001L, txid = "bb".repeat(32))
+            .copy(replacesTxid = original.txid)
+        store.record(original)
+
+        store.recordReplacement(replacement)
+
+        assertEquals(listOf(replacement), PendingSendStore(prefs).all())
+        val restored = PendingSendStore(prefs).all().single()
+        assertEquals(replacement.txid, restored.txid)
+        assertEquals(replacement.replacesTxid, restored.replacesTxid)
+    }
+
+    @Test
+    fun `a failed replacement commit leaves the original record intact`() {
+        val original = intent(txid = "aa".repeat(32))
+        val replacement = intent(amount = 125_000_001L, txid = "bb".repeat(32))
+            .copy(replacesTxid = original.txid)
+        store.record(original)
+        val failing = PendingSendStore(FailingPrefs(prefs, setOf(PendingSendStore.KEY)))
+
+        val failure = runCatching { failing.recordReplacement(replacement) }.exceptionOrNull()
+
+        assertTrue(failure is PendingSendWriteException)
+        assertEquals(listOf(original), PendingSendStore(prefs).all())
+    }
+
+    @Test
     fun `a record that names a txid is settled only by that transaction`() {
         val named = intent(txid = "aa".repeat(32))
 

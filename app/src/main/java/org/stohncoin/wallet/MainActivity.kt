@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -80,7 +81,16 @@ class MainActivity : FragmentActivity() {
         }
         // Collect plaintext backup staging left by a killed export or restore. This runs at cold
         // start, when no backup operation can be in flight in this process.
-        Thread { runCatching { org.stohncoin.wallet.wallet.BackupStagingCleanup.purge(cacheDir) } }.start()
+        Thread {
+            try {
+                val removed = org.stohncoin.wallet.wallet.BackupStagingCleanup.purge(cacheDir) { failed, error ->
+                    Log.w("MainActivity", "backup staging cleanup failed for ${failed.name}", error)
+                }
+                if (removed > 0) Log.i("MainActivity", "removed $removed stale backup staging entries")
+            } catch (t: Throwable) {
+                Log.w("MainActivity", "backup staging cleanup failed", t)
+            }
+        }.start()
         // The runtime update path. While RuntimeManifest.MANIFEST_URL is blank this is a no-op that
         // makes no request at all; a failed fetch only declines, leaving the pins in force untouched.
         Thread {

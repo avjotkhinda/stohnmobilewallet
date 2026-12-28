@@ -9,6 +9,8 @@ import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -19,6 +21,7 @@ import org.stohncoin.wallet.core.NodeController
 import org.stohncoin.wallet.wallet.BackupContainer
 import org.stohncoin.wallet.wallet.BackupCrypto
 import org.stohncoin.wallet.wallet.BackupManifest
+import org.stohncoin.wallet.wallet.BackupStagingCleanup
 
 @RunWith(RobolectricTestRunner::class)
 class WalletSetupVerifyBackupTest {
@@ -71,5 +74,37 @@ class WalletSetupVerifyBackupTest {
         val failure = verify("backup2", "wrong password").exceptionOrNull()
 
         assertTrue("expected a failure but got $failure", failure != null)
+    }
+
+    private fun verificationFiles(context: Context): Set<String> =
+        context.cacheDir.listFiles()
+            .orEmpty()
+            .filter { it.name.startsWith(BackupStagingCleanup.VERIFICATION_PREFIX) }
+            .map { it.name }
+            .toSet()
+
+    @Test
+    fun `the verification copy is removed and the password array is wiped on success and failure`() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val before = verificationFiles(context)
+        val backup = File(temp.root, "cleanup.stohnbackup")
+        buildBackup(backup)
+
+        val good = password.toCharArray()
+        runBlocking {
+            verifySavedBackup(context, NodeController.get(context), Uri.fromFile(backup), good)
+        }
+        assertTrue("the password must be wiped after success", good.all { it == '\u0000' })
+        assertEquals("no verification copy may remain on success", before, verificationFiles(context))
+
+        val bad = "wrong password".toCharArray()
+        val failure = runCatching {
+            runBlocking {
+                verifySavedBackup(context, NodeController.get(context), Uri.fromFile(backup), bad)
+            }
+        }.exceptionOrNull()
+        assertNotNull("the wrong password must fail", failure)
+        assertTrue("the password must be wiped after failure", bad.all { it == '\u0000' })
+        assertEquals("no verification copy may remain on failure", before, verificationFiles(context))
     }
 }

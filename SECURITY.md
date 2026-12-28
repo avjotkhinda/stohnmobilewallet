@@ -278,8 +278,11 @@ copies the chosen file into app cache for verification and removes it afterwards
   replaceable (RBF), and requires a second acknowledgement when the fee is above 10 percent of the
   amount. Transaction details show the RBF status, mark Abandoned or Conflicted transactions and
   list conflicting txids.
-- All plaintext backup staging happens in one dedicated cache directory inside one `try/finally`,
-  which is deleted on success and on failure.
+- Backup staging uses app-private cache entries with a fixed allowlist of prefixes
+  (`stohn-backup-staging-`, `stohn-restore-`, `stohn-verify-`, `stohn-backup-verify-`,
+  `backup-verify`). Each operation removes its own entry in `try/finally`; cold start purges stale
+  entries left by a force-stop or crash, skips symlinks, and logs cleanup failures. Backup
+  verification also wipes its password array on success and failure.
 
 The backup password is the only thing protecting a written backup. It is never stored (not even
 hashed), never recoverable in-app, and losing it means losing the backup. It is separate from the
@@ -319,9 +322,12 @@ The controls above describe what the source does, not what has been proven. The 
   (`runtime/manifest.txt`). At app start the app fetches it over HTTPS, verifies its ECDSA P-256
   signature, refuses downgrades through the built-in version and a stored high-water mark, and
   stages a newer document for the next start. The manifest can update the Core and Debian
-  URL/SHA-256 pins and pinned peers. A changed Debian pin re-extracts the rootfs. A changed Core
-  archive pin re-downloads and re-extracts Core even when the old binary still matches its own
-  stored digest. Bundled PRoot library pins still come from `RuntimeManifest` in the APK.
+  URL/SHA-256 pins and pinned peers. Runtime archive downloads use the same manual redirect
+  policy as the manifest: platform redirect following is disabled, every HTTPS hop is checked
+  before connection, redirects are capped at three, and the pinned SHA-256 is checked after
+  download. A changed Debian pin re-extracts the rootfs. A changed Core archive pin re-downloads
+  and re-extracts Core even when the old binary still matches its own stored digest. Bundled
+  PRoot library pins still come from `RuntimeManifest` in the APK.
 - The bionic `stohncoind` build has not been produced, so the native pins stay blank and PRoot
   remains the only live path. `RuntimeInstaller` returns early when the native backend is ready and
   does not download the Debian rootfs in that case.

@@ -19,7 +19,8 @@
 - **Malicious `.so` or runtime swap**: bundled PRoot libraries are pinned by SHA-256 in the APK's
   `RuntimeManifest`. Downloaded Core and Debian rootfs files are checked against the built-in pins
   or a newer signed runtime manifest. The update path is live: `RuntimeManifestTransport` fetches
-  the signed v2 document over HTTPS (at most three redirects, each re-checked), and
+  the signed v2 document over HTTPS (at most three redirects, each re-checked), and runtime
+  archive downloads use the same manual redirect policy and shared HTTPS URL check.
   `SignedRuntimeManifest` verifies the ECDSA P-256 signature before parsing any field. Versions must
   rise above both the built-in version and the stored high-water mark, so an old signed document
   cannot roll pins back. A failed fetch or check declines the update and leaves the current pins

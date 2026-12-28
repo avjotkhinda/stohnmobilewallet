@@ -29,7 +29,11 @@ data class PendingSend(
     // The txid of the transaction this record is about. Written before the broadcast, so a lost
     // reply can be matched against the exact transaction instead of a lookalike payment. Empty on
     // records written by older builds, which are matched by address, amount and time instead.
-    val txid: String = ""
+    val txid: String = "",
+    // Set for a fee-bump replacement: the original txid the replacement spends the same inputs
+    // for. Written before the broadcast with [txid], so a lost reply can be reconciled against
+    // either side of the RBF relationship after a restart or a reorg.
+    val replacesTxid: String = ""
 ) {
     fun encode(): String = JSONObject()
         .put("recipient", recipient)
@@ -38,6 +42,7 @@ data class PendingSend(
         .put("createdAtMillis", createdAtMillis)
         .put("createdAtElapsedRealtime", createdAtElapsedRealtime)
         .put("txid", txid)
+        .put("replacesTxid", replacesTxid)
         .toString()
 
     companion object {
@@ -63,14 +68,21 @@ data class PendingSend(
             } else {
                 ""
             }
+            val replacesTxid = if (json.has("replacesTxid")) {
+                (json.opt("replacesTxid") as? String ?: return null).trim()
+            } else {
+                ""
+            }
             if (recipientSatoshis < 0L || feeSatoshis < 0L || createdAtMillis < 0L || elapsed < 0L) return null
+            if (replacesTxid.isNotBlank() && txid.isBlank()) return null
             return PendingSend(
                 recipient = recipient,
                 recipientSatoshis = recipientSatoshis,
                 feeSatoshis = feeSatoshis,
                 createdAtMillis = createdAtMillis,
                 createdAtElapsedRealtime = elapsed,
-                txid = txid
+                txid = txid,
+                replacesTxid = replacesTxid
             )
         }
 
@@ -202,6 +214,20 @@ class PendingSendStore(
         // Never overwrite a damaged list: its raw text may hold the only evidence of a payment.
         if (isCorrupt()) throw PendingSendStateCorruptException()
         write(all() + intent)
+    }
+
+    /**
+     * Records a fee-bump replacement before its broadcast. The record replaces any pending record
+     * for the original transaction in the same atomic write, so one payment never shows twice and
+     * a failed write leaves the earlier record intact.
+     */
+    fun recordReplacement(intent: PendingSend) {
+        require(intent.replacesTxid.isNotBlank()) { "A replacement record must name the original transaction" }
+        require(intent.txid.isNotBlank()) { "A replacement record must name its own transaction" }
+        // Never overwrite a damaged list: its raw text may hold the only evidence of a payment.
+        if (isCorrupt()) throw PendingSendStateCorruptException()
+        val kept = all().filterNot { it.txid == intent.replacesTxid }
+        write(kept + intent)
     }
 
     /** Drops one settled intent: the first exact match, so identical twins are not all forgotten. */

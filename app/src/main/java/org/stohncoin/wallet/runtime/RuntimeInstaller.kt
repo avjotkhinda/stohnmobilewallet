@@ -275,13 +275,16 @@ object RuntimeInstaller {
         }
     }
 
-    private fun downloadVerified(
+    internal fun downloadVerified(
         url: String,
         target: File,
-        expected: String
+        expected: String,
+        openConnection: (String) -> HttpURLConnection = {
+            URL(it).openConnection() as HttpURLConnection
+        }
     ) {
-        require(url.startsWith("https://")) {
-            "Runtime source must use HTTPS"
+        require(RuntimeManifestTransport.isAllowedDownloadUrl(url)) {
+            "Runtime source must be a plain HTTPS URL"
         }
 
         require(expected.matches(HEX64)) {
@@ -291,50 +294,76 @@ object RuntimeInstaller {
         val tmp = File(target.parentFile, target.name + ".part")
         tmp.delete()
 
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.instanceFollowRedirects = true
-        conn.connectTimeout = 20_000
-        conn.readTimeout = 120_000
-        conn.setRequestProperty(
-            "User-Agent",
-            "StohnWallet-FullMode/${RuntimeManifest.APP_VERSION}"
-        )
-
         try {
-            conn.connect()
+            var current = url
+            var hops = 0
+            while (true) {
+                val conn = openConnection(current)
+                // Redirects are followed here, one hop at a time, so every destination is checked
+                // before it is contacted; the platform's silent follow would skip that.
+                conn.instanceFollowRedirects = false
+                conn.connectTimeout = 20_000
+                conn.readTimeout = 120_000
+                conn.setRequestProperty(
+                    "User-Agent",
+                    "StohnWallet-FullMode/${RuntimeManifest.APP_VERSION}"
+                )
+                try {
+                    require(conn.url.protocol.equals("https", ignoreCase = true)) {
+                        "Runtime download refused a non-HTTPS connection"
+                    }
+                    val status = conn.responseCode
+                    if (status in 300..399) {
+                        val location = conn.getHeaderField("Location")
+                        if (location.isNullOrBlank()) {
+                            error("Runtime download redirect had no destination")
+                        }
+                        if (hops >= RuntimeManifestTransport.MAX_REDIRECTS) {
+                            error("Runtime download redirect chain is too long")
+                        }
+                        val next = try {
+                            URL(URL(current), location).toString()
+                        } catch (t: Throwable) {
+                            error("Runtime download redirect destination is not a URL")
+                        }
+                        if (!RuntimeManifestTransport.isAllowedDownloadUrl(next)) {
+                            error("Runtime download redirect left HTTPS")
+                        }
+                        current = next
+                        hops++
+                        continue
+                    }
+                    require(status in 200..299) {
+                        "Download failed: HTTP $status"
+                    }
 
-            require(
-                conn.url.protocol.equals("https", ignoreCase = true)
-            ) {
-                "Runtime download redirected to non-HTTPS"
-            }
+                    val declared = conn.contentLengthLong
+                    require(
+                        declared < 0 || declared <= MAX_DOWNLOAD_BYTES
+                    ) {
+                        "Runtime download is unexpectedly large"
+                    }
 
-            require(conn.responseCode in 200..299) {
-                "Download failed: HTTP ${conn.responseCode}"
-            }
+                    var total = 0L
 
-            val declared = conn.contentLengthLong
-            require(
-                declared < 0 || declared <= MAX_DOWNLOAD_BYTES
-            ) {
-                "Runtime download is unexpectedly large"
-            }
+                    conn.inputStream.use { input ->
+                        FileOutputStream(tmp).use { output ->
+                            total = copyLimited(
+                                input,
+                                output,
+                                MAX_DOWNLOAD_BYTES
+                            )
+                            output.fd.sync()
+                        }
+                    }
 
-            var total = 0L
-
-            conn.inputStream.use { input ->
-                FileOutputStream(tmp).use { output ->
-                    total = copyLimited(
-                        input,
-                        output,
-                        MAX_DOWNLOAD_BYTES
-                    )
-                    output.fd.sync()
+                    require(total > 0L) {
+                        "Runtime download was empty"
+                    }
+                    break
+                } finally {
+                    conn.disconnect()
                 }
-            }
-
-            require(total > 0L) {
-                "Runtime download was empty"
             }
 
             require(
@@ -353,7 +382,6 @@ object RuntimeInstaller {
                 "Unable to install ${target.name}"
             }
         } finally {
-            conn.disconnect()
             tmp.delete()
         }
     }

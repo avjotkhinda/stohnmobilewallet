@@ -103,9 +103,23 @@ class NodeControllerLockTest {
                 }
                 "walletprocesspsbt" -> JSONObject().put("psbt", "psbt-signed")
                 "finalizepsbt" -> JSONObject().put("hex", rawTx).put("complete", true)
-                "gettransaction" -> throw org.stohncoin.wallet.runtime.CoreRpcException(
-                    "Invalid or non-wallet transaction id"
-                )
+                "gettransaction" -> {
+                    val wanted = params.optString(0)
+                    if (wanted == "txid-stuck") {
+                        JSONObject()
+                            .put("txid", wanted)
+                            .put("category", "send")
+                            .put("amount", -0.0001)
+                            .put("fee", 0.00001)
+                            .put("address", "SRecipientAddressForTests0000000000000000")
+                            .put("confirmations", 0)
+                            .put("timereceived", System.currentTimeMillis() / 1_000L)
+                    } else {
+                        throw org.stohncoin.wallet.runtime.CoreRpcException(
+                            "Invalid or non-wallet transaction id"
+                        )
+                    }
+                }
                 else -> JSONObject()
             }
 

@@ -4,6 +4,7 @@ package org.stohncoin.wallet.ui
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,6 +35,7 @@ import kotlinx.coroutines.withContext
 import org.stohncoin.wallet.core.NodeController
 import java.io.File
 import org.stohncoin.wallet.security.AppAuthManager
+import org.stohncoin.wallet.wallet.BackupStagingCleanup
 import org.stohncoin.wallet.wallet.BackupVerification
 
 /**
@@ -617,7 +619,7 @@ internal suspend fun verifySavedBackup(
     uri: Uri,
     password: CharArray
 ): BackupVerification {
-    val staged = File(context.cacheDir, "stohn-backup-verify-${System.currentTimeMillis()}.dat")
+    val staged = BackupStagingCleanup.verificationStagingFile(context.cacheDir)
     try {
         withContext(Dispatchers.IO) {
             context.contentResolver.openInputStream(uri)?.use { input ->
@@ -637,7 +639,10 @@ internal suspend fun verifySavedBackup(
         }
         return node.verifyWalletBackup(staged, password)
     } finally {
-        staged.delete()
+        if (!staged.delete() && staged.exists()) {
+            Log.w("WalletSetupScreen", "verification staging cleanup failed")
+        }
+        password.fill('\u0000')
     }
 }
 

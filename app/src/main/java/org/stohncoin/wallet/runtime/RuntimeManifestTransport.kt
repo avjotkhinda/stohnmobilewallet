@@ -32,6 +32,9 @@ object RuntimeManifestTransport {
     /** A manifest URL is short; anything longer is not one. */
     const val MAX_ENDPOINT_LENGTH = 300
 
+    /** Runtime archives on object stores can have longer paths than the manifest endpoint. */
+    const val MAX_DOWNLOAD_URL_LENGTH = 2048
+
     sealed interface Outcome {
         /** A newer document verified and is now staged; [pins] are what the next start will use. */
         data class Updated(val pins: RuntimePins) : Outcome
@@ -114,8 +117,13 @@ object RuntimeManifestTransport {
     }
 
     /** True only for a plain HTTPS URL with a host: no whitespace, no userinfo, no fragment. */
-    fun isAllowedEndpoint(url: String): Boolean {
-        if (url.isEmpty() || url.length > MAX_ENDPOINT_LENGTH) return false
+    fun isAllowedEndpoint(url: String): Boolean = isAllowedUrl(url, MAX_ENDPOINT_LENGTH)
+
+    /** The same URL rule for a runtime archive download or one of its redirects. */
+    fun isAllowedDownloadUrl(url: String): Boolean = isAllowedUrl(url, MAX_DOWNLOAD_URL_LENGTH)
+
+    private fun isAllowedUrl(url: String, maxLength: Int): Boolean {
+        if (url.isEmpty() || url.length > maxLength) return false
         if (url.any { it.code < 0x21 || it.code > 0x7e }) return false
 
         val uri = try {

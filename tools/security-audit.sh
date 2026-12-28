@@ -46,7 +46,12 @@ grep -F 'NativeLaunch.requireReady' "$NATIVE" >/dev/null || fail "native backend
 grep -F 'KeyExportGuard.requireWalletToolCommand' "$WALLET_ARGS" >/dev/null || fail "key export guard is not in the shared wallet tool argument builder"
 grep -F 'rpcallowip=127.0.0.1' "$BACKEND" >/dev/null || fail "RPC allowlist is not loopback-only"
 grep -F 'rpcbind=127.0.0.1' "$BACKEND" >/dev/null || fail "RPC bind is not loopback-only"
-grep -F 'https://' "$INSTALL" >/dev/null || fail "runtime installer lacks HTTPS enforcement"
+grep -F 'RuntimeManifestTransport.isAllowedDownloadUrl' "$INSTALL" >/dev/null \
+  || fail "runtime installer lacks the shared HTTPS URL policy"
+grep -F 'instanceFollowRedirects = false' "$INSTALL" >/dev/null \
+  || fail "runtime installer lets the platform follow redirects unchecked"
+grep -F 'redirect left HTTPS' "$INSTALL" >/dev/null \
+  || fail "runtime installer accepts a redirect off HTTPS"
 grep -F 'Integrity check failed' "$INSTALL" >/dev/null || fail "runtime integrity verification missing"
 grep -F 'safeArchivePath' "$INSTALL" >/dev/null || fail "archive path validation missing"
 grep -F 'safeLinkTarget' "$INSTALL" >/dev/null || fail "symlink containment validation missing"
@@ -64,6 +69,11 @@ grep -F 'discardCorruptPendingSends' "$NODE" >/dev/null \
   || fail "a damaged pending record has no user-confirmed way out"
 grep -F 'fun discardCorrupt()' "$PENDING" >/dev/null \
   || fail "clearing a damaged pending record does not keep the damaged text"
+grep -F 'store.recordReplacement(pending)' "$NODE" >/dev/null \
+  || fail "a fee bump does not persist its replacement relationship before broadcast"
+BACKUPCLEAN="$ROOT/app/src/main/java/org/stohncoin/wallet/wallet/BackupStagingCleanup.kt"
+grep -F 'stohn-backup-verify-' "$BACKUPCLEAN" >/dev/null \
+  || fail "backup staging cleanup misses the verification temp prefix"
 UI_SEND="$ROOT/app/src/main/java/org/stohncoin/wallet/ui/SendReceiveScreens.kt"
 grep -F 'Clear the damaged record' "$UI_SEND" >/dev/null \
   || fail "the send screen offers no way to clear a damaged pending record"

@@ -767,41 +767,119 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         }
     }
 
-    override suspend fun sendFeeBump(quote: WalletRpc.FeeBumpQuote, passphrase: CharArray?): String {
-        val secret = passphrase?.takeIf { it.isNotEmpty() }
-        try {
-            return walletMutex.withLock {
-                val rpc = walletRpc()
-                val wallet = guardStorage("Checking the wallet before increasing the fee") { rpc.walletInfo() }
-                if (wallet.encrypted && secret == null) {
-                    error("Wallet passkey is required to increase the fee")
-                }
-                val attemptSecret = secret?.copyOf()
-                try {
-                    if (attemptSecret != null) {
-                        guardStorage("Unlocking the wallet for fee increase") { rpc.unlock(attemptSecret) }
-                        attemptSecret.fill('\u0000')
+    /**
+     * Signs and broadcasts a fee-bump replacement with the same pending-intent guarantee as an
+     * ordinary send: the replacement record names both the original and replacement txids and is
+     * committed before the broadcast. A definite success or refusal settles it; an unknown
+     * outcome, a cancellation or process death leaves it blocking until the wallet reports either
+     * side of the replacement.
+     */
+    override suspend fun sendFeeBump(quote: WalletRpc.FeeBumpQuote, passphrase: CharArray?): String =
+        sendMutex.withLock {
+            val network = activeNetwork
+            val walletName = activeWalletName
+            val store = pendingStore(network, walletName)
+            if (store.isCorrupt()) throw PendingSendStateCorruptException()
+            val unresolved = pendingSendsFor(store, walletName)
+            // The transaction being replaced may already have a pending record. Any other
+            // unresolved payment still blocks the replacement, just as it blocks a new send.
+            val blocking = unresolved.filterNot { it.txid == quote.txid }
+            if (blocking.isNotEmpty()) throw PendingSendUnresolvedException(blocking)
+            val secret = passphrase?.takeIf { it.isNotEmpty() }
+            var intent: PendingSend? = null
+            try {
+                val txid = walletMutex.withLock {
+                    val rpc = WalletRpc(node(), walletName)
+                    val wallet = guardStorage("Checking the wallet before increasing the fee") { rpc.walletInfo() }
+                    if (wallet.encrypted && secret == null) {
+                        error("Wallet passkey is required to increase the fee")
                     }
-                    val hex = guardStorage("Signing the replacement transaction") { rpc.finalizeFeeBump(quote) }
-                    val replacementTxid = runCatching { WalletRpc.transactionIdOf(hex) }.getOrDefault("")
+                    val original = guardStorage("Reading the original transaction") { rpc.transaction(quote.txid) }
+                        ?: error("The original transaction could not be found in this wallet")
+                    val recipient = original.address.trim()
+                    val recipientSatoshis = kotlin.math.abs(original.amountSatoshis)
+                    require(recipient.isNotEmpty()) { "The original payment has no recipient to record" }
+                    require(recipientSatoshis > 0L) { "The original payment has no amount to record" }
+                    val attemptSecret = secret?.copyOf()
                     try {
-                        val sent = guardStorage("Broadcasting the replacement transaction") { rpc.broadcastHex(hex) }
+                        if (attemptSecret != null) {
+                            guardStorage("Unlocking the wallet for fee increase") { rpc.unlock(attemptSecret) }
+                            attemptSecret.fill('\u0000')
+                        }
+                        val hex = guardStorage("Signing the replacement transaction") { rpc.finalizeFeeBump(quote) }
+                        val replacementTxid = try {
+                            WalletRpc.transactionIdOf(hex)
+                        } catch (t: Throwable) {
+                            throw IllegalStateException("Core returned an invalid replacement transaction", t)
+                        }
+                        val pending = PendingSend(
+                            recipient = recipient,
+                            recipientSatoshis = recipientSatoshis,
+                            feeSatoshis = quote.newFeeSatoshis,
+                            createdAtMillis = System.currentTimeMillis(),
+                            createdAtElapsedRealtime = SystemClock.elapsedRealtime(),
+                            txid = replacementTxid,
+                            replacesTxid = quote.txid
+                        )
+                        // Written before the broadcast on purpose: a lost reply or process death
+                        // must leave the original/replacement relationship on disk.
+                        try {
+                            store.recordReplacement(pending)
+                        } catch (t: Throwable) {
+                            if (t.reportsStorageFailure()) {
+                                throw reportStorageFailure(t, "Saving the pending payment record")
+                            }
+                            throw t
+                        }
+                        intent = pending
+                        val sent = rpc.broadcastHex(hex)
                         sent.ifBlank { replacementTxid }
-                    } catch (t: Throwable) {
-                        // Core already holding the replacement means it is on the network.
-                        if (t.isPaymentAlreadyKnown()) replacementTxid else throw t
-                    }
-                } finally {
-                    attemptSecret?.fill('\u0000')
-                    if (attemptSecret != null) {
-                        lockAfterSecretUse(rpc)
+                    } finally {
+                        attemptSecret?.fill('\u0000')
+                        if (attemptSecret != null) {
+                            lockAfterSecretUse(rpc)
+                        }
                     }
                 }
+                // Definite success: the wallet will list the replacement, so the record has done
+                // its job. The record stays on an unknown outcome or cancellation.
+                intent?.let { pending ->
+                    runCatching { store.remove(pending) }
+                        .onFailure { Log.w("NodeController", "pending fee-bump removal failed after success", it) }
+                }
+                txid
+            } catch (t: Throwable) {
+                val storage = t.reportsStorageFailure()
+                // Core already holding the replacement means it is on the network.
+                if (t.isPaymentAlreadyKnown()) {
+                    val settled = intent?.txid.orEmpty()
+                    intent?.let { pending ->
+                        runCatching { store.remove(pending) }
+                            .onFailure { Log.w("NodeController", "pending fee-bump removal failed after already known", it) }
+                    }
+                    if (settled.isNotBlank()) return@withLock settled
+                }
+                if (storage) {
+                    if (t is StorageFailureException) throw t
+                    val reported = reportStorageFailure(t, "Sending the replacement payment")
+                    if (t.isAmbiguousBroadcast()) throw t
+                    intent?.let { pending ->
+                        runCatching { store.remove(pending) }
+                            .onFailure { Log.w("NodeController", "pending fee-bump removal failed after storage refusal", it) }
+                    }
+                    throw reported
+                }
+                if (!t.isAmbiguousBroadcast() && t !is CancellationException) {
+                    intent?.let { pending ->
+                        runCatching { store.remove(pending) }
+                            .onFailure { Log.w("NodeController", "pending fee-bump removal failed after refusal", it) }
+                    }
+                }
+                throw t
+            } finally {
+                secret?.fill('\u0000')
             }
-        } finally {
-            secret?.fill('\u0000')
         }
-    }
 
     /**
      * Asks Core to lock the wallet after a signature, even when the operation was cancelled, and
@@ -1029,7 +1107,18 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 // knows it (unconfirmed, confirmed, conflicted or abandoned) the outcome is known
                 // and the record stops blocking: a conflicted or abandoned original was replaced
                 // through RBF or cannot confirm, so it must not hold later sends forever.
-                tx == null
+                if (tx != null) {
+                    false
+                } else if (intent.replacesTxid.isNotBlank()) {
+                    // A fee-bump record also names the transaction it replaces. Core marks that
+                    // original conflicted or abandoned once the replacement takes its place, so
+                    // the relationship still settles after a restart or reorg even when the
+                    // replacement is no longer reported under its own txid.
+                    val original = rpc.transaction(intent.replacesTxid)
+                    original?.conflictedOrAbandoned != true
+                } else {
+                    true
+                }
             } else {
                 legacyTransactions == null ||
                     PendingSendReconciler.resolve(listOf(intent), legacyTransactions).isNotEmpty()

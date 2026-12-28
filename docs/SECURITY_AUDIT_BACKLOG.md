@@ -114,14 +114,19 @@ Source: `Stohn_Mobile_Wallet_Deep_Security_Audit_2026-12-27.pdf`. Items AUD-09 t
   **Verify backup** button right after a save, which reopens the exported file, decrypts and
   unpacks it (and asks Core when the node is running) without touching the live wallet. After it
   succeeds, the backup step and completion screen show "Saved and verified"; without verification
-  they show "Saved, not verified", and skipping shows "Skipped". Covered by
-  `WalletSetupVerifyBackupTest`, `WalletSetupCompletionScreenTest`, and `WalletSetupFlowTest`.
-  **Still needs:** device runs N12 and S10 for cleanup and storage failure.
-- **AUD-11 — Backup staging cleanup needs physical-device testing.** Code: all plaintext staging
-  happens in one dedicated cache directory inside one `try/finally`; `BackupStagingCleanup.purge`
-  now collects stale staging directories at cold start; covered by `BackupStagingCleanupTest`.
-  **Still needs:** device runs N12 (success, handled failure, force-stop, reboot) and S10, inspecting
-  `cache` for leftover staging or plaintext wallet files.
+  they show "Saved, not verified", and skipping shows "Skipped". The verification helper uses the
+  centralized staging file name, removes it in `finally`, and wipes its password array on success
+  and failure. Covered by `WalletSetupVerifyBackupTest` (including cleanup and password wiping),
+  `WalletSetupCompletionScreenTest`, and `WalletSetupFlowTest`.
+  **Still needs:** device runs for picker URI permission loss, provider errors, backgrounding,
+  cancellation, process death, N12 and S10.
+- **AUD-11 — Backup staging cleanup needs physical-device testing.** Code: staging uses fixed
+  cache prefixes (`stohn-backup-staging-`, `stohn-restore-`, `stohn-verify-`,
+  `stohn-backup-verify-`, `backup-verify`); `BackupStagingCleanup.purge` runs at cold start,
+  refuses symlinks, reports deletion failures to logging in `MainActivity`, and is covered by
+  `BackupStagingCleanupTest` including the exact verification filename, a symlink target and a
+  failed delete. **Still needs:** device runs N12 (success, handled failure, force-stop, reboot)
+  and S10, inspecting `cache` for leftover staging or plaintext wallet files.
 - **AUD-12 — Ambiguous payment handling is conservative but recovery-sensitive.** Code: sends are
   serialized; a pending record is written before broadcast; ambiguous broadcasts are not retried;
   reconciliation uses the funded transaction's txid; records settle on conflicted or abandoned;
@@ -134,11 +139,13 @@ Source: `Stohn_Mobile_Wallet_Deep_Security_Audit_2026-12-27.pdf`. Items AUD-09 t
 - **AUD-13 — Runtime manifest trust chain needs independent verification.** Code: `SignedRuntimeManifest`
   verifies the ECDSA P-256 signature before parsing, applies size and field limits, checks HTTPS URL
   form, hashes and a version high-water guard; `RuntimeManifestTransport` re-checks HTTPS on every
-  redirect and bounds the body; `RuntimeBackendFactory` hard-fails on a malformed or mismatched pin.
-  Covered by `SignedRuntimeManifestTest` and `RuntimeManifestTransportTest`. **Still needs:**
-  end-to-end tests for emergency replacement when the trusted signing key is compromised (rollback
-  attempts, staged manifests, old-key rejection, interrupted updates) and an independent review of
-  URL parsing at every manifest consumer, including `RuntimeInstaller.downloadVerified`.
+  redirect and bounds the body; `RuntimeInstaller.downloadVerified` now uses the same manual
+  redirect loop and shared URL policy (HTTPS, host, no credentials or fragment, three-hop cap);
+  `RuntimeBackendFactory` hard-fails on a malformed or mismatched pin. Covered by
+  `SignedRuntimeManifestTest`, `RuntimeManifestTransportTest` and `RuntimeInstallerRedirectTest`.
+  **Still needs:** end-to-end tests for emergency replacement when the trusted signing key is
+  compromised (rollback attempts, staged manifests, old-key rejection, interrupted updates) and an
+  independent review of the trust chain and URL parsing.
 - **AUD-14 — Backup KDF performance not validated on target hardware.** Code: v3 uses scrypt
   N=2^16 (about 64 MiB) with chunked AES-GCM; `BackupHeapFootprintTest` measures 83–90 MiB peak
   and about one second per phase in a fixed 128 MiB SerialGC JVM. **Still needs:** benchmarks on
@@ -147,6 +154,34 @@ Source: `Stohn_Mobile_Wallet_Deep_Security_Audit_2026-12-27.pdf`. Items AUD-09 t
 - **AUD-15 — Release and runtime signing are separate trust boundaries.** Code: app signing
   certificate, Ed25519 release-checksum key and ECDSA runtime-manifest key are separate; release
   permissions are scoped to the release job; the workflow checks the certificate against the
-  recorded baseline; checksums are signed and verified. **Still needs:** separate owners, storage,
+  recorded baseline; checksums are signed and verified.   **Still needs:** separate owners, storage,
   rotation and revocation procedures for each key, plus review of runner-temp cleanup and incident
   procedures; release-signing success does not prove runtime-manifest signing safety.
+
+## Deep security audit (28 Dec 2026)
+
+Source: `Stohn_Mobile_Wallet_Deep_Security_Audit_2026-12-28.pdf`. Items NEW-AUD-16 through NEW-AUD-18.
+
+- **NEW-AUD-16 — Verification temp filename not in cleanup allowlist.** Fixed: the shared
+  `BackupStagingCleanup.verificationStagingFile` helper now generates every verification copy
+  with the `stohn-backup-verify-` prefix, the prefix is in the cleanup allowlist, both setup and
+  Settings verification use the helper, and cleanup failure is logged in `MainActivity`. Covered
+  by `BackupStagingCleanupTest` (exact verification filename) and `WalletSetupVerifyBackupTest`.
+  **Still needs:** device validation after force-stop and reboot (N12).
+- **NEW-AUD-17 — Runtime archive downloader follows redirects automatically.** Fixed:
+  `RuntimeInstaller.downloadVerified` now disables platform redirect following, follows at most
+  `RuntimeManifestTransport.MAX_REDIRECTS` hops, validates every destination before connecting
+  with `RuntimeManifestTransport.isAllowedDownloadUrl` (HTTPS, host, no credentials or fragment),
+  and still checks the pinned SHA-256 after download. Covered by `RuntimeInstallerRedirectTest`
+  for HTTPS-to-HTTP, multi-hop, loops, malformed destinations, credentials/fragments and wrong
+  hashes. **Still needs:** independent review of the runtime trust chain (AUD-13).
+- **NEW-AUD-18 — Fee-bump path lacks visible pending-intent parity.** Fixed: `sendFeeBump` now
+  shares `sendMutex`, reads the original payment details, finalizes the replacement, and commits a
+  `PendingSend` with both `txid` (replacement) and `replacesTxid` (original) before broadcast.
+  The write atomically replaces any pending record for the original. Definite success, refusal
+  or already-known broadcast settles the record; an ambiguous result, cancellation or process
+  death keeps it and blocks other sends. Reconciliation settles when Core reports the replacement
+  or marks the original conflicted/abandoned after a restart or reorg. Covered by
+  `FeeBumpPendingParityTest`, `PendingSendTest` and `NodeControllerLockTest`. **Still needs:**
+  disposable-node failure injection for accepted-but-timeout, process death around broadcast and
+  reorg (N5/N6).
