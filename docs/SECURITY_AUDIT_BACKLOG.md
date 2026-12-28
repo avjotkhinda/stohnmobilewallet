@@ -100,15 +100,23 @@ Source: `Stohn_Mobile_Wallet_Deep_Security_Audit_2026-12-27.pdf`. Items AUD-09 t
 - **AUD-09 — Wallet setup cancellation and guided security steps.** Review required, not a
   confirmed vulnerability. Code: guided setup steps (name, backup, passkey, app lock) run in a
   fixed order; `BackHandler` and `advance()` ignore presses while `working`; the completion screen
-  now names each step as done or skipped and warns when no backup was saved and when no passkey
-  was set (`SendingNeedsPasskeyNote`). Covered by `WalletSetupStepOrderTest`. **Still needs:**
+  now names each step as done or skipped, shows the backup as "Saved and verified",
+  "Saved, not verified", or "Skipped", and warns when no backup was saved and when no passkey
+  was set (`SendingNeedsPasskeyNote`). Covered by `WalletSetupStepOrderTest` and
+  `WalletSetupCompletionScreenTest`. **Still needs:**
   tests for process recreation, back navigation, cancellation and state restoration at every setup
   step on a device, plus a physical-device run of the legacy-PIN and biometric checks (L11–L15).
-- **AUD-10 — Backup saved does not mean backup verified.** Code: the setup screen now labels a
-  saved backup "Backup saved (not yet verified)" and points to Test Backup; Test Backup already
+- **AUD-10 — Backup saved does not mean backup verified.** Code: the setup backup step labels a
+  saved backup "Backup saved, not verified" and points to Test Backup; Test Backup already
   reopens, decrypts and validates the container and, with the node running, asks Stohn Core to open
   the wallet, without touching the live wallet; `BackupVerification` distinguishes saved from
-  verified and reports `coreChecked`. **Done in code:** the setup backup step now offers an optional **Verify backup** button right after a save, which reopens the exported file, decrypts and unpacks it (and asks Core when the node is running) without touching the live wallet. **Still needs:** device runs N12 and S10 for cleanup and storage failure.
+  verified and reports `coreChecked`. **Done in code:** the setup backup step offers an optional
+  **Verify backup** button right after a save, which reopens the exported file, decrypts and
+  unpacks it (and asks Core when the node is running) without touching the live wallet. After it
+  succeeds, the backup step and completion screen show "Saved and verified"; without verification
+  they show "Saved, not verified", and skipping shows "Skipped". Covered by
+  `WalletSetupVerifyBackupTest`, `WalletSetupCompletionScreenTest`, and `WalletSetupFlowTest`.
+  **Still needs:** device runs N12 and S10 for cleanup and storage failure.
 - **AUD-11 — Backup staging cleanup needs physical-device testing.** Code: all plaintext staging
   happens in one dedicated cache directory inside one `try/finally`; `BackupStagingCleanup.purge`
   now collects stale staging directories at cold start; covered by `BackupStagingCleanupTest`.
