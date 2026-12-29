@@ -44,7 +44,19 @@ class NodeControllerPruneModeTest {
         stateFlow = NodeController::class.java.getDeclaredField("_state").apply { isAccessible = true }.get(node)
             as kotlinx.coroutines.flow.MutableStateFlow<NodeController.State>
         previousDataDir = dataDirField.get(node) as File
+        NodeController::class.java.getDeclaredField("activeNetwork").apply { isAccessible = true }
+            .set(node, RuntimeBackend.Network.MAINNET)
         activeWalletField.set(node, "stohn-wallet")
+        @Suppress("UNCHECKED_CAST")
+        val networkFlow = NodeController::class.java.getDeclaredField("_activeNetwork")
+            .apply { isAccessible = true }.get(node)
+            as kotlinx.coroutines.flow.MutableStateFlow<RuntimeBackend.Network>
+        networkFlow.value = RuntimeBackend.Network.MAINNET
+        @Suppress("UNCHECKED_CAST")
+        val walletFlow = NodeController::class.java.getDeclaredField("_activeWallet")
+            .apply { isAccessible = true }.get(node)
+            as kotlinx.coroutines.flow.MutableStateFlow<String?>
+        walletFlow.value = "stohn-wallet"
         storageFailureField.set(node, null)
         stateFlow.value = NodeController.State(status = NodeController.Status.STOPPED)
         // Reset prune mode to FULL for a clean baseline.

@@ -45,6 +45,20 @@ class FeeBumpPendingParityTest {
         context = ApplicationProvider.getApplicationContext()
         context.getSharedPreferences("stohn_wallet", Context.MODE_PRIVATE).edit().clear().commit()
         node = NodeController.get(context)
+        NodeController::class.java.getDeclaredField("activeNetwork").apply { isAccessible = true }
+            .set(node, RuntimeBackend.Network.MAINNET)
+        NodeController::class.java.getDeclaredField("activeWalletName").apply { isAccessible = true }
+            .set(node, "stohn-wallet")
+        @Suppress("UNCHECKED_CAST")
+        val networkFlow = NodeController::class.java.getDeclaredField("_activeNetwork")
+            .apply { isAccessible = true }.get(node)
+            as kotlinx.coroutines.flow.MutableStateFlow<RuntimeBackend.Network>
+        networkFlow.value = RuntimeBackend.Network.MAINNET
+        @Suppress("UNCHECKED_CAST")
+        val walletFlow = NodeController::class.java.getDeclaredField("_activeWallet")
+            .apply { isAccessible = true }.get(node)
+            as kotlinx.coroutines.flow.MutableStateFlow<String?>
+        walletFlow.value = "stohn-wallet"
         val store = (NodeController::class.java.getDeclaredField("pendingSendStore")
             .apply { isAccessible = true }.get(node) as PendingSendStore)
         store.clear()
