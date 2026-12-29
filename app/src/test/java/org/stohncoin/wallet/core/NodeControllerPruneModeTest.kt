@@ -4,7 +4,13 @@ import android.content.Context
 import android.content.SharedPreferences
 import java.io.File
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.withLock
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -174,6 +180,37 @@ class NodeControllerPruneModeTest {
         } finally {
             networkField.set(node, previousNetwork)
         }
+    }
+
+    @Test
+    fun `applyPruneMode waits for a wallet operation to finish`() = runBlocking {
+        val dir = File(context.cacheDir, "prune-wait-${System.currentTimeMillis()}").apply { mkdirs() }
+        val block = File(dir, "blocks/blk00000.dat").apply {
+            parentFile?.mkdirs()
+            writeBytes(ByteArray(64))
+        }
+        dataDirField.set(node, dir)
+        val mutex = NodeController::class.java.getDeclaredField("walletMutex").apply { isAccessible = true }
+            .get(node) as kotlinx.coroutines.sync.Mutex
+        val held = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val holder = launch(Dispatchers.Default) {
+            mutex.withLock {
+                held.complete(Unit)
+                release.await()
+            }
+        }
+        held.await()
+        val change = async(Dispatchers.Default) { node.applyPruneMode(NodeStorage.Mode.MINIMAL) }
+        delay(200)
+        assertFalse("a prune-mode change must wait for the wallet operation", change.isCompleted)
+        assertEquals("the prune mode must not change while the wallet lock is held", NodeStorage.Mode.FULL, node.pruneMode())
+        assertTrue("the chain must stay while the wallet lock is held", block.isFile)
+        release.complete(Unit)
+        change.await()
+        holder.join()
+        assertEquals("the new prune mode must be saved", NodeStorage.Mode.MINIMAL, node.pruneMode())
+        assertFalse("the chain is cleared after the wallet operation finishes", block.exists())
     }
 
     @Test

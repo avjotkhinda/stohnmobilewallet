@@ -2051,38 +2051,44 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
      * database that is about to be deleted.
      */
     suspend fun applyPruneMode(mode: NodeStorage.Mode): NodeStorage.Usage = withContext(Dispatchers.IO) {
-        val previous = pruneMode()
-        if (mode == previous) return@withContext NodeStorage.Usage(0L, 0)
-        val wasRunning = _state.value.isRunning || _state.value.status == Status.STOPPING
-        if (wasRunning) {
-            stop()
-            repeat(60) {
-                if (_state.value.status == Status.STOPPED) return@repeat
-                delay(250)
+        // Serialize with wallet operations and sends: stopping Core to clear and restart the
+        // chain must not run mid-wallet work or mid-broadcast.
+        sendMutex.withLock {
+            walletMutex.withLock wallet@ {
+                val previous = pruneMode()
+                if (mode == previous) return@wallet NodeStorage.Usage(0L, 0)
+                val wasRunning = _state.value.isRunning || _state.value.status == Status.STOPPING
+                if (wasRunning) {
+                    stop()
+                    repeat(60) {
+                        if (_state.value.status == Status.STOPPED) return@repeat
+                        delay(250)
+                    }
+                    check(_state.value.status == Status.STOPPED) {
+                        "The node did not stop, so the chain database was left alone"
+                    }
+                    // The service clears the backend before Core's process is gone; give it a moment so the
+                    // delete never races a dying writer.
+                    delay(1200)
+                }
+                // Clear the chain before saving the new mode: a crash between the two leaves an empty
+                // chain under the old mode, which Core starts safely, never an old chain under a new mode.
+                val freed = runCatching { NodeStorage.resetChainData(dataDir, activeNetwork) }.getOrElse { failure ->
+                    if (wasRunning) start()
+                    throw failure
+                }
+                // Persist the new mode only after the chain was cleared: a failed write must not leave a
+                // mode recorded against a chain that still exists. Commit synchronously so a failure is
+                // reported instead of being lost.
+                val modeEditor = prefs.edit().putString(KEY_PRUNE_MODE, mode.name)
+                if (!modeEditor.commit()) {
+                    if (wasRunning) start()
+                    error("Could not save the storage mode; try again")
+                }
+                if (wasRunning) start()
+                freed
             }
-            check(_state.value.status == Status.STOPPED) {
-                "The node did not stop, so the chain database was left alone"
-            }
-            // The service clears the backend before Core's process is gone; give it a moment so the
-            // delete never races a dying writer.
-            delay(1200)
         }
-        // Clear the chain before saving the new mode: a crash between the two leaves an empty
-        // chain under the old mode, which Core starts safely, never an old chain under a new mode.
-        val freed = runCatching { NodeStorage.resetChainData(dataDir, activeNetwork) }.getOrElse { failure ->
-            if (wasRunning) start()
-            throw failure
-        }
-        // Persist the new mode only after the chain was cleared: a failed write must not leave a
-        // mode recorded against a chain that still exists. Commit synchronously so a failure is
-        // reported instead of being lost.
-        val modeEditor = prefs.edit().putString(KEY_PRUNE_MODE, mode.name)
-        if (!modeEditor.commit()) {
-            if (wasRunning) start()
-            error("Could not save the storage mode; try again")
-        }
-        if (wasRunning) start()
-        freed
     }
 
     /**
