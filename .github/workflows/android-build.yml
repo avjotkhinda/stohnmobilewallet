@@ -235,14 +235,15 @@ jobs:
     # the token needs actions: read; without this it inherits the repository default and the check
     # fails on scope instead of on a missing commit. Artifact upload uses the runner's own runtime
     # token, so it does not need actions: write here.
-    # The record is pushed to main with STOHN_RELEASE_RECORD_TOKEN when it is set: a push made with
-    # GITHUB_TOKEN starts no workflow run, so the commit could not trigger the required checks.
+    # The record is pushed to main with STOHN_RELEASE_RECORD_TOKEN when it is set. A push made with
+    # the runner's GITHUB_TOKEN starts no workflow run, so this job dispatches the workflow itself
+    # after such a push to cover the recorded commit.
     # When that token is unset, the record is committed on a release-record/ branch with the
     # runner's token and offered as a pull request, so contents: write and pull-requests: write are
     # needed for the branch push and the pull request. Every other job declares contents: read.
     permissions:
       contents: write
-      actions: read
+      actions: write
       pull-requests: write
     outputs:
       signed: ${{ steps.signing.outputs.configured }}
@@ -458,6 +459,11 @@ jobs:
             # refuses the push (a protected branch) needs a pull request, and a pull request made
             # with GITHUB_TOKEN needs the repository setting that lets Actions open one.
             if git push origin HEAD:main; then
+              # A push made with the runner's GITHUB_TOKEN starts no workflow run, so dispatch CI on
+              # the recorded commit ourselves when no release-record token was provided.
+              if [ -z "${STOHN_RELEASE_RECORD_TOKEN:-}" ]; then
+                gh workflow run android-build --ref main || true
+              fi
               exit 0
             fi
             echo "::notice title=Release record offered as a pull request::main refused the record push; it is pushed to a release-record branch and offered as a pull request."
