@@ -227,6 +227,27 @@ class WalletBackupManagerTest {
     }
 
     @Test
+    fun `the password is wiped when a packaging or restore check fails before work starts`() {
+        val manager = newManager(cacheDir(), filesDir(), FakeRuntime(temporaryFolder.root))
+        val source = snapshot("package-check.dat")
+        val packageChars = password.toCharArray()
+        val packaging = runCatching {
+            manager.packageMigrationSnapshot(source, source, packageChars, "stohn-wallet", 1L)
+        }.exceptionOrNull()
+        assertNotNull("packaging the snapshot onto itself must fail", packaging)
+        assertTrue("packaging must wipe the password on an early check", packageChars.all { it == '\u0000' })
+
+        val backup = backupFile("validation.stohnbackup")
+        val restoreChars = password.toCharArray()
+        val existing = temporaryFolder.newFile("existing-wallet.dat")
+        val restore = runCatching {
+            runBlocking { manager.restoreCoreBackup(backup, restoreChars, existing) }
+        }.exceptionOrNull()
+        assertNotNull("restoring over an existing wallet must fail", restore)
+        assertTrue("restore must wipe the password on an early check", restoreChars.all { it == '\u0000' })
+    }
+
+    @Test
     fun `packaging leaves no plaintext behind and wipes the password`() {
         val cacheDir = cacheDir()
         val captured = password.toCharArray()

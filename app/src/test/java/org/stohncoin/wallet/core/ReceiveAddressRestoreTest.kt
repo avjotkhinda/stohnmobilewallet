@@ -125,7 +125,12 @@ class ReceiveAddressRestoreTest {
         )
         val destination = File(temporaryFolder.root, "restored-wallet")
 
-        val result = node.restoreWalletBackup(backup, password.toCharArray(), destination)
+        val result = node.restoreWalletBackup(
+            backup,
+            password.toCharArray(),
+            destination,
+            RuntimeBackend.Network.MAINNET
+        )
 
         assertTrue("the restored wallet must be loaded", result.walletLoaded)
         assertTrue("the saved address list must be restored", result.receiveAddressesRestored)
@@ -145,5 +150,34 @@ class ReceiveAddressRestoreTest {
             ),
             node.receiveAddresses()
         )
+    }
+
+    @Test
+    fun `restore is refused when the active network changed after selection`() = runBlocking {
+        val fake = FakeBackupNode(temporaryFolder.newFolder("runtime"))
+        backendField.set(node, fake)
+        activeWalletField.set(node, "stohn-wallet")
+        val backup = temporaryFolder.newFile("selected-on-testnet.stohnbackup").apply {
+            writeBytes(byteArrayOf(1, 2, 3))
+        }
+        val destination = File(temporaryFolder.root, "restored-wallet")
+        val password = "password".toCharArray()
+
+        val failure = runCatching {
+            node.restoreWalletBackup(
+                backup,
+                password,
+                destination,
+                RuntimeBackend.Network.TESTNET
+            )
+        }.exceptionOrNull()
+
+        assertTrue("the restore must be refused: $failure", failure != null)
+        assertTrue("the refused restore must wipe the password", password.all { it == '\u0000' })
+        assertTrue(
+            "the failure must name the network change: $failure",
+            failure!!.message.orEmpty().contains("network changed")
+        )
+        assertTrue("no wallet may be installed", !destination.exists())
     }
 }

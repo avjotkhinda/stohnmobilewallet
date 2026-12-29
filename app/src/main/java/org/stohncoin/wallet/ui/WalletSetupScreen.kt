@@ -131,9 +131,9 @@ fun WalletSetupPage(
             working = false
             return@rememberLauncherForActivityResult
         }
-        val passChars = backupPassword.toCharArray()
         scope.launch {
             working = true
+            val passChars = backupPassword.toCharArray()
             try {
                 if (writeBackup != null) writeBackup(context, uri, passChars)
                 else saveWalletBackupToUri(context, node, uri, passChars)
@@ -146,6 +146,7 @@ fun WalletSetupPage(
             } catch (t: Throwable) {
                 backupError = t.message ?: "The backup could not be saved"
             } finally {
+                passChars.fill('\u0000')
                 working = false
             }
         }
@@ -309,9 +310,9 @@ fun WalletSetupPage(
                             OutlinedButton(
                                 onClick = {
                                     val uri = backupUri ?: return@OutlinedButton
-                                    val chars = backupPassword.toCharArray()
                                     scope.launch {
                                         verifyingBackup = true
+                                        val chars = backupPassword.toCharArray()
                                         try {
                                             val verification = verifySavedBackup(context, node, uri, chars)
                                             backupVerification = verification
@@ -505,12 +506,16 @@ fun WalletSetupPage(
                                         runCatching {
                                             AppAuthManager.setPin(context, pin)
                                         }
-                                            .onSuccess {
-                                                pin = ""
-                                                pinConfirm = ""
-                                                pinError = null
-                                                appLockSet = true
-                                                toast(context, "App lock is on")
+                                            .onSuccess { saved ->
+                                                if (saved) {
+                                                    pin = ""
+                                                    pinConfirm = ""
+                                                    pinError = null
+                                                    appLockSet = true
+                                                    toast(context, "App lock is on")
+                                                } else {
+                                                    pinError = "The PIN could not be saved. Try again."
+                                                }
                                             }
                                             .onFailure {
                                                 pinError = it.message ?: "The PIN could not be saved"

@@ -7,11 +7,13 @@ import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.stohncoin.wallet.runtime.RuntimeBackend
 
 @RunWith(RobolectricTestRunner::class)
 class NodeControllerPruneModeTest {
@@ -117,6 +119,33 @@ class NodeControllerPruneModeTest {
             assertEquals("a failed save must not write the mode", null, realPrefs.getString("prune_mode", null))
         } finally {
             prefsField.set(node, realPrefs)
+        }
+    }
+
+    @Test
+    fun `applyPruneMode resets only the active testnet chain`() = runBlocking {
+        val dir = File(context.cacheDir, "prune-testnet-${System.currentTimeMillis()}").apply { mkdirs() }
+        val mainnetBlock = File(dir, "blocks/blk00000.dat").apply {
+            parentFile?.mkdirs()
+            writeBytes(ByteArray(64))
+        }
+        val testnetBlock = File(dir, "testnet3/blocks/blk00000.dat").apply {
+            parentFile?.mkdirs()
+            writeBytes(ByteArray(32))
+        }
+        dataDirField.set(node, dir)
+        val networkField =
+            NodeController::class.java.getDeclaredField("activeNetwork").apply { isAccessible = true }
+        val previousNetwork = networkField.get(node)
+        networkField.set(node, RuntimeBackend.Network.TESTNET)
+        try {
+            val freed = node.applyPruneMode(NodeStorage.Mode.MINIMAL)
+
+            assertEquals(32L, freed.bytes)
+            assertFalse("testnet chain must be cleared", testnetBlock.exists())
+            assertTrue("mainnet chain must be kept", mainnetBlock.isFile)
+        } finally {
+            networkField.set(node, previousNetwork)
         }
     }
 

@@ -165,12 +165,25 @@ class LockScreenTest {
         val calls = mutableListOf<String>()
 
         val message = recoverBiometricAfterFailure(
-            turnOff = { calls += "turnOff" },
+            turnOff = { calls += "turnOff"; true },
             deleteKey = { calls += "deleteKey" }
         )
 
         assertEquals(listOf("turnOff", "deleteKey"), calls)
         assertEquals(BIOMETRIC_RESET_MESSAGE, message)
+    }
+
+    @Test
+    fun `a failed biometric reset save leaves the state and key unchanged and reports it`() {
+        val calls = mutableListOf<String>()
+
+        val message = recoverBiometricAfterFailure(
+            turnOff = { calls += "turnOff"; false },
+            deleteKey = { calls += "deleteKey" }
+        )
+
+        assertEquals(listOf("turnOff"), calls)
+        assertEquals(BIOMETRIC_RESET_SAVE_FAILED_MESSAGE, message)
     }
 
     @Test

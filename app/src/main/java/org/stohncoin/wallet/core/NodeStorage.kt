@@ -2,6 +2,7 @@ package org.stohncoin.wallet.core
 
 import java.io.File
 import java.util.Locale
+import org.stohncoin.wallet.runtime.RuntimeBackend
 
 /**
  * Chain-storage accounting and prune-mode rules for the local node.
@@ -28,6 +29,19 @@ object NodeStorage {
      * every backup artefact live next to these and are never in the list.
      */
     private val CHAIN_DIRECTORIES = listOf("blocks", "chainstate", "indexes")
+
+    /**
+     * Core keeps mainnet's chain in [dataDir] and testnet's chain below `testnet3`. The returned
+     * path is checked so a symlinked `testnet3` cannot redirect a reset outside [dataDir].
+     */
+    fun chainDirectory(dataDir: File, network: RuntimeBackend.Network): File {
+        if (network == RuntimeBackend.Network.MAINNET) return dataDir
+        val testnet = File(dataDir, "testnet3")
+        require(testnet.canonicalFile.parentFile?.canonicalPath == dataDir.canonicalPath) {
+            "Refusing to use a chain directory outside the node data directory"
+        }
+        return testnet
+    }
 
     /** Total bytes and file count under [root]; a missing directory measures as empty. */
     fun measure(root: File): Usage {
@@ -68,33 +82,36 @@ object NodeStorage {
      * Each directory is renamed out of Core's view before it is deleted. A crash during the delete
      * then leaves a `.reset-` copy that Core ignores, never a half-deleted chain directory.
      */
-    fun resetChainData(dataDir: File): Usage {
+    fun resetChainData(dataDir: File, network: RuntimeBackend.Network): Usage {
         require(dataDir.isDirectory) { "The node data directory does not exist" }
-        cleanupStagedDeletes(dataDir)
-        val before = measure(dataDir)
+        val chainRoot = chainDirectory(dataDir, network)
+        // A testnet node may not have created testnet3 yet. There is no chain to clear then.
+        if (!chainRoot.isDirectory) return Usage(0L, 0)
+        cleanupStagedDeletes(dataDir, network)
+        val before = measure(chainRoot)
         val stamp = System.currentTimeMillis()
         val staged = mutableListOf<File>()
         for (name in CHAIN_DIRECTORIES) {
-            val target = File(dataDir, name)
-            require(target.parentFile?.canonicalPath == dataDir.canonicalPath) {
-                "Refusing to delete outside the node data directory"
+            val target = File(chainRoot, name)
+            require(target.parentFile?.canonicalPath == chainRoot.canonicalPath) {
+                "Refusing to delete outside the active chain directory"
             }
             if (!target.exists()) continue
-            val trash = File(dataDir, "$name.reset-$stamp")
-            require(trash.parentFile?.canonicalPath == dataDir.canonicalPath) {
-                "Refusing to delete outside the node data directory"
+            val trash = File(chainRoot, "$name.reset-$stamp")
+            require(trash.parentFile?.canonicalPath == chainRoot.canonicalPath) {
+                "Refusing to delete outside the active chain directory"
             }
             if (!target.renameTo(trash)) {
-                error("Unable to remove ${target.name} from the node data directory")
+                error("Unable to remove ${target.name} from the active chain directory")
             }
             staged += trash
         }
         for (trash in staged) {
             if (trash.exists() && !trash.deleteRecursively()) {
-                error("Unable to remove ${trash.name} from the node data directory")
+                error("Unable to remove ${trash.name} from the active chain directory")
             }
         }
-        val after = measure(dataDir)
+        val after = measure(chainRoot)
         return Usage(
             bytes = (before.bytes - after.bytes).coerceAtLeast(0L),
             files = (before.files - after.files).coerceAtLeast(0)
@@ -109,25 +126,26 @@ object NodeStorage {
      * first, then the staged copies, so Core never sees a half-cleared chain. Wallet, config and
      * the RPC cookie are never in either list.
      */
-    fun cleanupStagedDeletes(dataDir: File) {
-        if (!dataDir.isDirectory) return
-        val staged = dataDir.listFiles().orEmpty().filter { entry ->
+    fun cleanupStagedDeletes(dataDir: File, network: RuntimeBackend.Network) {
+        val chainRoot = chainDirectory(dataDir, network)
+        if (!chainRoot.isDirectory) return
+        val staged = chainRoot.listFiles().orEmpty().filter { entry ->
             CHAIN_DIRECTORIES.any { entry.name.startsWith("$it.reset-") } &&
-                entry.parentFile?.canonicalPath == dataDir.canonicalPath
+                entry.parentFile?.canonicalPath == chainRoot.canonicalPath
         }
         if (staged.isEmpty()) return
         for (name in CHAIN_DIRECTORIES) {
-            val target = File(dataDir, name)
-            require(target.parentFile?.canonicalPath == dataDir.canonicalPath) {
-                "Refusing to delete outside the node data directory"
+            val target = File(chainRoot, name)
+            require(target.parentFile?.canonicalPath == chainRoot.canonicalPath) {
+                "Refusing to delete outside the active chain directory"
             }
             if (target.exists() && !target.deleteRecursively()) {
-                error("Unable to remove ${target.name} from the node data directory")
+                error("Unable to remove ${target.name} from the active chain directory")
             }
         }
         for (entry in staged) {
             if (entry.exists() && !entry.deleteRecursively()) {
-                error("Unable to remove ${entry.name} from the node data directory")
+                error("Unable to remove ${entry.name} from the active chain directory")
             }
         }
     }

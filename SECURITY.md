@@ -86,6 +86,11 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   user wait out that block again (at most fifteen minutes). The delays start at thirty seconds and
   double to a fifteen-minute cap; `docs/APP_LOCK_DEVICE_MATRIX.md` is the plan for raising them.
   Biometric unlock cannot be enabled unless a PIN backs it (clearing the PIN clears biometric too).
+  Every commit for the PIN, biometric unlock, clear-PIN and re-lock grace settings reports failure.
+  Settings and setup change their shown state, delete the biometric key or show success only after
+  the commit succeeds; a failed attempt or throttle write returns `Unavailable` and grants nothing.
+  A failed biometric reset on the lock screen leaves the preference and key unchanged and asks for
+  the PIN.
 - The lock gates cold start and every return from background after a configurable grace period
   (immediately / 30 seconds by default / 2 minutes), measured with the monotonic `elapsedRealtime`
   clock, so moving the wall clock cannot shorten the grace. A reboot resets that clock, so a stored
@@ -141,7 +146,8 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
 
 The wallet passkey and the backup password cross the app as a caller-owned `CharArray` and are
 wiped as soon as their one use is over: the send path unlocks Core, sends and re-locks; the backup
-path derives a key and drops the bytes; every UI path fills its array with NULs in a `finally`.
+path derives a key and drops the bytes; every UI path and backup check fills its array with NULs in
+a `finally`, including validation failures before any work starts.
 `PinHasher` passes its `CharArray` to `PBEKeySpec` and clears the spec's copy afterwards. The
 scrypt KDF encodes the characters to UTF-8 bytes through `Utf8Chars` instead of building a
 `String`, then wipes those bytes. Neither derivation path adds an immutable `String` copy. This is depth, not protection: the `String` that Compose's text field hands over is
@@ -269,7 +275,8 @@ copies the chosen file into app cache for verification and removes it afterwards
   silently left out.
 - A restore that imports the wallet but cannot open it in Core is reported as a finished restore,
   not as a failure: the wallet file is already on disk, so retrying the restore would be refused
-  and the user would be told a restore failed when it did not. The same rule applies when the
+  and the user would be told a restore failed when it did not. The previous active wallet stays
+  active and saved; the restored wallet stays on disk for later use. The same rule applies when the
   address-book labels cannot be re-applied. In both cases the user is told what is missing
   ("Wallet restored, but the app could not open it." or "Wallet restored. Your saved address
   labels could not be restored.") rather than that the restore failed.
@@ -279,11 +286,14 @@ copies the chosen file into app cache for verification and removes it afterwards
   replaceable (RBF), and requires a second acknowledgement when the fee is above 10 percent of the
   amount. Transaction details show the RBF status, mark Abandoned or Conflicted transactions and
   list conflicting txids.
-- Backup staging uses app-private cache entries with a fixed allowlist of prefixes
-  (`stohn-backup-staging-`, `stohn-restore-`, `stohn-verify-`, `stohn-backup-verify-`,
-  `backup-verify`). Each operation removes its own entry in `try/finally`; cold start purges stale
-  entries left by a force-stop or crash, skips symlinks, and logs cleanup failures. Backup
-  verification also wipes its password array on success and failure.
+- Backup and import staging uses app-private cache entries with a fixed allowlist of prefixes
+  (`stohn-backup-`, `stohn-restore-`, `stohn-verify-`, `wallet-import-`, `backup-verify`).
+  Each operation removes its own entry in `try/finally`; cold start purges stale entries left by
+  a force-stop or crash, including the hidden BackupCrypto temporary files
+  (`.output.<uuid>.part` and `.output.<uuid>.migrate`), skips symlinks, and logs cleanup failures. Backup verification also
+  wipes its password array on success and failure. At cold start and before Core starts, stale
+  Core wallet snapshots named `backup-*.dat` and wallet-tool workspace directories
+  (`migration-inspect-*`, `migration-import-*`) are also purged from the node data directory.
 
 The backup password is the only thing protecting a written backup. It is never stored (not even
 hashed), never recoverable in-app, and losing it means losing the backup. It is separate from the
@@ -315,9 +325,10 @@ The controls above describe what the source does, not what has been proven. The 
   free space, disk full during sync and at startup, wallet and send writes, payment checks, prune
   mode changes, settings and network writes, backup/restore/import, and recovery. JVM tests use
   fake RPC failures, and the app matches storage errors by their message text. A Core that keeps
-  answering status while its chain write fails can stay in SYNCING. Settings writes for inbound
-  peers, custom peers, payment notifications and network switches check the commit result; a
-  failed save reports an error and keeps a running node on its old network.
+  answering status while its chain write fails can stay in SYNCING. Settings writes for inbound peers, custom peers, payment notifications and network switches check the commit result; a
+  failed save reports an error and keeps a running node on its old network. Network switches and
+  peer restarts hold the send and wallet locks, wallet operations capture the network and wallet
+  together, and a restore is refused when the active network changed after the backup was selected.
 - The runtime update path (`RuntimeManifestTransport` plus `SignedRuntimeManifest`) is live:
   `RELEASE_PUBLIC_KEY` is published and `MANIFEST_URL` points at the signed v2 manifest
   (`runtime/manifest.txt`). At app start the app fetches it over HTTPS, verifies its ECDSA P-256

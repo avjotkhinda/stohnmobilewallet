@@ -124,9 +124,10 @@ JVM.
    saved receive address list from the backup is merged into the restored wallet's list too, so
    old receiving addresses stay visible under Wallet Address Aggregation.
 6. The restored wallet is then loaded and becomes the active wallet. If the wallet was installed
-   but Core could not open it, or the labels or receive address list could not be written, the app
-   reports a finished restore with the missing part named. Retrying is refused because the
-   restored wallet already exists.
+   but Core could not open it, the previous active wallet stays active and saved; the restored
+   wallet remains on disk and can be opened from the wallet list later. The app reports a finished
+   restore with the missing part named. If the labels or receive address list could not be written,
+   it reports the same way. Retrying is refused because the restored wallet already exists.
 
 ## Recovering from a locked data directory
 

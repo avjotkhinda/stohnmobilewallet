@@ -23,6 +23,7 @@ import androidx.fragment.app.FragmentActivity
 import org.stohncoin.wallet.core.AppUpdate
 import org.stohncoin.wallet.core.NodeController
 import org.stohncoin.wallet.core.PaymentNotifier
+import org.stohncoin.wallet.runtime.RuntimeBackend
 import org.stohncoin.wallet.runtime.RuntimeManifest
 import org.stohncoin.wallet.runtime.RuntimeManifestTransport
 import org.stohncoin.wallet.runtime.RuntimeTemp
@@ -33,6 +34,7 @@ import org.stohncoin.wallet.ui.LockScreen
 import org.stohncoin.wallet.ui.StohnWalletScreen
 import org.stohncoin.wallet.ui.failureCause
 import org.stohncoin.wallet.ui.toast
+import org.stohncoin.wallet.wallet.BackupStagingCleanup
 
 class MainActivity : FragmentActivity() {
     private val notificationPermission = registerForActivityResult(
@@ -74,23 +76,44 @@ class MainActivity : FragmentActivity() {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         val node = NodeController.get(applicationContext)
-        // A process that dies mid-run leaves PRoot's unpacked loader in the app cache. Collect it
-        // at start, but only while no node is running so a live process keeps its own files.
-        if (!node.state.value.isRunning) {
-            Thread { runCatching { RuntimeTemp.purge(cacheDir) } }.start()
-        }
-        // Collect plaintext backup staging left by a killed export or restore. This runs at cold
-        // start, when no backup operation can be in flight in this process.
-        Thread {
-            try {
-                val removed = org.stohncoin.wallet.wallet.BackupStagingCleanup.purge(cacheDir) { failed, error ->
-                    Log.w("MainActivity", "backup staging cleanup failed for ${failed.name}", error)
+        // Run this cleanup once per process. A rotation or system dialog must not purge files
+        // that a backup, import or verification in this process is still using.
+        if (beginStartupCleanup()) {
+            val nodeStopped = !node.state.value.isRunning
+            val appContext = applicationContext
+            Thread {
+                if (nodeStopped) {
+                    // A process that dies mid-run leaves PRoot's unpacked loader in the app cache.
+                    runCatching { RuntimeTemp.purge(cacheDir) }
+                        .onFailure { Log.w("MainActivity", "PRoot temp cleanup failed", it) }
                 }
-                if (removed > 0) Log.i("MainActivity", "removed $removed stale backup staging entries")
-            } catch (t: Throwable) {
-                Log.w("MainActivity", "backup staging cleanup failed", t)
-            }
-        }.start()
+                // A killed backup, import or wallet migration can leave a plaintext Core wallet
+                // snapshot or migration workspace in the node data directory. This runs once per
+                // process before any backup or migration operation in this process can start.
+                try {
+                    val dataDir = RuntimeBackend.dataDirectory(appContext)
+                    val removedSnapshots = BackupStagingCleanup.purgeCoreSnapshots(dataDir) { failed, error ->
+                        Log.w("MainActivity", "Core wallet snapshot cleanup failed for ${failed.name}", error)
+                    }
+                    val removedWorkspaces = BackupStagingCleanup.purgeMigrationWorkspaces(dataDir) { failed, error ->
+                        Log.w("MainActivity", "wallet migration workspace cleanup failed for ${failed.name}", error)
+                    }
+                    if (removedSnapshots > 0) Log.i("MainActivity", "removed $removedSnapshots stale Core wallet snapshots")
+                    if (removedWorkspaces > 0) Log.i("MainActivity", "removed $removedWorkspaces stale wallet migration workspaces")
+                } catch (t: Throwable) {
+                    Log.w("MainActivity", "Core wallet staging cleanup failed", t)
+                }
+                // Collect plaintext backup and import staging left by a killed operation.
+                try {
+                    val removed = BackupStagingCleanup.purge(cacheDir) { failed, error ->
+                        Log.w("MainActivity", "backup staging cleanup failed for ${failed.name}", error)
+                    }
+                    if (removed > 0) Log.i("MainActivity", "removed $removed stale backup staging entries")
+                } catch (t: Throwable) {
+                    Log.w("MainActivity", "backup staging cleanup failed", t)
+                }
+            }.start()
+        }
         // The runtime update path. While RuntimeManifest.MANIFEST_URL is blank this is a no-op that
         // makes no request at all; a failed fetch only declines, leaving the pins in force untouched.
         Thread {
@@ -173,6 +196,18 @@ class MainActivity : FragmentActivity() {
     }
 
     companion object {
+        @Volatile private var startupCleanupStarted = false
+
+        /** Returns true only for the first activity creation in this process. */
+        private fun beginStartupCleanup(): Boolean {
+            if (startupCleanupStarted) return false
+            synchronized(this) {
+                if (startupCleanupStarted) return false
+                startupCleanupStarted = true
+            }
+            return true
+        }
+
         @Volatile private var crashHandlerInstalled = false
 
         /** Installs the persistent handler once per process, never once per activity recreation. */

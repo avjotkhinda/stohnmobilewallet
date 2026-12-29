@@ -145,6 +145,20 @@ class SignedRuntimeManifestTest {
         )
     }
 
+    @Test fun archiveUrlsMustFollowTheSharedHttpsUrlRule() {
+        for (bad in listOf(
+            "https://user@example.invalid/stohn-3.3-aarch64-linux-gnu.tar.gz",
+            "https://example.invalid/stohn-3.3-aarch64-linux-gnu.tar.gz#fragment"
+        )) {
+            val payload = String(SignedRuntimeManifest.canonical(pins().copy(coreUrl = bad)), Charsets.US_ASCII)
+            val signed = payload + "signature " + sign(payload.toByteArray(), keyPair) + "\n"
+            assertEquals(
+                "Runtime manifest core-url must be a plain HTTPS URL",
+                refusal { SignedRuntimeManifest.verifyDocument(signed.toByteArray(), publicKeyOf(keyPair)) }
+            )
+        }
+    }
+
     @Test fun fieldsTheFormatDoesNotNameAreRefusedEvenWhenSigned() {
         val payload = String(SignedRuntimeManifest.canonical(pins()), Charsets.US_ASCII)
             .replace("version ", "mirror https://evil.invalid\nversion ")

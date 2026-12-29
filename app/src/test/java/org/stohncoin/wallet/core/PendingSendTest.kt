@@ -433,6 +433,23 @@ class PendingSendTest {
         assertTrue("nothing may be recorded", failing.all().isEmpty())
     }
 
+    @Test
+    fun `a failed legacy owner write fails closed and leaves the record unclaimed`() {
+        val legacy = intent(txid = "aa".repeat(32))
+        PendingSendStore(prefs).record(legacy)
+        val scope = NodeController.pendingSendKey(RuntimeBackend.Network.MAINNET, "stohn-wallet")
+        val failing = PendingSendStore(
+            FailingPrefs(prefs, setOf(PendingSendStore.OWNER_KEY)),
+            key = { scope }
+        )
+
+        val failure = runCatching { failing.all() }.exceptionOrNull()
+
+        assertTrue("a failed owner write must fail closed, not be ignored", failure is PendingSendWriteException)
+        assertFalse("no owner may be recorded when the commit failed", prefs.contains(PendingSendStore.OWNER_KEY))
+        assertEquals("the legacy record must stay untouched", listOf(legacy), PendingSendStore(prefs).all())
+    }
+
     /** A SharedPreferences wrapper whose edits touching [failingKeys] fail to commit. */
     private class FailingPrefs(
         private val delegate: SharedPreferences,

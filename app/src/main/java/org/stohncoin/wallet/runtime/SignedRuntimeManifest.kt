@@ -394,7 +394,7 @@ object SignedRuntimeManifest {
 
         for (field in listOf("core-url", "debian-url")) {
             val url = values.getValue(field)
-            if (!url.startsWith("https://") || url.any { it.isWhitespace() } || url.length > 300) {
+            if (!RuntimeManifestTransport.isAllowedDownloadUrl(url)) {
                 fail("Runtime manifest $field must be a plain HTTPS URL")
             }
         }

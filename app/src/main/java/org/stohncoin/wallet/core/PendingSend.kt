@@ -2,7 +2,6 @@ package org.stohncoin.wallet.core
 
 import android.content.SharedPreferences
 import android.os.SystemClock
-import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
 import org.stohncoin.wallet.wallet.StorageFailureException
@@ -131,9 +130,10 @@ class PendingSendStore(
         val owner = prefs.getString(OWNER_KEY, null)
         if (owner != null) return owner == scoped
         if (!prefs.contains(KEY)) return false
-        // Claim the key for this scope. If the write fails, still treat it as owned so a legacy
-        // payment cannot silently stop blocking sends.
-        prefs.edit().putString(OWNER_KEY, scoped).commit()
+        // Claim the key for this scope. A failed commit must not read as ownership: if it did,
+        // every scoped wallet could claim the same legacy record, or the payment could silently
+        // stop blocking sends. Fail closed with the same storage error as any other write.
+        if (!prefs.edit().putString(OWNER_KEY, scoped).commit()) throw PendingSendWriteException()
         return true
     }
 

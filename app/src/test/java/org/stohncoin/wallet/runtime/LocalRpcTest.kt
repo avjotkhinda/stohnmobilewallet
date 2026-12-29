@@ -74,6 +74,32 @@ class LocalRpcTest {
     }
 
     @Test
+    fun `refuses a redirect instead of following it`() {
+        val followed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            exchange.responseHeaders.add("Location", "/target")
+            exchange.sendResponseHeaders(302, -1)
+            exchange.close()
+        }
+        server.createContext("/target") { exchange ->
+            followed.set(true)
+            val body = "{\"result\":\"ok\"}".toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            refusedBy("Core RPC redirect is not allowed") {
+                LocalRpc(dataDir(), server.address.port).stringResult("getblockchaininfo")
+            }
+            org.junit.Assert.assertFalse("a redirect target must not be contacted", followed.get())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun `times out instead of waiting forever on a slow response`() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/") { exchange ->

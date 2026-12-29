@@ -538,10 +538,10 @@ class SecuritySettingsSeams(
     val hasPin: () -> Boolean,
     val lockGraceMillis: () -> Long,
     val submitPin: (String) -> AppAuthManager.PinVerdict,
-    val setPin: (String) -> Unit,
-    val clearPin: () -> Unit,
+    val setPin: (String) -> Boolean,
+    val clearPin: () -> Boolean,
     val setBiometricEnabled: (Boolean) -> Boolean,
-    val setLockGraceMillis: (Long) -> Unit,
+    val setLockGraceMillis: (Long) -> Boolean,
     val deleteBiometricKey: () -> Unit,
     val toast: (String, Boolean) -> Unit
 )
@@ -592,6 +592,15 @@ fun SecurityPage(
     var showGraceDialog by remember { mutableStateOf(false) }
     var showBiometricDisableDialog by remember { mutableStateOf(false) }
     var showBiometricEnableDialog by remember { mutableStateOf(false) }
+
+    fun saveLockGrace(value: Long) {
+        if (seams.setLockGraceMillis(value)) {
+            lockGraceMillis = value
+            showGraceDialog = false
+        } else {
+            seams.toast("Could not save the re-lock setting", true)
+        }
+    }
 
     LazyColumn(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Security", fontSize = 25.sp, fontWeight = FontWeight.Bold); Text("Protect access to your wallet", color = DarkMuted, fontSize = 12.sp) }
@@ -656,20 +665,12 @@ fun SecurityPage(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    seams.setLockGraceMillis(value)
-                                    lockGraceMillis = value
-                                    showGraceDialog = false
-                                },
+                                .clickable { saveLockGrace(value) },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RadioButton(
                                 selected = lockGraceMillis == value,
-                                onClick = {
-                                    seams.setLockGraceMillis(value)
-                                    lockGraceMillis = value
-                                    showGraceDialog = false
-                                }
+                                onClick = { saveLockGrace(value) }
                             )
                             Text(label, fontSize = 14.sp)
                         }
@@ -687,8 +688,10 @@ fun SecurityPage(
                 if (seams.setBiometricEnabled(true)) {
                     biometricEnabled = true
                     seams.toast("Biometric unlock enabled", false)
+                    true
                 } else {
-                    seams.toast("Set an app-lock PIN before enabling biometric unlock", true)
+                    seams.toast("Could not save biometric unlock setting", true)
+                    false
                 }
             }
         )
@@ -699,10 +702,15 @@ fun SecurityPage(
             onDismiss = { showBiometricDisableDialog = false },
             verifyCurrentPin = seams.submitPin,
             onDisabled = {
-                seams.setBiometricEnabled(false)
-                seams.deleteBiometricKey()
-                biometricEnabled = false
-                seams.toast("Biometric unlock disabled", false)
+                if (seams.setBiometricEnabled(false)) {
+                    seams.deleteBiometricKey()
+                    biometricEnabled = false
+                    seams.toast("Biometric unlock disabled", false)
+                    true
+                } else {
+                    seams.toast("Could not save biometric unlock setting", true)
+                    false
+                }
             }
         )
     }
@@ -714,18 +722,28 @@ fun SecurityPage(
             verifyCurrentPin = seams.submitPin,
             onPinSaved = { newPin ->
                 val changing = hasPin
-                seams.setPin(newPin)
-                hasPin = true
-                appLockEnabled = true
-                seams.toast(if (changing) "PIN changed successfully" else "PIN set successfully", false)
+                if (seams.setPin(newPin)) {
+                    hasPin = true
+                    appLockEnabled = true
+                    seams.toast(if (changing) "PIN changed successfully" else "PIN set successfully", false)
+                    true
+                } else {
+                    seams.toast("Could not save the app-lock PIN", true)
+                    false
+                }
             },
             onLockDisabled = {
-                seams.clearPin()
-                seams.deleteBiometricKey()
-                hasPin = false
-                appLockEnabled = false
-                biometricEnabled = false
-                seams.toast("App lock disabled", false)
+                if (seams.clearPin()) {
+                    seams.deleteBiometricKey()
+                    hasPin = false
+                    appLockEnabled = false
+                    biometricEnabled = false
+                    seams.toast("App lock disabled", false)
+                    true
+                } else {
+                    seams.toast("Could not disable app lock", true)
+                    false
+                }
             }
         )
     }
@@ -737,8 +755,8 @@ internal fun SecurityPinDialog(
     hasPin: Boolean,
     onDismiss: () -> Unit,
     verifyCurrentPin: (String) -> AppAuthManager.PinVerdict,
-    onPinSaved: (String) -> Unit,
-    onLockDisabled: () -> Unit
+    onPinSaved: (String) -> Boolean,
+    onLockDisabled: () -> Boolean
 ) {
     var currentPin by remember { mutableStateOf("") }
     var pin by remember { mutableStateOf("") }
@@ -755,8 +773,7 @@ internal fun SecurityPinDialog(
             Button(onClick = {
                 if (hasPin && !currentPinAccepted()) return@Button
                 if (isValidPinSetup(pin, confirmPin)) {
-                    onPinSaved(pin)
-                    onDismiss()
+                    if (onPinSaved(pin)) onDismiss()
                 } else {
                     error = "PINs must match and be ${AppAuthManager.pinLengthText()} digits"
                 }
@@ -766,7 +783,7 @@ internal fun SecurityPinDialog(
             TextButton(onClick = {
                 if (hasPin) {
                     if (!currentPinAccepted()) return@TextButton
-                    onLockDisabled()
+                    if (!onLockDisabled()) return@TextButton
                 }
                 onDismiss()
             }) { Text(if (hasPin) "Disable" else "Cancel") }
@@ -808,7 +825,7 @@ internal fun SecurityPinDialog(
 internal fun EnableBiometricDialog(
     onDismiss: () -> Unit,
     verifyCurrentPin: (String) -> AppAuthManager.PinVerdict,
-    onEnabled: () -> Unit
+    onEnabled: () -> Boolean
 ) {
     BiometricPinDialog(
         title = "Enable biometric unlock",
@@ -825,7 +842,7 @@ internal fun EnableBiometricDialog(
 internal fun DisableBiometricDialog(
     onDismiss: () -> Unit,
     verifyCurrentPin: (String) -> AppAuthManager.PinVerdict,
-    onDisabled: () -> Unit
+    onDisabled: () -> Boolean
 ) {
     BiometricPinDialog(
         title = "Disable biometric unlock",
@@ -845,7 +862,7 @@ private fun BiometricPinDialog(
     confirmLabel: String,
     onDismiss: () -> Unit,
     verifyCurrentPin: (String) -> AppAuthManager.PinVerdict,
-    onConfirmed: () -> Unit
+    onConfirmed: () -> Boolean
 ) {
     var currentPin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -858,8 +875,7 @@ private fun BiometricPinDialog(
                     error = message
                     return@Button
                 }
-                onConfirmed()
-                onDismiss()
+                if (onConfirmed()) onDismiss()
             }) { Text(confirmLabel) }
         },
         dismissButton = {

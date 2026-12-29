@@ -72,12 +72,32 @@ grep -F 'fun discardCorrupt()' "$PENDING" >/dev/null \
 grep -F 'store.recordReplacement(pending)' "$NODE" >/dev/null \
   || fail "a fee bump does not persist its replacement relationship before broadcast"
 BACKUPCLEAN="$ROOT/app/src/main/java/org/stohncoin/wallet/wallet/BackupStagingCleanup.kt"
-grep -F 'stohn-backup-verify-' "$BACKUPCLEAN" >/dev/null \
-  || fail "backup staging cleanup misses the verification temp prefix"
+for prefix in 'stohn-backup-' 'stohn-restore-' 'stohn-verify-' 'wallet-import-' 'backup-verify'; do
+  grep -F "\"$prefix\"" "$BACKUPCLEAN" >/dev/null \
+    || fail "backup staging cleanup misses the $prefix temp prefix"
+done
+grep -F '(?:part|migrate)' "$BACKUPCLEAN" >/dev/null \
+  || fail "hidden BackupCrypto temp cleanup is missing"
+grep -F 'purgeCoreSnapshots' "$BACKUPCLEAN" >/dev/null \
+  || fail "Core wallet snapshot cleanup is missing"
+grep -F 'purgeMigrationWorkspaces' "$BACKUPCLEAN" >/dev/null \
+  || fail "wallet migration workspace cleanup is missing"
+grep -F 'BackupStagingCleanup.purgeCoreSnapshots' "$MAIN" >/dev/null \
+  || fail "MainActivity never purges stale Core wallet snapshots"
+grep -F 'BackupStagingCleanup.purgeMigrationWorkspaces' "$MAIN" >/dev/null \
+  || fail "MainActivity never purges stale wallet migration workspaces"
+grep -F 'BackupStagingCleanup.purgeMigrationWorkspaces' "$NODE" >/dev/null \
+  || fail "NodeController never purges stale wallet migration workspaces before Core starts"
 UI_SEND="$ROOT/app/src/main/java/org/stohncoin/wallet/ui/SendReceiveScreens.kt"
 grep -F 'Clear the damaged record' "$UI_SEND" >/dev/null \
   || fail "the send screen offers no way to clear a damaged pending record"
 grep -F 'walletMutex' "$NODE" >/dev/null || fail "wallet operation serialization missing"
+! grep -F 'edit { putString(walletNameKey' "$NODE" >/dev/null \
+  || fail "a failed restored-wallet load overwrites the active wallet"
+grep -F 'password.fill' "$NODE" >/dev/null || fail "backup password wipe missing in NodeController"
+grep -F 'scopeLock' "$NODE" >/dev/null || fail "network and wallet scope is not captured together"
+grep -F 'expectedNetwork' "$NODE" >/dev/null || fail "restore does not check the network selected with the backup"
+grep -F 'pending.network' "$UI" >/dev/null || fail "restore UI does not refuse a changed network"
 grep -F 'keepDebugSymbols += "**/*.so"' "$BUILD" >/dev/null || fail "native packaging hardening missing"
 if grep -R -nE 'TODO|FIXME|XXX' "$ROOT/app/src/main/java" >/tmp/stohn_todos.txt 2>/dev/null; then
   echo "SECURITY AUDIT: NOTICE: TODO/FIXME markers remain:"

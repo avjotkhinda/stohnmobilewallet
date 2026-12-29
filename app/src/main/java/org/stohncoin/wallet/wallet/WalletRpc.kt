@@ -414,8 +414,8 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
     }
 
     suspend fun encrypt(passphrase: CharArray): String {
-        require(passphrase.isNotEmpty()) { "Passphrase is required" }
         try {
+            require(passphrase.isNotEmpty()) { "Passphrase is required" }
             return runtime.rpcPassphraseString("encryptwallet", listOf(passphrase), walletName = walletName)
         } finally {
             passphrase.fill('\u0000')
@@ -438,8 +438,8 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
     }
 
     suspend fun unlock(passphrase: CharArray, seconds: Int = 120) {
-        require(passphrase.isNotEmpty()) { "Passphrase is required" }
         try {
+            require(passphrase.isNotEmpty()) { "Passphrase is required" }
             runtime.rpcPassphraseVoid(
                 "walletpassphrase",
                 listOf(passphrase),

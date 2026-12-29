@@ -40,6 +40,10 @@ class SecuritySettingsDialogsTest {
         var appLock = false
         var biometric = false
         var grace = 30_000L
+        var failSetPin = false
+        var failClearPin = false
+        var failSetBiometric = false
+        var failSetGrace = false
         val calls = mutableListOf<String>()
         val toasts = mutableListOf<Pair<String, Boolean>>()
 
@@ -49,13 +53,26 @@ class SecuritySettingsDialogsTest {
             hasPin = { hasPin },
             lockGraceMillis = { grace },
             submitPin = { if (it == pin) AppAuthManager.PinVerdict.Success else AppAuthManager.PinVerdict.Incorrect },
-            setPin = { calls += "setPin:$it"; pin = it; hasPin = true; appLock = true },
-            clearPin = { calls += "clearPin"; pin = ""; hasPin = false; appLock = false; biometric = false },
+            setPin = { newPin ->
+                calls += "setPin:$newPin"
+                if (failSetPin) false else {
+                    pin = newPin; hasPin = true; appLock = true; true
+                }
+            },
+            clearPin = {
+                calls += "clearPin"
+                if (failClearPin) false else {
+                    pin = ""; hasPin = false; appLock = false; biometric = false; true
+                }
+            },
             setBiometricEnabled = { enabled ->
                 calls += "biometric:$enabled"
-                if (enabled && !hasPin) false else { biometric = enabled; true }
+                if (failSetBiometric) false else if (enabled && !hasPin) false else { biometric = enabled; true }
             },
-            setLockGraceMillis = { grace = it },
+            setLockGraceMillis = { value ->
+                calls += "setGrace:$value"
+                if (failSetGrace) false else { grace = value; true }
+            },
             deleteBiometricKey = { calls += "deleteBiometricKey" },
             toast = { message, long -> toasts.add(message to long) }
         )
@@ -115,8 +132,8 @@ class SecuritySettingsDialogsTest {
                 hasPin = true,
                 onDismiss = {},
                 verifyCurrentPin = ::verify,
-                onPinSaved = { saved += it },
-                onLockDisabled = {}
+                onPinSaved = { saved += it; true },
+                onLockDisabled = { true }
             )
         }
 
@@ -138,8 +155,8 @@ class SecuritySettingsDialogsTest {
                 hasPin = true,
                 onDismiss = { dismissed = true },
                 verifyCurrentPin = ::verify,
-                onPinSaved = { saved += it },
-                onLockDisabled = {}
+                onPinSaved = { saved += it; true },
+                onLockDisabled = { true }
             )
         }
 
@@ -160,8 +177,8 @@ class SecuritySettingsDialogsTest {
                 hasPin = true,
                 onDismiss = {},
                 verifyCurrentPin = ::verify,
-                onPinSaved = {},
-                onLockDisabled = { disabled = true }
+                onPinSaved = { true },
+                onLockDisabled = { disabled = true; true }
             )
         }
 
@@ -181,8 +198,8 @@ class SecuritySettingsDialogsTest {
                 hasPin = true,
                 onDismiss = { dismissed = true },
                 verifyCurrentPin = ::verify,
-                onPinSaved = {},
-                onLockDisabled = { disabled = true }
+                onPinSaved = { true },
+                onLockDisabled = { disabled = true; true }
             )
         }
 
@@ -251,7 +268,7 @@ class SecuritySettingsDialogsTest {
             EnableBiometricDialog(
                 onDismiss = {},
                 verifyCurrentPin = ::verify,
-                onEnabled = { enabled = true }
+                onEnabled = { enabled = true; true }
             )
         }
 
@@ -270,7 +287,7 @@ class SecuritySettingsDialogsTest {
             EnableBiometricDialog(
                 onDismiss = { dismissed = true },
                 verifyCurrentPin = ::verify,
-                onEnabled = { enabled = true }
+                onEnabled = { enabled = true; true }
             )
         }
 
@@ -288,7 +305,7 @@ class SecuritySettingsDialogsTest {
             DisableBiometricDialog(
                 onDismiss = {},
                 verifyCurrentPin = ::verify,
-                onDisabled = { disabled = true }
+                onDisabled = { disabled = true; true }
             )
         }
 
@@ -307,7 +324,7 @@ class SecuritySettingsDialogsTest {
             DisableBiometricDialog(
                 onDismiss = { dismissed = true },
                 verifyCurrentPin = ::verify,
-                onDisabled = { disabled = true }
+                onDisabled = { disabled = true; true }
             )
         }
 
@@ -316,5 +333,98 @@ class SecuritySettingsDialogsTest {
 
         assertTrue("the right current PIN must disable biometric unlock", disabled)
         assertTrue("the dialog must close after biometric unlock is turned off", dismissed)
+    }
+
+    @Test
+    fun `a failed PIN save leaves app lock unchanged and keeps the dialog open`() {
+        val fake = FakeSeams().apply { failSetPin = true }
+        renderPage(fake)
+
+        compose.onNodeWithText("App Lock (PIN)").performClick()
+        enter("123456", "Enter PIN (6 digits)")
+        enter("123456", "Confirm PIN")
+        compose.onNodeWithText("Set PIN").performClick()
+
+        assertFalse("a failed PIN save must not report a PIN as stored", fake.hasPin || fake.appLock)
+        assertEquals(listOf("setPin:123456"), fake.calls)
+        assertEquals(listOf("Could not save the app-lock PIN" to true), fake.toasts)
+        compose.onNodeWithText("App Lock PIN").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a failed app-lock disable keeps PIN, biometric and key unchanged`() {
+        val fake = FakeSeams().apply {
+            pin = currentPin
+            hasPin = true
+            appLock = true
+            biometric = true
+            failClearPin = true
+        }
+        renderPage(fake)
+
+        compose.onNodeWithText("Enabled · PIN ••••").performClick()
+        enter(currentPin, "Current PIN")
+        compose.onNodeWithText("Disable").performClick()
+
+        assertTrue("app lock must remain on after a failed clear", fake.hasPin && fake.appLock)
+        assertTrue("biometric unlock must remain on after a failed clear", fake.biometric)
+        assertEquals("the biometric key must not be deleted when the clear fails", listOf("clearPin"), fake.calls)
+        assertEquals(listOf("Could not disable app lock" to true), fake.toasts)
+        compose.onNodeWithText("Change App Lock PIN").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a failed biometric enable leaves the setting off and keeps the dialog open`() {
+        val fake = FakeSeams().apply {
+            pin = currentPin
+            hasPin = true
+            appLock = true
+            failSetBiometric = true
+        }
+        renderPage(fake)
+
+        compose.onNodeWithText("Biometric Unlock").performClick()
+        enter(currentPin, "Current PIN")
+        compose.onNodeWithText("Enable").performClick()
+
+        assertFalse("a failed biometric save must leave biometric off", fake.biometric)
+        assertEquals(listOf("biometric:true"), fake.calls)
+        assertEquals(listOf("Could not save biometric unlock setting" to true), fake.toasts)
+        compose.onNodeWithText("Enable biometric unlock").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a failed biometric disable keeps the setting on, the key, and the dialog`() {
+        val fake = FakeSeams().apply {
+            pin = currentPin
+            hasPin = true
+            appLock = true
+            biometric = true
+            failSetBiometric = true
+        }
+        renderPage(fake)
+
+        compose.onNodeWithText("Enabled").performClick()
+        enter(currentPin, "Current PIN")
+        compose.onNodeWithText("Disable").performClick()
+
+        assertTrue("a failed biometric save must leave biometric on", fake.biometric)
+        assertEquals("the biometric key must not be deleted when the save fails", listOf("biometric:false"), fake.calls)
+        assertEquals(listOf("Could not save biometric unlock setting" to true), fake.toasts)
+        compose.onNodeWithText("Disable biometric unlock").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a failed re-lock grace save keeps the old grace and the dialog open`() {
+        val fake = FakeSeams().apply { failSetGrace = true }
+        renderPage(fake)
+
+        compose.onNodeWithText("Re-lock App").performClick()
+        compose.onNodeWithText("Immediately").performClick()
+
+        assertEquals("the old grace must stay in place", 30_000L, fake.grace)
+        assertEquals(listOf("setGrace:0"), fake.calls)
+        assertEquals(listOf("Could not save the re-lock setting" to true), fake.toasts)
+        compose.onNodeWithText("Done").assertIsDisplayed()
     }
 }

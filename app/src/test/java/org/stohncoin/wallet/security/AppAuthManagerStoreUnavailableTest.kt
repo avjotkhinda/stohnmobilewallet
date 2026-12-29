@@ -59,10 +59,10 @@ class AppAuthManagerStoreUnavailableTest {
     }
 
     @Test
-    fun `mutations are dropped instead of invented`() {
-        AppAuthManager.setPin(context, "123456")
-        AppAuthManager.setLockGraceMillis(context, 60_000L)
-        AppAuthManager.clearPin(context)
+    fun `mutations report failure and are dropped instead of invented`() {
+        assertFalse(AppAuthManager.setPin(context, "123456"))
+        assertFalse(AppAuthManager.setLockGraceMillis(context, 60_000L))
+        assertFalse(AppAuthManager.clearPin(context))
 
         // Still locked with no grace: a write that could not be stored must not change the verdict.
         assertTrue(AppAuthManager.isAppLockEnabled(context))

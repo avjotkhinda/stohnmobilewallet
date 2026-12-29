@@ -381,6 +381,107 @@ class AppAuthManagerTest {
         assertEquals("pin_floor_checked", AppAuthManager.KEY_PIN_CHECKED)
     }
 
+    @Test
+    fun `a failed PIN save returns false and leaves the old PIN in place`() {
+        AppAuthManager.setPin(store, "123456")
+        val failing = FailingPrefs(store)
+
+        assertFalse(AppAuthManager.setPin(failing, "654321"))
+
+        assertTrue(AppAuthManager.hasPin(store))
+        assertEquals(AppAuthManager.PinVerdict.Success, AppAuthManager.submitPin(store, "123456", NOW))
+        assertEquals(AppAuthManager.PinVerdict.Incorrect, AppAuthManager.submitPin(store, "654321", NOW))
+    }
+
+    @Test
+    fun `a failed clear returns false and keeps the PIN, lock and biometric preference`() {
+        AppAuthManager.setPin(store, "123456")
+        assertTrue(AppAuthManager.setBiometricEnabled(store, true))
+        val failing = FailingPrefs(store)
+
+        assertFalse(AppAuthManager.clearPin(failing))
+
+        assertTrue(AppAuthManager.hasPin(store))
+        assertTrue(AppAuthManager.isAppLockEnabled(store))
+        assertTrue(AppAuthManager.isBiometricEnabled(store))
+        assertEquals(AppAuthManager.PinVerdict.Success, AppAuthManager.submitPin(store, "123456", NOW))
+    }
+
+    @Test
+    fun `a failed biometric save returns false and leaves the preference unchanged`() {
+        AppAuthManager.setPin(store, "123456")
+        val failing = FailingPrefs(store)
+
+        assertFalse(AppAuthManager.setBiometricEnabled(failing, true))
+        assertFalse(AppAuthManager.isBiometricEnabled(store))
+
+        assertTrue(AppAuthManager.setBiometricEnabled(store, true))
+        assertFalse(AppAuthManager.setBiometricEnabled(failing, false))
+        assertTrue(AppAuthManager.isBiometricEnabled(store))
+    }
+
+    @Test
+    fun `a failed grace save returns false and keeps the old grace`() {
+        AppAuthManager.setLockGraceMillis(store, 90_000L)
+        val failing = FailingPrefs(store)
+
+        assertFalse(AppAuthManager.setLockGraceMillis(failing, 0L))
+
+        assertEquals(90_000L, AppAuthManager.lockGraceMillis(store))
+    }
+
+    @Test
+    fun `failed throttle writes fail closed and leave the stored counter unchanged`() {
+        AppAuthManager.setPin(store, "123456")
+        repeat(PinThrottle.FREE_ATTEMPTS) {
+            assertEquals(AppAuthManager.PinVerdict.Incorrect, AppAuthManager.submitPin(store, "999999", NOW))
+        }
+        val failuresBefore = store.getInt(AppAuthManager.KEY_FAILURES, -1)
+        val failing = FailingPrefs(store)
+
+        assertEquals(AppAuthManager.PinVerdict.Unavailable, AppAuthManager.submitPin(failing, "999999", NOW))
+        assertEquals(
+            "a failed counter write must not count as an attempt",
+            failuresBefore,
+            store.getInt(AppAuthManager.KEY_FAILURES, -1)
+        )
+        assertEquals(
+            "a correct PIN must not unlock when the reset cannot be saved",
+            AppAuthManager.PinVerdict.Unavailable,
+            AppAuthManager.submitPin(failing, "123456", NOW)
+        )
+        assertEquals(failuresBefore, store.getInt(AppAuthManager.KEY_FAILURES, -1))
+    }
+
+    /** Every edit fails to commit, while reads still see the unchanged delegate state. */
+    private class FailingPrefs(private val delegate: SharedPreferences) : SharedPreferences {
+        override fun getAll(): MutableMap<String, *> = delegate.all
+        override fun getString(key: String?, defValue: String?): String? = delegate.getString(key, defValue)
+        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
+            delegate.getStringSet(key, defValues)
+        override fun getInt(key: String?, defValue: Int): Int = delegate.getInt(key, defValue)
+        override fun getLong(key: String?, defValue: Long): Long = delegate.getLong(key, defValue)
+        override fun getFloat(key: String?, defValue: Float): Float = delegate.getFloat(key, defValue)
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean = delegate.getBoolean(key, defValue)
+        override fun contains(key: String?): Boolean = delegate.contains(key)
+        override fun edit(): SharedPreferences.Editor = FailingEditor()
+        override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+        override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+
+        private class FailingEditor : SharedPreferences.Editor {
+            override fun putString(key: String?, value: String?): SharedPreferences.Editor = this
+            override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor = this
+            override fun putInt(key: String?, value: Int): SharedPreferences.Editor = this
+            override fun putLong(key: String?, value: Long): SharedPreferences.Editor = this
+            override fun putFloat(key: String?, value: Float): SharedPreferences.Editor = this
+            override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor = this
+            override fun remove(key: String?): SharedPreferences.Editor = this
+            override fun clear(): SharedPreferences.Editor = this
+            override fun commit(): Boolean = false
+            override fun apply() = Unit
+        }
+    }
+
 
     private companion object {
         const val NOW = 1_700_000_000_000L

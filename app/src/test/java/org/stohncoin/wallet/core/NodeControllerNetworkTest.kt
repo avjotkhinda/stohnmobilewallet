@@ -13,6 +13,12 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import org.stohncoin.wallet.runtime.RuntimeBackend
 import org.stohncoin.wallet.runtime.SignedRuntimeManifest
 
@@ -147,6 +153,56 @@ class NodeControllerNetworkTest {
             node.applyNetwork(RuntimeBackend.Network.TESTNET)
         }
         assertEquals(null, activeField.get(node))
+    }
+
+    private fun walletMutex(node: NodeController): kotlinx.coroutines.sync.Mutex =
+        NodeController::class.java.getDeclaredField("walletMutex").apply { isAccessible = true }
+            .get(node) as kotlinx.coroutines.sync.Mutex
+
+    @Test
+    fun applyNetworkWaitsForWalletOperationToFinish() = kotlinx.coroutines.runBlocking {
+        val node = node()
+        val mutex = walletMutex(node)
+        val held = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val holder = launch(Dispatchers.Default) {
+            mutex.withLock {
+                held.complete(Unit)
+                release.await()
+            }
+        }
+        held.await()
+        val switch = async(Dispatchers.Default) { node.applyNetwork(RuntimeBackend.Network.TESTNET) }
+        delay(200)
+        assertFalse("a network switch must wait for the wallet operation", switch.isCompleted)
+        assertEquals(RuntimeBackend.Network.MAINNET, node.network())
+        release.complete(Unit)
+        switch.await()
+        holder.join()
+        assertEquals(RuntimeBackend.Network.TESTNET, node.network())
+    }
+
+    @Test
+    fun setPeerWaitsForWalletOperationToFinish() = kotlinx.coroutines.runBlocking {
+        val node = node()
+        val mutex = walletMutex(node)
+        val held = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val holder = launch(Dispatchers.Default) {
+            mutex.withLock {
+                held.complete(Unit)
+                release.await()
+            }
+        }
+        held.await()
+        val save = async(Dispatchers.Default) { node.setMainnetPeer("main.example.org") }
+        delay(200)
+        assertFalse("a peer restart must wait for the wallet operation", save.isCompleted)
+        assertNull("the peer must not change while the wallet lock is held", node.mainnetPeer())
+        release.complete(Unit)
+        save.await()
+        holder.join()
+        assertEquals("main.example.org", node.mainnetPeer())
     }
 
     @Test
@@ -670,10 +726,12 @@ class NodeControllerNetworkTest {
             assertEquals(10_000L, recorded.recipientSatoshis)
 
             // A second payment must not leave the app while the first one is unresolved.
+            val refusedKey = "hunter2".toCharArray()
             val second = runCatching {
-                kotlinx.coroutines.runBlocking { node.send(estimate, "hunter2".toCharArray()) }
+                kotlinx.coroutines.runBlocking { node.send(estimate, refusedKey) }
             }
             assertTrue("a second send must be refused", second.isFailure)
+            assertTrue("a refused send must wipe the caller's passkey", refusedKey.all { it == '\u0000' })
             assertTrue(
                 "the refusal names the unresolved payment, not a plain failure",
                 second.exceptionOrNull() is PendingSendUnresolvedException
@@ -785,12 +843,24 @@ class NodeControllerNetworkTest {
         backendField.isAccessible = true
         val previousBackend = backendField.get(node)
         backendField.set(node, fakeBackend)
+        val prefs = prefs(node)
+        val activeField = activeWalletField()
+        val previousActive = activeField.get(node)
+        prefs.edit().putString("active_wallet_name_MAINNET", "previous-wallet").commit()
+        activeField.set(node, "previous-wallet")
         try {
             val loaded = kotlinx.coroutines.runBlocking { node.loadRestoredWallet("restored-wallet") }
 
             assertTrue("a failed load must be reported, not thrown", !loaded)
+            assertEquals(
+                "the previous active wallet must stay saved",
+                "previous-wallet",
+                prefs.getString("active_wallet_name_MAINNET", null)
+            )
+            assertEquals("the previous active wallet must stay active", "previous-wallet", activeField.get(node))
         } finally {
             backendField.set(node, previousBackend)
+            activeField.set(node, previousActive)
         }
     }
 

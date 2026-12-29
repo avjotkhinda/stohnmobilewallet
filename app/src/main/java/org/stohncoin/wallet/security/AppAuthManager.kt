@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.SystemClock
 import android.util.Log
-import androidx.core.content.edit
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
@@ -124,9 +123,9 @@ object AppAuthManager {
         data class Blocked(val retryAfterMillis: Long) : PinVerdict
 
         /**
-         * The store could not be opened, so no PIN can be checked. Distinct from [Incorrect]: a
-         * correct PIN would not help, the attempt is not counted against the user, and nothing is
-         * granted.
+         * The store could not be opened or a required state write failed, so no PIN decision can
+         * be trusted. Distinct from [Incorrect]: a correct PIN would not help, nothing is granted,
+         * and the caller must fail closed.
          */
         data object Unavailable : PinVerdict
     }
@@ -145,25 +144,26 @@ object AppAuthManager {
     internal fun isBiometricEnabled(store: SharedPreferences): Boolean =
         hasPin(store) && store.getBoolean(KEY_BIOMETRIC_ENABLED, false)
 
-    /** Returns false when enabling was refused because no PIN is set. */
+    /** Returns false when enabling was refused because no PIN is set, or the save failed. */
     fun setBiometricEnabled(context: Context, enabled: Boolean): Boolean =
         setBiometricEnabled(prefs(context), enabled)
 
     internal fun setBiometricEnabled(store: SharedPreferences?, enabled: Boolean): Boolean {
         if (store == null) return false
         if (enabled && !hasPin(store)) {
-            store.edit(commit = true) { putBoolean(KEY_BIOMETRIC_ENABLED, false) }
+            // Refuse enabling. Clear any stale flag, and check that write result too.
+            val cleared = store.edit().putBoolean(KEY_BIOMETRIC_ENABLED, false).commit()
+            if (!cleared) Log.w("AppAuthManager", "Could not clear stale biometric flag")
             return false
         }
-        store.edit(commit = true) { putBoolean(KEY_BIOMETRIC_ENABLED, enabled) }
-        return true
+        return store.edit().putBoolean(KEY_BIOMETRIC_ENABLED, enabled).commit()
     }
 
-    fun setPin(context: Context, pin: String) {
-        prefs(context)?.let { setPin(it, pin) }
-    }
+    /** Returns false when the PIN record could not be saved. */
+    fun setPin(context: Context, pin: String): Boolean =
+        prefs(context)?.let { setPin(it, pin) } ?: false
 
-    internal fun setPin(store: SharedPreferences, pin: String) {
+    internal fun setPin(store: SharedPreferences, pin: String): Boolean {
         require(pin.length in MIN_PIN_LENGTH..MAX_PIN_LENGTH) {
             "PIN must be $MIN_PIN_LENGTH-$MAX_PIN_LENGTH digits"
         }
@@ -173,18 +173,18 @@ object AppAuthManager {
         val secret = pin.toCharArray()
         try {
             val record = PinHasher.hash(secret)
-            store.edit(commit = true) {
-                putString(KEY_UNLOCK_PIN, record)
-                putBoolean(KEY_APP_LOCK_ENABLED, true)
-                putInt(KEY_FAILURES, 0)
-                putLong(KEY_BLOCKED_UNTIL, 0L)
-                putLong(KEY_BLOCKED_UNTIL_ELAPSED, 0L)
-                putLong(KEY_ELAPSED_ANCHOR, 0L)
-                putBoolean(KEY_ELAPSED_STALE, false)
+            return store.edit()
+                .putString(KEY_UNLOCK_PIN, record)
+                .putBoolean(KEY_APP_LOCK_ENABLED, true)
+                .putInt(KEY_FAILURES, 0)
+                .putLong(KEY_BLOCKED_UNTIL, 0L)
+                .putLong(KEY_BLOCKED_UNTIL_ELAPSED, 0L)
+                .putLong(KEY_ELAPSED_ANCHOR, 0L)
+                .putBoolean(KEY_ELAPSED_STALE, false)
                 // A newly set PIN meets the current floor, so it is not legacy.
-                putBoolean(KEY_LEGACY_PIN, false)
-                putBoolean(KEY_PIN_CHECKED, true)
-            }
+                .putBoolean(KEY_LEGACY_PIN, false)
+                .putBoolean(KEY_PIN_CHECKED, true)
+                .commit()
         } finally {
             secret.fill('\u0000')
         }
@@ -244,7 +244,7 @@ object AppAuthManager {
         // boot, and trusting it again when uptime passes the old anchor would re-arm a block that
         // has already been served.
         val state = if (persisted.blockedUntilElapsed > 0L && !persisted.elapsedStale && elapsedNow < persisted.elapsedAnchor) {
-            store.edit(commit = true) { putBoolean(KEY_ELAPSED_STALE, true) }
+            if (!store.edit().putBoolean(KEY_ELAPSED_STALE, true).commit()) return PinVerdict.Unavailable
             persisted.copy(elapsedStale = true)
         } else {
             persisted
@@ -257,30 +257,32 @@ object AppAuthManager {
         try {
             if (PinHasher.verify(secret, stored)) {
                 val success = PinThrottle.afterSuccess()
-                store.edit(commit = true) {
-                    putInt(KEY_FAILURES, success.failures)
-                    putLong(KEY_BLOCKED_UNTIL, success.blockedUntilWall)
-                    putLong(KEY_BLOCKED_UNTIL_ELAPSED, success.blockedUntilElapsed)
-                    putLong(KEY_ELAPSED_ANCHOR, success.elapsedAnchor)
-                    putBoolean(KEY_ELAPSED_STALE, success.elapsedStale)
+                val saved = store.edit()
+                    .putInt(KEY_FAILURES, success.failures)
+                    .putLong(KEY_BLOCKED_UNTIL, success.blockedUntilWall)
+                    .putLong(KEY_BLOCKED_UNTIL_ELAPSED, success.blockedUntilElapsed)
+                    .putLong(KEY_ELAPSED_ANCHOR, success.elapsedAnchor)
+                    .putBoolean(KEY_ELAPSED_STALE, success.elapsedStale)
                     // A PIN shorter than the current floor was set by an older release: record it so
                     // the user can be prompted to upgrade without a lockout risk.
-                    putBoolean(KEY_LEGACY_PIN, pin.length < MIN_PIN_LENGTH)
-                    putBoolean(KEY_PIN_CHECKED, true)
-                }
+                    .putBoolean(KEY_LEGACY_PIN, pin.length < MIN_PIN_LENGTH)
+                    .putBoolean(KEY_PIN_CHECKED, true)
+                    .commit()
+                if (!saved) return PinVerdict.Unavailable
                 return PinVerdict.Success
             }
         } finally {
             secret.fill('\u0000')
         }
         val next = PinThrottle.afterFailure(state, now, elapsedNow)
-        store.edit(commit = true) {
-            putInt(KEY_FAILURES, next.failures)
-            putLong(KEY_BLOCKED_UNTIL, next.blockedUntilWall)
-            putLong(KEY_BLOCKED_UNTIL_ELAPSED, next.blockedUntilElapsed)
-            putLong(KEY_ELAPSED_ANCHOR, next.elapsedAnchor)
-            putBoolean(KEY_ELAPSED_STALE, next.elapsedStale)
-        }
+        val saved = store.edit()
+            .putInt(KEY_FAILURES, next.failures)
+            .putLong(KEY_BLOCKED_UNTIL, next.blockedUntilWall)
+            .putLong(KEY_BLOCKED_UNTIL_ELAPSED, next.blockedUntilElapsed)
+            .putLong(KEY_ELAPSED_ANCHOR, next.elapsedAnchor)
+            .putBoolean(KEY_ELAPSED_STALE, next.elapsedStale)
+            .commit()
+        if (!saved) return PinVerdict.Unavailable
         return if (PinThrottle.isBlocked(next, now, elapsedNow)) {
             PinVerdict.Blocked(PinThrottle.remainingMillis(next, now, elapsedNow))
         } else {
@@ -288,24 +290,23 @@ object AppAuthManager {
         }
     }
 
-    fun clearPin(context: Context) {
-        prefs(context)?.let { clearPin(it) }
-    }
+    /** Returns false when the stored PIN and lock settings could not be cleared. */
+    fun clearPin(context: Context): Boolean =
+        prefs(context)?.let { clearPin(it) } ?: false
 
-    internal fun clearPin(store: SharedPreferences) {
-        store.edit(commit = true) {
-            remove(KEY_UNLOCK_PIN)
-            putBoolean(KEY_APP_LOCK_ENABLED, false)
-            putBoolean(KEY_BIOMETRIC_ENABLED, false)
-            putInt(KEY_FAILURES, 0)
-            putLong(KEY_BLOCKED_UNTIL, 0L)
-            putLong(KEY_BLOCKED_UNTIL_ELAPSED, 0L)
-            putLong(KEY_ELAPSED_ANCHOR, 0L)
-            putBoolean(KEY_ELAPSED_STALE, false)
-            remove(KEY_LEGACY_PIN)
-            remove(KEY_PIN_CHECKED)
-        }
-    }
+    internal fun clearPin(store: SharedPreferences): Boolean =
+        store.edit()
+            .remove(KEY_UNLOCK_PIN)
+            .putBoolean(KEY_APP_LOCK_ENABLED, false)
+            .putBoolean(KEY_BIOMETRIC_ENABLED, false)
+            .putInt(KEY_FAILURES, 0)
+            .putLong(KEY_BLOCKED_UNTIL, 0L)
+            .putLong(KEY_BLOCKED_UNTIL_ELAPSED, 0L)
+            .putLong(KEY_ELAPSED_ANCHOR, 0L)
+            .putBoolean(KEY_ELAPSED_STALE, false)
+            .remove(KEY_LEGACY_PIN)
+            .remove(KEY_PIN_CHECKED)
+            .commit()
 
     /** Fail closed: an unreadable store re-locks immediately rather than granting a grace period. */
     fun lockGraceMillis(context: Context): Long = prefs(context)?.let { lockGraceMillis(it) } ?: 0L
@@ -313,11 +314,10 @@ object AppAuthManager {
     internal fun lockGraceMillis(store: SharedPreferences): Long =
         store.getLong(KEY_LOCK_GRACE, DEFAULT_LOCK_GRACE_MILLIS).coerceIn(0L, MAX_LOCK_GRACE_MILLIS)
 
-    fun setLockGraceMillis(context: Context, millis: Long) {
-        prefs(context)?.let { setLockGraceMillis(it, millis) }
-    }
+    /** Returns false when the re-lock grace setting could not be saved. */
+    fun setLockGraceMillis(context: Context, millis: Long): Boolean =
+        prefs(context)?.let { setLockGraceMillis(it, millis) } ?: false
 
-    internal fun setLockGraceMillis(store: SharedPreferences, millis: Long) {
-        store.edit(commit = true) { putLong(KEY_LOCK_GRACE, millis.coerceIn(0L, MAX_LOCK_GRACE_MILLIS)) }
-    }
+    internal fun setLockGraceMillis(store: SharedPreferences, millis: Long): Boolean =
+        store.edit().putLong(KEY_LOCK_GRACE, millis.coerceIn(0L, MAX_LOCK_GRACE_MILLIS)).commit()
 }

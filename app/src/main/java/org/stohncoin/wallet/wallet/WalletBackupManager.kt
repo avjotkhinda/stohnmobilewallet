@@ -57,32 +57,41 @@ class WalletBackupManager internal constructor(
         walletName: String,
         creationHeight: Long
     ): BackupResult = withContext(Dispatchers.IO) {
-        require(password.isNotEmpty()) { "Backup password is required" }
-        require(walletName.isNotBlank()) { "Wallet name is required" }
-        require(creationHeight >= 0L) { "Creation height cannot be negative" }
-        val core = runtime
-        val snapshot = core.backupWalletSnapshot(java.util.UUID.randomUUID().toString().replace("-", ""), walletName)
+        var snapshot: File? = null
         try {
-            packageMigrationSnapshot(snapshot, destination, password, walletName, creationHeight)
+            require(password.isNotEmpty()) { "Backup password is required" }
+            require(walletName.isNotBlank()) { "Wallet name is required" }
+            require(creationHeight >= 0L) { "Creation height cannot be negative" }
+            val core = runtime
+            val snap = core.backupWalletSnapshot(java.util.UUID.randomUUID().toString().replace("-", ""), walletName)
+            snapshot = snap
+            packageMigrationSnapshot(snap, destination, password, walletName, creationHeight)
         } finally {
-            if (!snapshot.delete() && snapshot.exists()) {
-                Log.w("WalletBackupManager", "temporary Core snapshot deletion failed")
+            snapshot?.let {
+                if (!it.delete() && it.exists()) {
+                    Log.w("WalletBackupManager", "temporary Core snapshot deletion failed")
+                }
             }
+            password.fill('\u0000')
         }
     }
 
 
     suspend fun restoreCoreBackup(input: File, password: CharArray, destination: File): RestoreResult = withContext(Dispatchers.IO) {
-        require(input.isFile) { "Backup file does not exist" }
-        require(password.isNotEmpty()) { "Backup password is required" }
-        require(!destination.exists()) { "Restore destination must not already exist" }
-        require(destination.canonicalFile != input.canonicalFile) { "Restore destination must differ from the backup" }
-        val decrypted = File.createTempFile("stohn-restore-", ".snapshot", cacheDir)
-        val stagedWallet = File.createTempFile("stohn-restore-wallet-", ".dat", cacheDir)
+        var decrypted: File? = null
+        var stagedWallet: File? = null
         try {
+            require(input.isFile) { "Backup file does not exist" }
+            require(password.isNotEmpty()) { "Backup password is required" }
+            require(!destination.exists()) { "Restore destination must not already exist" }
+            require(destination.canonicalFile != input.canonicalFile) { "Restore destination must differ from the backup" }
             require(input.length() <= MAX_BACKUP_CONTAINER_BYTES) { "Backup file exceeds safety limit" }
-            BackupCrypto.decrypt(input, decrypted, password, MAX_BACKUP_PLAINTEXT_BYTES)
-            val contents = BackupContainer.restore(decrypted, stagedWallet, MAX_WALLET_BYTES)
+            val decryptedFile = File.createTempFile("stohn-restore-", ".snapshot", cacheDir)
+            decrypted = decryptedFile
+            val stagedFile = File.createTempFile("stohn-restore-wallet-", ".dat", cacheDir)
+            stagedWallet = stagedFile
+            BackupCrypto.decrypt(input, decryptedFile, password, MAX_BACKUP_PLAINTEXT_BYTES)
+            val contents = BackupContainer.restore(decryptedFile, stagedFile, MAX_WALLET_BYTES)
             destination.parentFile?.mkdirs()
             val imported = CoreWalletMigration(runtime).import(contents.wallet, destination)
             // Labels live outside the wallet file, so re-apply them only after the import succeeds.
@@ -105,11 +114,15 @@ class WalletBackupManager internal constructor(
                 receiveAddresses = contents.receiveAddresses
             )
         } finally {
-            if (!decrypted.delete() && decrypted.exists()) {
-                Log.w("WalletBackupManager", "restore staging cleanup failed for decrypted snapshot")
+            decrypted?.let {
+                if (!it.delete() && it.exists()) {
+                    Log.w("WalletBackupManager", "restore staging cleanup failed for decrypted snapshot")
+                }
             }
-            if (stagedWallet.exists() && !stagedWallet.delete()) {
-                Log.w("WalletBackupManager", "restore staging cleanup failed for staged wallet")
+            stagedWallet?.let {
+                if (it.exists() && !it.delete()) {
+                    Log.w("WalletBackupManager", "restore staging cleanup failed for staged wallet")
+                }
             }
             password.fill('\u0000')
         }
@@ -152,18 +165,18 @@ class WalletBackupManager internal constructor(
         walletName: String,
         creationHeight: Long
     ): BackupResult {
-        require(snapshot.isFile) { "Backup snapshot does not exist" }
-        require(password.isNotEmpty()) { "Backup password is required" }
-        require(snapshot.canonicalFile != destination.canonicalFile) {
-            "Backup destination must differ from the source snapshot"
-        }
-        require(destination.canonicalFile.parentFile?.exists() == true) {
-            "Backup destination directory does not exist"
-        }
         // All plaintext staging happens in one dedicated cache directory inside one try/finally,
         // so a failure at any step removes every file this backup wrote.
         val staging = File(cacheDir, "stohn-backup-staging-${java.util.UUID.randomUUID()}")
         try {
+            require(snapshot.isFile) { "Backup snapshot does not exist" }
+            require(password.isNotEmpty()) { "Backup password is required" }
+            require(snapshot.canonicalFile != destination.canonicalFile) {
+                "Backup destination must differ from the source snapshot"
+            }
+            require(destination.canonicalFile.parentFile?.exists() == true) {
+                "Backup destination directory does not exist"
+            }
             check(staging.mkdirs()) { "Unable to create backup staging directory" }
             val plaintext = File(staging, "backup.snapshot")
             // Decrypt the address book into a temporary plaintext file so an encrypted book is

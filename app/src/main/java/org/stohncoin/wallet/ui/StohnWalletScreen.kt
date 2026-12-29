@@ -62,7 +62,12 @@ import org.stohncoin.wallet.security.AppAuthManager
 import java.io.File
 
 /** A backup file that has been checked against its manifest and is waiting for confirmation. */
-private data class PendingRestore(val file: File, val verification: BackupVerification, val destination: File)
+private data class PendingRestore(
+    val file: File,
+    val verification: BackupVerification,
+    val destination: File,
+    val network: RuntimeBackend.Network
+)
 
 /**
  * The offer to encrypt a wallet that has no passkey. It can be dismissed: the passkey is optional,
@@ -298,12 +303,14 @@ fun StohnWalletScreen(
                 return@launch
             }
             busy = true
+            val exportChars = backupPassword.toCharArray()
             try {
-                saveWalletBackupToUri(context, node, uri, backupPassword.toCharArray())
+                saveWalletBackupToUri(context, node, uri, exportChars)
                 Toast.makeText(context, "Encrypted wallet backup saved", Toast.LENGTH_LONG).show()
             } catch (t: Throwable) {
                 Toast.makeText(context, "Backup failed: ${t.message}", Toast.LENGTH_LONG).show()
             } finally {
+                exportChars.fill('\u0000')
                 backupPassword = ""
                 busy = false
             }
@@ -314,12 +321,15 @@ fun StohnWalletScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             if (rejectBadDat(uri, DatFileKind.BACKUP, MAX_BACKUP_BYTES)) return@launch
+            // Capture the network at file selection, so the destination and the later restore
+            // belong to one network even if a switch happens while the user decides.
+            val network = node.network()
             val staged = File(context.cacheDir, "stohn-backup-import-${System.currentTimeMillis()}.dat")
             // Place the restored wallet where Core looks for it on this network: at the data dir
             // root on mainnet, under testnet3/wallets on testnet (Core creates that subdir as the
             // testnet walletdir on daemon start). A taken name gets a numbered suffix so more
             // than one wallet can be restored.
-            val destination = uniqueWalletDestination(walletDirectory(context, node.network()), "restored-wallet")
+            val destination = uniqueWalletDestination(walletDirectory(context, network), "restored-wallet")
             busy = true
             try {
                 withContext(Dispatchers.IO) {
@@ -341,10 +351,18 @@ fun StohnWalletScreen(
                 require(backupPassword.isNotBlank()) { "Enter the backup password first" }
                 require(!destination.exists()) { "A restored wallet already exists" }
                 val verifyChars = backupPassword.toCharArray()
-                // Read the manifest before installing anything: the user sees which wallet this
-                // file says it holds, and can still walk away.
-                pendingRestore = PendingRestore(staged, node.verifyWalletBackup(staged, verifyChars), destination)
-                verifyChars.fill('\u0000')
+                try {
+                    // Read the manifest before installing anything: the user sees which wallet this
+                    // file says it holds, and can still walk away.
+                    pendingRestore = PendingRestore(
+                        staged,
+                        node.verifyWalletBackup(staged, verifyChars),
+                        destination,
+                        network
+                    )
+                } finally {
+                    verifyChars.fill('\u0000')
+                }
             } catch (t: Throwable) {
                 staged.delete()
                 Toast.makeText(context, "Backup could not be checked: ${t.message}", Toast.LENGTH_LONG).show()
@@ -357,13 +375,17 @@ fun StohnWalletScreen(
     fun installPendingRestore(pending: PendingRestore) {
         scope.launch {
             // Use the destination checked when the backup was picked, so a network change in
-            // between cannot silently move the wallet to a different path.
+            // between cannot silently move the wallet to a different path. A restore belongs to
+            // the network selected with the file: refuse it if that network changed.
             val destination = pending.destination
             busy = true
             val restoreChars = backupPassword.toCharArray()
             try {
+                require(node.network() == pending.network) {
+                    "The active network changed after this backup was selected. Select the backup again."
+                }
                 require(!destination.exists()) { "A restored wallet already exists" }
-                val restored = node.restoreWalletBackup(pending.file, restoreChars, destination)
+                val restored = node.restoreWalletBackup(pending.file, restoreChars, destination, pending.network)
                 reloadWallets()
                 refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi }
                 // The import is done either way, so a label failure must read as a finished

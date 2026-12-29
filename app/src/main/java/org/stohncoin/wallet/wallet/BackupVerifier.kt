@@ -51,15 +51,19 @@ object BackupVerifier {
         maxPlaintextBytes: Long = MAX_PLAINTEXT_BYTES,
         validateWallet: (suspend (File) -> WalletCheck)? = null
     ): Report {
-        require(encrypted.isFile) { "Backup file does not exist" }
-        require(password.isNotEmpty()) { "Backup password is required" }
-        require(maxWalletBytes > 0L) { "Wallet size limit must be positive" }
-        require(workspace.isDirectory || workspace.mkdirs()) { "Verification workspace is unavailable" }
-        val plaintext = File.createTempFile("stohn-verify-", ".snapshot", workspace)
-        val staged = File.createTempFile("stohn-verify-wallet-", ".dat", workspace)
+        var plaintext: File? = null
+        var staged: File? = null
         try {
-            BackupCrypto.decrypt(encrypted, plaintext, password, maxPlaintextBytes)
-            val contents = BackupContainer.restore(plaintext, staged, maxWalletBytes)
+            require(encrypted.isFile) { "Backup file does not exist" }
+            require(password.isNotEmpty()) { "Backup password is required" }
+            require(maxWalletBytes > 0L) { "Wallet size limit must be positive" }
+            require(workspace.isDirectory || workspace.mkdirs()) { "Verification workspace is unavailable" }
+            val plain = File.createTempFile("stohn-verify-", ".snapshot", workspace)
+            plaintext = plain
+            val stagedFile = File.createTempFile("stohn-verify-wallet-", ".dat", workspace)
+            staged = stagedFile
+            BackupCrypto.decrypt(encrypted, plain, password, maxPlaintextBytes)
+            val contents = BackupContainer.restore(plain, stagedFile, maxWalletBytes)
             val check = validateWallet?.invoke(contents.wallet)
             return Report(
                 walletBytes = contents.wallet.length(),
@@ -73,8 +77,8 @@ object BackupVerifier {
                 appVersion = contents.manifest.appVersion
             )
         } finally {
-            if (!plaintext.delete() && plaintext.exists()) Log.w("BackupVerifier", "plaintext cleanup failed")
-            if (!staged.delete() && staged.exists()) Log.w("BackupVerifier", "staged wallet cleanup failed")
+            plaintext?.let { if (!it.delete() && it.exists()) Log.w("BackupVerifier", "plaintext cleanup failed") }
+            staged?.let { if (!it.delete() && it.exists()) Log.w("BackupVerifier", "staged wallet cleanup failed") }
             password.fill('\u0000')
         }
     }
@@ -125,13 +129,13 @@ data class BackupVerification(
 class WalletBackupVerifier(private val context: Context, private val runtime: RuntimeBackend?) {
 
     suspend fun verify(input: File, password: CharArray): BackupVerification = withContext(Dispatchers.IO) {
-        require(input.isFile) { "Backup file does not exist" }
-        require(input.length() <= MAX_CONTAINER_BYTES) { "Backup file exceeds safety limit" }
-        // Read the format before decrypting: it costs one header read and lets the report say that
-        // an older file can be upgraded, without holding anything up if it cannot be read.
-        val containerVersion = BackupCrypto.containerVersion(input)
         val workspace = File(context.cacheDir, "backup-verify")
         try {
+            require(input.isFile) { "Backup file does not exist" }
+            require(input.length() <= MAX_CONTAINER_BYTES) { "Backup file exceeds safety limit" }
+            // Read the format before decrypting: it costs one header read and lets the report say that
+            // an older file can be upgraded, without holding anything up if it cannot be read.
+            val containerVersion = BackupCrypto.containerVersion(input)
             if (!workspace.deleteRecursively() && workspace.exists()) Log.w("BackupVerifier", "workspace cleanup failed")
             check(workspace.mkdirs()) { "Unable to create the verification workspace" }
             // Core is the authority on "is this a wallet": ask the official tool when it is up.
@@ -162,6 +166,7 @@ class WalletBackupVerifier(private val context: Context, private val runtime: Ru
             )
         } finally {
             if (!workspace.deleteRecursively() && workspace.exists()) Log.w("BackupVerifier", "workspace cleanup failed")
+            password.fill('\u0000')
         }
     }
 
@@ -176,13 +181,13 @@ class WalletBackupVerifier(private val context: Context, private val runtime: Ru
      * Returns the container version of [output], so a caller can report what it produced.
      */
     suspend fun upgrade(input: File, output: File, password: CharArray): Int = withContext(Dispatchers.IO) {
-        require(input.isFile) { "Backup file does not exist" }
-        require(password.isNotEmpty()) { "Backup password is required" }
-        require(input.length() <= MAX_CONTAINER_BYTES) { "Backup file exceeds safety limit" }
-        // Refuse here, on the path the Test Backup screen drives, so an already-current file is
-        // reported before the crypto layer is asked to rewrite it.
-        require(BackupCrypto.needsMigration(input)) { "Backup is already the newest container format" }
         try {
+            require(input.isFile) { "Backup file does not exist" }
+            require(password.isNotEmpty()) { "Backup password is required" }
+            require(input.length() <= MAX_CONTAINER_BYTES) { "Backup file exceeds safety limit" }
+            // Refuse here, on the path the Test Backup screen drives, so an already-current file is
+            // reported before the crypto layer is asked to rewrite it.
+            require(BackupCrypto.needsMigration(input)) { "Backup is already the newest container format" }
             BackupCrypto.migrateToLatest(input, output, password)
             BackupCrypto.containerVersion(output)
         } finally {

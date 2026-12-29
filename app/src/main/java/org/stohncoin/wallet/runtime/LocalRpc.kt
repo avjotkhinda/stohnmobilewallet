@@ -54,6 +54,9 @@ internal class LocalRpc(
             connection.doOutput = true
             connection.connectTimeout = 2500
             connection.readTimeout = readTimeoutMillis
+            // Keep every request on the loopback endpoint: a redirect could point at another
+            // host or port and carry the RPC body and Authorization header there.
+            connection.instanceFollowRedirects = false
             connection.setRequestProperty("Authorization", authorizationHeader(cookie.readBytes()))
             connection.setRequestProperty("Content-Type", "application/json")
             val body = buildBody(guardedMethod)
@@ -64,6 +67,7 @@ internal class LocalRpc(
                 body.fill(0)
             }
             val code = connection.responseCode
+            if (code in 300..399) error("Core RPC redirect is not allowed")
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             // Bounded: a wedged or hostile node on loopback cannot make this read until the heap
             // runs out. One byte past the cap is refused rather than buffered.

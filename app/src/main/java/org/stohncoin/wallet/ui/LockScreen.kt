@@ -46,13 +46,18 @@ import org.stohncoin.wallet.security.BiometricKey
 internal const val BIOMETRIC_RESET_MESSAGE =
     "Biometric unlock failed and was turned off. Set it up again in Security."
 
+/** Shown when the failed biometric setting could not be saved, so state stays unchanged. */
+internal const val BIOMETRIC_RESET_SAVE_FAILED_MESSAGE =
+    "Biometric unlock failed and the setting could not be saved. Use your PIN."
+
 /**
  * Handles a failed biometric cipher: turns the preference off, deletes the unusable key and
- * returns the message for the lock screen. The actions are parameters so a JVM test can pin the
- * order and the message without an Android Keystore.
+ * returns the message for the lock screen. When the preference save fails, neither the stored
+ * preference nor the key is changed. The actions are parameters so a JVM test can pin the order
+ * and the message without an Android Keystore.
  */
-internal fun recoverBiometricAfterFailure(turnOff: () -> Unit, deleteKey: () -> Unit): String {
-    turnOff()
+internal fun recoverBiometricAfterFailure(turnOff: () -> Boolean, deleteKey: () -> Unit): String {
+    if (!turnOff()) return BIOMETRIC_RESET_SAVE_FAILED_MESSAGE
     deleteKey()
     return BIOMETRIC_RESET_MESSAGE
 }
@@ -76,11 +81,12 @@ fun LockScreen(onUnlocked: () -> Unit) {
     var biometricEnabled by remember(storeAvailable) { mutableStateOf(AppAuthManager.isBiometricEnabled(context)) }
 
     fun resetBiometricAfterFailure() {
+        val turnedOff = AppAuthManager.setBiometricEnabled(context, false)
         error = recoverBiometricAfterFailure(
-            turnOff = { AppAuthManager.setBiometricEnabled(context, false) },
+            turnOff = { turnedOff },
             deleteKey = BiometricKey::delete
         )
-        biometricEnabled = false
+        if (turnedOff) biometricEnabled = false
     }
 
     fun showBiometric() {
