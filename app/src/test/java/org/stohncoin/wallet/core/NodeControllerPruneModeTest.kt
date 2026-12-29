@@ -150,6 +150,33 @@ class NodeControllerPruneModeTest {
     }
 
     @Test
+    fun `applyPruneMode on testnet before testnet3 exists frees nothing and keeps mainnet data`() = runBlocking {
+        val dir = File(context.cacheDir, "prune-testnet-missing-${System.currentTimeMillis()}").apply { mkdirs() }
+        val mainnetBlock = File(dir, "blocks/blk00000.dat").apply {
+            parentFile?.mkdirs()
+            writeBytes(ByteArray(64))
+        }
+        val mainnetBytes = mainnetBlock.readBytes().toList()
+        dataDirField.set(node, dir)
+        val networkField =
+            NodeController::class.java.getDeclaredField("activeNetwork").apply { isAccessible = true }
+        val previousNetwork = networkField.get(node)
+        networkField.set(node, RuntimeBackend.Network.TESTNET)
+        try {
+            val freed = node.applyPruneMode(NodeStorage.Mode.MINIMAL)
+
+            assertEquals("no testnet chain exists, so nothing is freed", 0L, freed.bytes)
+            assertEquals("no testnet files exist, so none are freed", 0, freed.files)
+            assertFalse("a reset must not create testnet3", File(dir, "testnet3").exists())
+            assertTrue("mainnet chain must be kept", mainnetBlock.isFile)
+            assertEquals("mainnet chain content must be unchanged", mainnetBytes, mainnetBlock.readBytes().toList())
+            assertEquals("the new prune mode must be saved", NodeStorage.Mode.MINIMAL, node.pruneMode())
+        } finally {
+            networkField.set(node, previousNetwork)
+        }
+    }
+
+    @Test
     fun `a failed prune mode save while running restarts the node and still reports failure`() = runBlocking {
         val realPrefs = prefsField.get(node) as SharedPreferences
         val dataDir = File(context.cacheDir, "prune-ok-run-${System.currentTimeMillis()}").apply { mkdirs() }
