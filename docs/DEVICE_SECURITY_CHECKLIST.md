@@ -255,12 +255,16 @@ that a database file stays valid after a failed write.
 - **Preference writes now check the commit result (code-addressed).** `setAllowInboundPeers`, the
   custom peer setters, the payment-notification and privacy toggles, and `applyNetwork` now
   verify the commit, report a failure, keep the old value and (for network) leave a running node on
-  the old network. JVM tests use a failing preference store. S9 only proves the behaviour on real
-  storage.
-- **Prune-mode failure paths are not forced.** `applyPruneMode` has messages for a failed chain
-  delete and a failed mode save, but deleting the chain frees space, so a full disk alone rarely
-  reaches the mode-save failure. S7 and S8 cover the successful switch and crash cleanup; record
-  the mode-save failure as `NOT RUN` unless it can be forced.
+  the old network. Network switches, mainnet and testnet peer restarts, and prune-mode changes take
+  the send and wallet locks before stopping or restarting Core; wallet operations capture the
+  network and wallet together, and restore refuses a changed network. JVM tests cover these waits,
+  the pending-send owner-write storage error and the commit failures with a failing preference
+  store. S9 only proves the behaviour on real storage.
+- **Prune-mode failure paths and serialization (JVM-tested).** `applyPruneMode` waits for an active
+  wallet operation, has messages for a failed chain delete and a failed mode save, and those
+  failure paths are covered by JVM tests in `NodeControllerPruneModeTest`. Deleting the chain frees
+  space, so a full disk alone rarely reaches the mode-save failure. S7 and S8 cover the successful
+  switch and crash cleanup; record the mode-save failure as `NOT RUN` unless it can be forced.
 - **Storage measurement is best effort.** `NodeStorage.measure()` stops at an unreadable entry and
   returns a partial size. `freeBytes()` returns `0` when the device refuses to report free space,
   so the screen shows `0 B`, not `Unknown`. S1 checks both on the phone.

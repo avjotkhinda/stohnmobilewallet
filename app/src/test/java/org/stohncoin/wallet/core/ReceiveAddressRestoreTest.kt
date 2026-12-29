@@ -153,6 +153,47 @@ class ReceiveAddressRestoreTest {
     }
 
     @Test
+    fun `restore succeeds when the active network still matches the expected network`() = runBlocking {
+        val fake = FakeBackupNode(temporaryFolder.newFolder("runtime"))
+        backendField.set(node, fake)
+        node.applyNetwork(RuntimeBackend.Network.TESTNET)
+        activeWalletField.set(node, "stohn-wallet")
+        val password = "correct horse battery staple"
+        val snapshot = temporaryFolder.newFile("wallet.dat").apply {
+            writeBytes(ByteArray(256) { (it % 251).toByte() })
+        }
+        val backup = File(temporaryFolder.root, "testnet-restore.stohnbackup")
+        val backupFiles = temporaryFolder.newFolder("files")
+        WalletBackupManager(
+            temporaryFolder.newFolder("cache"),
+            backupFiles,
+            fake,
+            receiveAddresses = { emptyList() },
+            addressBookDir = { walletName ->
+                org.stohncoin.wallet.wallet.AddressBook.scopedDir(backupFiles, "TESTNET", walletName)
+            },
+            addressBookKey = { null }
+        ).packageMigrationSnapshot(
+            snapshot,
+            backup,
+            password.toCharArray(),
+            "stohn-wallet",
+            1234L
+        )
+        val destination = File(temporaryFolder.root, "restored-testnet-wallet")
+
+        val result = node.restoreWalletBackup(
+            backup,
+            password.toCharArray(),
+            destination,
+            RuntimeBackend.Network.TESTNET
+        )
+
+        assertTrue("the restored wallet must be loaded", result.walletLoaded)
+        assertTrue("the restored wallet must be installed", destination.exists())
+    }
+
+    @Test
     fun `restore is refused when the active network changed after selection`() = runBlocking {
         val fake = FakeBackupNode(temporaryFolder.newFolder("runtime"))
         backendField.set(node, fake)

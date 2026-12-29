@@ -185,3 +185,58 @@ Source: `Stohn_Mobile_Wallet_Deep_Security_Audit_2026-12-28.pdf`. Items NEW-AUD-
   `FeeBumpPendingParityTest`, `PendingSendTest` and `NodeControllerLockTest`. **Still needs:**
   disposable-node failure injection for accepted-but-timeout, process death around broadcast and
   reorg (N5/N6).
+
+## Latest audit fixes (29 Dec 2026)
+
+- **Network race — Core lifecycle changes could interleave with wallet work.** Fixed: network
+  switches, custom-peer restarts, inbound-peer restarts, prune-mode changes and sends now take
+  `sendMutex` before `walletMutex`; wallet operations capture the active network and wallet together
+  under `scopeLock`, so a switch cannot change scope mid-operation; a restore refuses when the
+  active network changed after the backup was selected. `applyPruneMode` now joins the same lock
+  order before it stops Core, clears the chain, saves the mode and restarts. Covered by
+  `NodeControllerNetworkTest` (mainnet and testnet peer restarts wait, network switch waits),
+  `NodeControllerPruneModeTest` (prune-mode change waits), `ReceiveAddressRestoreTest` (wrong
+  network refused, matching network succeeds) and `NodeControllerLockTest`. **Still needs:** device
+  checks S7/S9 and R1–R7 for real Core and storage behaviour.
+- **Low — A failed legacy pending-send owner write could crash the Send screen.** Fixed:
+  `PendingSendStore.ownsLegacy` still fails closed when the owner key commit fails: the legacy
+  record stays unclaimed and the store throws `PendingSendWriteException`. `NodeController` records
+  the storage failure and returns safe defaults for the non-suspending pending reads; the Send
+  screen catches pending load, clear, resolve and retired-dismiss failures and shows a **Payment
+  record error** card instead of crashing. Covered by `NodeControllerStorageFailureTest`,
+  `SendPageTest`, `PendingSendGateTest` and `PendingSendTest`. **Still needs:** device check S5 for
+  real storage failure.
+- **Low — Preference and settings writes could report success after a failed commit.** Fixed:
+  app-lock PIN, biometric, clear-PIN, re-lock grace, inbound-peer, custom-peer,
+  payment-notification, privacy and network writes check `commit()`, report failure, keep the old
+  value and leave a running node on its old network. Covered by `AppAuthManagerStoreUnavailableTest`,
+  `SecuritySettingsDialogsTest`, `NodeControllerStorageFailureTest`,
+  `SettingsPaymentNotificationsTest` and `NodeControllerNetworkTest`. **Still needs:** device check
+  S9 on real storage.
+- **Low — Backup and verification cleanup could leave temporary files, and early validation
+  failures did not wipe password arrays.** Fixed: verification uses the shared
+  `stohn-backup-verify-` prefix and helper; the cleanup allowlist covers backup, restore,
+  verification and import staging plus hidden `BackupCrypto` temporary files and stale Core wallet
+  snapshots and wallet-tool workspaces; cleanup deletion failures are logged; password arrays are
+  wiped in `finally` and on validation failures; a restore whose restored wallet cannot be opened
+  keeps the previous active wallet and reports a finished restore. Covered by
+  `BackupStagingCleanupTest`, `WalletSetupVerifyBackupTest`, `WalletBackupManagerTest` and
+  `ReceiveAddressRestoreTest`. **Still needs:** device runs N12 and S10 for leftover files and
+  failed deletes.
+- **Low — A failed lock confirmation could leave Core running with an unlocked wallet.** Fixed: a
+  failed lock confirmation after a passkey change throws `WalletLockException` and restarts Core so
+  the wallet opens locked; a send whose lock cannot be confirmed reports the txid and keeps a
+  visible lock warning. Covered by `NodeControllerLockTest`. **Still needs:** device check L10 and
+  real Core lock confirmation timing.
+
+New tests added in this pass: `NodeControllerNetworkTest.setTestnetPeerWaitsForWalletOperationToFinish`,
+`NodeControllerPruneModeTest.applyPruneMode waits for a wallet operation to finish`,
+`ReceiveAddressRestoreTest.restore succeeds when the active network still matches the expected network`,
+`NodeControllerStorageFailureTest.a failed legacy pending owner write reports storage without crashing pending reads`,
+and `SendPageTest.a failed pending owner write shows a storage error instead of crashing`.
+
+Remaining device checks for this pass: S5 (send path and pending record under full disk), S7/S9
+(prune mode and settings/network writes), N12/S10 (temporary file cleanup and backup/restore/import
+under full disk), L10 (passkey change locks the wallet), and R1–R7 (RPC/P2P isolation). The full
+device list remains R1–R7, L1–L15, N1–N13, and S1–S11 in
+`docs/DEVICE_SECURITY_CHECKLIST.md`.

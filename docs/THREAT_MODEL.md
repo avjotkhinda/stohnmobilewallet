@@ -32,7 +32,9 @@
   entry allowlist and size limits, and asks Core to inspect the wallet when the node runtime is
   running. A real restore verifies and shows the manifest details first, then imports through Core's
   migration path only after the user confirms. Labels are merged after the wallet import. A wrong
-  password or damaged container fails before the destination is touched.
+  password or damaged container fails before the destination is touched. Restore takes the send
+  and wallet locks and refuses if the active network no longer matches the network selected with
+  the backup.
 - **Wallet passkey and backup password**: the wallet passkey protects spending in Core; the backup
   password protects the exported backup file; the PIN only gates the app UI. The UI accepts letters,
   digits, spaces and symbols for the passkey and backup password. A new wallet passkey must differ from the

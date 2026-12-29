@@ -56,7 +56,9 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   after the wallet answers once more; the damaged text is kept under its own key instead of being
   deleted. Clearing the damaged record reports failure if the commit fails and leaves the damaged
   text in place; recording a send also throws when the commit fails, so a send cannot continue
-  without its durable record. The record stays until the wallet lists a matching transaction or the user confirms
+  without its durable record. If claiming an older shared pending record fails to commit, the
+  record stays unclaimed, pending reads record a storage error and return safe values, and the
+  Send screen shows that error instead of crashing. The record stays until the wallet lists a matching transaction or the user confirms
   Transactions has no such payment. That confirmation names one payment's amount and address,
   asks the wallet once more, and clears only that record, and only when the node answers; a check
   that fails leaves every record and the warning in place. It
@@ -326,9 +328,10 @@ The controls above describe what the source does, not what has been proven. The 
   mode changes, settings and network writes, backup/restore/import, and recovery. JVM tests use
   fake RPC failures, and the app matches storage errors by their message text. A Core that keeps
   answering status while its chain write fails can stay in SYNCING. Settings writes for inbound peers, custom peers, payment notifications and network switches check the commit result; a
-  failed save reports an error and keeps a running node on its old network. Network switches and
-  peer restarts hold the send and wallet locks, wallet operations capture the network and wallet
-  together, and a restore is refused when the active network changed after the backup was selected.
+  failed save reports an error and keeps a running node on its old network. Network switches, peer
+  restarts and prune-mode changes hold the send and wallet locks, wallet operations capture the
+  network and wallet together, and a restore is refused when the active network changed after the
+  backup was selected.
 - The runtime update path (`RuntimeManifestTransport` plus `SignedRuntimeManifest`) is live:
   `RELEASE_PUBLIC_KEY` is published and `MANIFEST_URL` points at the signed v2 manifest
   (`runtime/manifest.txt`). At app start the app fetches it over HTTPS, verifies its ECDSA P-256

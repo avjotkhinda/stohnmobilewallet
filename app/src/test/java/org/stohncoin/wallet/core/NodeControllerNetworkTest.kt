@@ -206,6 +206,30 @@ class NodeControllerNetworkTest {
     }
 
     @Test
+    fun setTestnetPeerWaitsForWalletOperationToFinish() = kotlinx.coroutines.runBlocking {
+        val node = node()
+        node.applyNetwork(RuntimeBackend.Network.TESTNET)
+        val mutex = walletMutex(node)
+        val held = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val holder = launch(Dispatchers.Default) {
+            mutex.withLock {
+                held.complete(Unit)
+                release.await()
+            }
+        }
+        held.await()
+        val save = async(Dispatchers.Default) { node.setTestnetPeer("node.example.org:47218") }
+        delay(200)
+        assertFalse("a testnet peer restart must wait for the wallet operation", save.isCompleted)
+        assertNull("the testnet peer must not change while the wallet lock is held", node.testnetPeer())
+        release.complete(Unit)
+        save.await()
+        holder.join()
+        assertEquals("node.example.org:47218", node.testnetPeer())
+    }
+
+    @Test
     fun testnetPeerPersistsAndClears() {
         val node = node()
         kotlinx.coroutines.runBlocking {

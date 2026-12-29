@@ -113,7 +113,7 @@ start would dial are visible before anything has been probed.
 - `NodeController` foreground service owns the `stohncoind` process.
 - UI `MainActivity` binds to the service and displays sync progress (`syncPercent`).
 - `LockGate` gates the app UI on cold start and on return from background after the configured grace, measured with monotonic `elapsedRealtime` (a reset clock after reboot locks); it does not check a PIN for Start/Stop. `NodeController.startUnlessStopped()` auto-starts the node on app open unless the user stopped it in this process.
-- Normal node stop only stops Core. Changing prune mode calls `NodeController.applyPruneMode`, which stops the node, clears only `blocks`, `chainstate` and `indexes` through the tested `NodeStorage` allowlist (never `wallets` or config), and restarts.
+- Normal node stop only stops Core. Changing prune mode calls `NodeController.applyPruneMode`, which holds the send and wallet locks, stops the node, clears only `blocks`, `chainstate` and `indexes` through the tested `NodeStorage` allowlist (never `wallets` or config), saves the new mode, and restarts. Network switches and peer restarts use the same lock order.
 
 ## Core start-up and shutdown
 
