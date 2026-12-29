@@ -11,10 +11,13 @@ import org.tukaani.xz.XZInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
 import android.util.Log
 import org.stohncoin.wallet.ui.CrashLogCapture
 import java.nio.file.Files
@@ -294,8 +297,8 @@ object RuntimeInstaller {
         val tmp = File(target.parentFile, target.name + ".part")
         tmp.delete()
 
+        var current = url
         try {
-            var current = url
             var hops = 0
             while (true) {
                 val conn = openConnection(current)
@@ -381,9 +384,27 @@ object RuntimeInstaller {
             require(tmp.renameTo(target)) {
                 "Unable to install ${target.name}"
             }
+        } catch (t: IOException) {
+            throw downloadError(current, t)
         } finally {
             tmp.delete()
         }
+    }
+
+    /** Turns a transport failure into a message that names the host and the next step. */
+    private fun downloadError(url: String, t: IOException): IOException {
+        val host = runCatching { URL(url).host }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: "the runtime server"
+        val reason = when (t) {
+            is UnknownHostException -> "$host could not be resolved"
+            is SocketTimeoutException -> "$host timed out"
+            else -> "the connection to $host failed"
+        }
+        return IOException(
+            "Cannot download the Full Mode runtime: $reason. " +
+                "Check your internet connection and DNS, then tap Start node again.",
+            t
+        )
     }
 
     private fun verifyNativeArtifact(

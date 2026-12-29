@@ -65,6 +65,10 @@ import org.stohncoin.wallet.security.AddressBookKey
 import org.stohncoin.wallet.security.AppAuthManager
 import java.io.File
 
+private fun pendingRecordError(t: Throwable): String =
+    t.message?.takeIf { it.isNotBlank() }
+        ?: "Could not read the record of earlier payments; storage may be full. Try again."
+
 @Suppress("UnusedParameter")
 @Composable
 fun SendPage(
@@ -1260,8 +1264,3 @@ fun FeeSummary(fee: WalletRpc.FeeEstimate, subtract: Boolean) {
         }
     }
 }
-
-
-private fun pendingRecordError(t: Throwable): String =
-    t.message?.takeIf { it.isNotBlank() }
-        ?: "Could not read the record of earlier payments; storage may be full. Try again."

@@ -2,13 +2,17 @@ package org.stohncoin.wallet.runtime
 
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -209,5 +213,65 @@ class RuntimeInstallerRedirectTest {
         assertTrue(failure?.message.orEmpty().contains("Integrity check failed"))
         assertFalse(file.exists())
         assertFalse(File(file.parentFile, file.name + ".part").exists())
+    }
+
+    @Test
+    fun `a DNS failure names the host and keeps the original cause`() {
+        val cause = UnknownHostException("Unable to resolve host \"github.com\": No address associated with hostname")
+        val script = ScriptedConnections { throw cause }
+        val file = target()
+
+        val failure = runCatching {
+            RuntimeInstaller.downloadVerified(start, file, digest) { script.open(it) }
+        }.exceptionOrNull()
+
+        assertTrue("a transport failure must be an IOException: $failure", failure is IOException)
+        assertSame(cause, failure?.cause)
+        assertTrue(
+            "the message must name the host: ${failure?.message}",
+            failure?.message.orEmpty().contains("releases.example.invalid could not be resolved")
+        )
+        assertTrue(
+            "the message must give the next step: ${failure?.message}",
+            failure?.message.orEmpty().contains("Check your internet connection")
+        )
+        assertFalse(file.exists())
+        assertFalse(File(file.parentFile, file.name + ".part").exists())
+    }
+
+    @Test
+    fun `a connect timeout names the host and keeps the original cause`() {
+        val cause = SocketTimeoutException("connect timed out")
+        val script = ScriptedConnections { throw cause }
+
+        val failure = call(script = script).exceptionOrNull()
+
+        assertSame(cause, failure?.cause)
+        assertTrue(
+            "the message must name the host and the timeout: ${failure?.message}",
+            failure?.message.orEmpty().contains("releases.example.invalid timed out")
+        )
+        assertTrue(
+            "the message must give the next step: ${failure?.message}",
+            failure?.message.orEmpty().contains("tap Start node again")
+        )
+    }
+
+    @Test
+    fun `a reset connection explains that the runtime download failed`() {
+        val cause = IOException("Connection reset")
+        val script = ScriptedConnections { throw cause }
+
+        val failure = call(script = script).exceptionOrNull()
+
+        assertSame(cause, failure?.cause)
+        assertTrue(
+            "the message must explain the failed connection: ${failure?.message}",
+            failure?.message.orEmpty().contains("the connection to releases.example.invalid failed")
+        )
+        assertTrue(
+            "the message must give the next step: ${failure?.message}",
+            failure?.message.orEmpty().contains("Check your internet connection")
+        )
     }
 }
