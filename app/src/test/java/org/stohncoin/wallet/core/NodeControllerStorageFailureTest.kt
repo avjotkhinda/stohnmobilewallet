@@ -209,6 +209,57 @@ class NodeControllerStorageFailureTest {
     }
 
     @Test
+    fun `a failed legacy pending owner write reports storage without crashing pending reads`() = runBlocking {
+        val prefsField = NodeController::class.java.getDeclaredField("prefs").apply { isAccessible = true }
+        val storeField = NodeController::class.java.getDeclaredField("pendingSendStore").apply { isAccessible = true }
+        val networkField = NodeController::class.java.getDeclaredField("activeNetwork").apply { isAccessible = true }
+        val realPrefs = prefsField.get(node) as SharedPreferences
+        val realStore = storeField.get(node) as PendingSendStore
+        val previousNetwork = networkField.get(node)
+        networkField.set(node, RuntimeBackend.Network.MAINNET)
+        val scopedKey = NodeController.pendingSendKey(RuntimeBackend.Network.MAINNET, "stohn-wallet")
+        realPrefs.edit()
+            .remove(PendingSendStore.KEY)
+            .remove(PendingSendStore.OWNER_KEY)
+            .remove(scopedKey)
+            .commit()
+        val legacy = PendingSend(
+            recipient = recipient,
+            recipientSatoshis = 10_000L,
+            feeSatoshis = 1_000L,
+            createdAtMillis = System.currentTimeMillis()
+        )
+        PendingSendStore(realPrefs).record(legacy)
+        val failing = FailingPrefs(realPrefs)
+        prefsField.set(node, failing)
+        storeField.set(node, PendingSendStore(failing, key = { scopedKey }))
+        try {
+            val corrupt = runCatching { node.isPendingSendsCorrupt() }
+            assertTrue("the corruption read must not crash: $corrupt", corrupt.isSuccess)
+            assertFalse(corrupt.getOrThrow())
+            val retired = runCatching { node.retiredSends() }
+            assertTrue("the retired read must not crash: $retired", retired.isSuccess)
+            assertTrue(retired.getOrThrow().isEmpty())
+
+            val load = runCatching { node.pendingSends() }.exceptionOrNull()
+            assertTrue("the pending load must fail as a storage error: $load", load is StorageFailureException)
+            assertEquals(NodeController.Status.ERROR, stateFlow.value.status)
+            assertTrue("state must report storage: ${stateFlow.value.message}", stateFlow.value.message.contains("storage"))
+            assertFalse("a failed owner write must not claim the legacy record", realPrefs.contains(PendingSendStore.OWNER_KEY))
+            assertEquals("the legacy record must stay", listOf(legacy), PendingSendStore(realPrefs).all())
+        } finally {
+            prefsField.set(node, realPrefs)
+            storeField.set(node, realStore)
+            networkField.set(node, previousNetwork)
+            realPrefs.edit()
+                .remove(PendingSendStore.KEY)
+                .remove(PendingSendStore.OWNER_KEY)
+                .remove(scopedKey)
+                .commit()
+        }
+    }
+
+    @Test
     fun `a payment check storage failure is reported during sync`() = runBlocking {
         val fake = FakeNode(listTransactionsFailure = CoreRpcException("database or disk is full"))
         backendField.set(node, fake)

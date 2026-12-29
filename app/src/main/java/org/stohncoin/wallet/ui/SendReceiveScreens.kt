@@ -65,6 +65,10 @@ import org.stohncoin.wallet.security.AddressBookKey
 import org.stohncoin.wallet.security.AppAuthManager
 import java.io.File
 
+private fun pendingRecordError(t: Throwable): String =
+    t.message?.takeIf { it.isNotBlank() }
+        ?: "Could not read the record of earlier payments; storage may be full. Try again."
+
 @Suppress("UnusedParameter")
 @Composable
 fun SendPage(
@@ -139,10 +143,20 @@ fun SendPage(
     // Transactions and then clears the damaged record.
     var corrupt by remember { mutableStateOf(false) }
     var showClearDamaged by remember { mutableStateOf(false) }
+    // A storage failure while reading the pending record must not crash the screen, and must not
+    // look like a healthy empty list either: keep the safe error and show it until a read works.
+    var pendingError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
-        pending = runCatching { node.pendingSends() }.getOrDefault(emptyList())
-        retired = runCatching { node.retiredSends() }.getOrDefault(emptyList())
-        corrupt = node.isPendingSendsCorrupt()
+        pendingError = null
+        pending = runCatching { node.pendingSends() }
+            .onFailure { pendingError = pendingRecordError(it) }
+            .getOrDefault(emptyList())
+        retired = runCatching { node.retiredSends() }
+            .onFailure { pendingError = pendingRecordError(it) }
+            .getOrDefault(emptyList())
+        corrupt = runCatching { node.isPendingSendsCorrupt() }
+            .onFailure { pendingError = pendingRecordError(it) }
+            .getOrDefault(false)
     }
     val preset = FeePreset.of(feePreset)
     val customFeeRateSatPerKb = if (preset == FeePreset.Custom) Amounts.parse(customFeeText) else null
@@ -216,6 +230,25 @@ fun SendPage(
                 }
             }
         }
+        pendingError?.let { message ->
+            item {
+                Card(
+                    shape = RoundedCornerShape(15.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF2A2410)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Danger)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Payment record error", color = Danger, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Text(message, fontSize = 11.sp)
+                        Text(
+                            "Sending still checks the record before it broadcasts. Free storage or try again.",
+                            color = DarkMuted,
+                            fontSize = 10.sp
+                        )
+                    }
+                }
+            }
+        }
         if (retired.isNotEmpty()) {
             item {
                 Card(
@@ -242,8 +275,13 @@ fun SendPage(
                             }
                             TextButton(
                                 onClick = {
-                                    node.dismissRetiredSends()
-                                    retired = emptyList()
+                                    runCatching { node.dismissRetiredSends() }
+                                        .onSuccess { retired = emptyList() }
+                                        .onFailure {
+                                            val message = pendingRecordError(it)
+                                            pendingError = message
+                                            toast(context, message)
+                                        }
                                 }
                             ) { Text("Dismiss", color = Electric, fontSize = 12.sp) }
                         }
@@ -287,9 +325,21 @@ fun SendPage(
                                 onClick = {
                                     scope.launch {
                                         onBusy(true)
-                                        pending = runCatching { node.pendingSends() }.getOrDefault(pending)
+                                        var failed = false
+                                        pending = runCatching { node.pendingSends() }
+                                            .onFailure {
+                                                failed = true
+                                                pendingError = pendingRecordError(it)
+                                            }
+                                            .getOrDefault(pending)
                                         // Refresh the retired list too, so it stays current.
-                                        retired = runCatching { node.retiredSends() }.getOrDefault(retired)
+                                        retired = runCatching { node.retiredSends() }
+                                            .onFailure {
+                                                failed = true
+                                                pendingError = pendingRecordError(it)
+                                            }
+                                            .getOrDefault(retired)
+                                        if (!failed) pendingError = null
                                         onBusy(false)
                                     }
                                 }
@@ -661,8 +711,13 @@ fun SendPage(
                     onClick = {
                         scope.launch {
                             onBusy(true)
-                            val cleared = runCatching { node.discardCorruptPendingSends() }.getOrDefault(false)
-                            corrupt = node.isPendingSendsCorrupt()
+                            val cleared = runCatching { node.discardCorruptPendingSends() }
+                                .onFailure { pendingError = pendingRecordError(it) }
+                                .getOrDefault(false)
+                            corrupt = runCatching { node.isPendingSendsCorrupt() }
+                                .onFailure { pendingError = pendingRecordError(it) }
+                                .getOrDefault(corrupt)
+                            if (cleared) pendingError = null
                             onBusy(false)
                             showClearDamaged = false
                             toast(
@@ -702,8 +757,9 @@ fun SendPage(
                     onClick = {
                         scope.launch {
                             onBusy(true)
-                            val remaining = runCatching { node.resolvePendingSend(target) }
-                                .getOrDefault(pending)
+                            val resolved = runCatching { node.resolvePendingSend(target) }
+                            resolved.exceptionOrNull()?.let { pendingError = pendingRecordError(it) }
+                            val remaining = resolved.getOrDefault(pending)
                             pending = remaining
                             onBusy(false)
                             resolveTarget = null

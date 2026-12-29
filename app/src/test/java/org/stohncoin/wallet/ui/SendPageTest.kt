@@ -24,6 +24,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.stohncoin.wallet.core.PendingSend
+import org.stohncoin.wallet.core.PendingSendWriteException
 import org.stohncoin.wallet.core.SendGateway
 import org.stohncoin.wallet.wallet.AmbiguousBroadcastException
 import org.stohncoin.wallet.wallet.PaymentAlreadyKnownException
@@ -191,6 +192,34 @@ class SendPageTest {
         }
         scrollTo("Review & Send")
         compose.onNodeWithText("Review & Send").assertIsEnabled()
+    }
+
+    @Test
+    fun `a failed pending owner write shows a storage error instead of crashing`() {
+        val failure = PendingSendWriteException()
+        val failing = object : SendGateway {
+            override suspend fun estimateFee(
+                address: String,
+                amountSatoshis: Long,
+                subtractFeeFromAmount: Boolean,
+                confTarget: Int?,
+                inputs: List<WalletRpc.Utxo>,
+                feeRateSatPerKb: Long?
+            ): WalletRpc.FeeEstimate = error("the error notice must not need an estimate")
+
+            override suspend fun send(estimate: WalletRpc.FeeEstimate, passphrase: CharArray?): String =
+                error("nothing may be sent while the record cannot be read")
+
+            override suspend fun pendingSends(): List<PendingSend> = throw failure
+
+            override fun retiredSends(): List<PendingSend> = throw failure
+
+            override fun isPendingSendsCorrupt(): Boolean = throw failure
+        }
+        render(gateway = failing)
+
+        compose.onNodeWithText("Payment record error").assertIsDisplayed()
+        compose.onNodeWithText(failure.message!!, substring = true).assertIsDisplayed()
     }
 
     private fun render(

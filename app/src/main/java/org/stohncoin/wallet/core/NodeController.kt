@@ -1103,7 +1103,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
 
     /** Pending sends for one wallet, after dropping the ones that wallet reports. */
     private suspend fun pendingSendsFor(store: PendingSendStore, walletName: String?): List<PendingSend> {
-        val live = store.live()
+        val live = guardStorage("Loading pending payments") { store.live() }
         if (live.isEmpty()) return live
         val stillPending = try {
             walletMutex.withLock { reconcilePending(live, WalletRpc(node(), walletName)) }
@@ -1169,7 +1169,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         val scope = activeScope()
         val walletName = scope.walletName
         val store = pendingStore(scope.network, walletName)
-        val live = store.live()
+        val live = guardStorage("Loading pending payments") { store.live() }
         if (live.isEmpty()) return emptyList()
         val resolved = try {
             walletMutex.withLock { reconcilePending(live, WalletRpc(node(), walletName)) }
@@ -1191,7 +1191,14 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     }
 
     /** True while the stored record of earlier payments cannot be read at all. */
-    override fun isPendingSendsCorrupt(): Boolean = pendingSendStore.isCorrupt()
+    override fun isPendingSendsCorrupt(): Boolean =
+        try {
+            pendingSendStore.isCorrupt()
+        } catch (t: Throwable) {
+            if (!t.reportsStorageFailure()) throw t
+            reportStorageFailure(t, "Reading the pending payment record")
+            false
+        }
 
     /**
      * Clears a damaged record after the user has checked Transactions and confirmed.
@@ -1205,7 +1212,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         val scope = activeScope()
         val walletName = scope.walletName
         val store = pendingStore(scope.network, walletName)
-        if (!store.isCorrupt()) return@withLock false
+        if (!guardStorage("Reading the pending payment record") { store.isCorrupt() }) return@withLock false
         // Ask the wallet once more before clearing. Any successful wallet answer counts; the
         // exact list is not readable while the record is damaged, so only reachability is checked.
         val answered = try {
@@ -1226,9 +1233,23 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     }
 
     /** Payments retired by older builds, kept until the user dismisses the warning. */
-    override fun retiredSends(): List<PendingSend> = pendingSendStore.retired()
+    override fun retiredSends(): List<PendingSend> =
+        try {
+            pendingSendStore.retired()
+        } catch (t: Throwable) {
+            if (!t.reportsStorageFailure()) throw t
+            reportStorageFailure(t, "Reading retired pending payments")
+            emptyList()
+        }
 
-    override fun dismissRetiredSends() = pendingSendStore.dismissRetired()
+    override fun dismissRetiredSends() {
+        try {
+            pendingSendStore.dismissRetired()
+        } catch (t: Throwable) {
+            if (!t.reportsStorageFailure()) throw t
+            throw reportStorageFailure(t, "Saving dismissed pending payments")
+        }
+    }
 
     /** The stored intents, without asking the node: used by tests to see what a send recorded. */
     internal fun pendingSendIntents(): List<PendingSend> = pendingSendStore.all()
