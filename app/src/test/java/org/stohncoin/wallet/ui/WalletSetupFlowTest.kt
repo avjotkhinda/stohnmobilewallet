@@ -25,6 +25,7 @@ import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -66,6 +67,32 @@ class WalletSetupFlowTest {
         }
         BackupCrypto.encrypt(archive, file, password.toCharArray())
         archive.delete()
+    }
+
+    @Test
+    fun `the first wallet name step advances after Continue`() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        var createdName: String? = null
+
+        compose.setContent {
+            WalletSetupPage(
+                node = NodeController.get(context),
+                walletName = null,
+                walletEncrypted = false,
+                walletReady = false,
+                onCreateWallet = { createdName = it },
+                onFinished = {}
+            )
+        }
+
+        compose.onNode(hasSetTextAction() and hasText("Wallet name"))
+            .performTextInput("main")
+        compose.onNodeWithText("Continue").performClick()
+
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Save a backup").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals("main", createdName)
     }
 
     @Test

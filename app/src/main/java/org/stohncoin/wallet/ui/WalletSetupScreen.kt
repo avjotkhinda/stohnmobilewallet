@@ -91,6 +91,8 @@ fun WalletSetupPage(
         mutableIntStateOf(if (walletName == null) WalletSetupSteps.NAME else WalletSetupSteps.BACKUP)
     }
     var working by remember { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
+    LaunchedEffect(step) { scrollState.scrollTo(0) }
 
     // Name
     var name by rememberSaveable { mutableStateOf(walletName.orEmpty()) }
@@ -173,7 +175,10 @@ fun WalletSetupPage(
             Column(
                 Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
+                    // Keep content below the status bar and above the keyboard, so the
+                    // Continue button is reachable when a text field is focused.
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .verticalScroll(scrollState)
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -223,7 +228,11 @@ fun WalletSetupPage(
                                 } else {
                                     scope.launch {
                                         working = true
-                                        runCatching { onCreateWallet(walletNameValue) }
+                                        val outcome = runCatching { onCreateWallet(walletNameValue) }
+                                        // Clear the busy flag first so advance() does not ignore the
+                                        // successful step change.
+                                        working = false
+                                        outcome
                                             .onSuccess {
                                                 createdName = walletNameValue
                                                 name = walletNameValue
@@ -232,7 +241,6 @@ fun WalletSetupPage(
                                             .onFailure {
                                                 nameError = it.message ?: "The wallet could not be created"
                                             }
-                                        working = false
                                     }
                                 }
                             },
