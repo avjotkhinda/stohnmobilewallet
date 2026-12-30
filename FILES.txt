@@ -57,11 +57,13 @@
 ./app/src/main/java/org/stohncoin/wallet/security/LockGate.kt
 ./app/src/main/java/org/stohncoin/wallet/security/PinHasher.kt
 ./app/src/main/java/org/stohncoin/wallet/security/PinThrottle.kt
+./app/src/main/java/org/stohncoin/wallet/security/RootCheck.kt
 ./app/src/main/java/org/stohncoin/wallet/security/Utf8Chars.kt
 ./app/src/main/java/org/stohncoin/wallet/ui/BackupExport.kt
 ./app/src/main/java/org/stohncoin/wallet/ui/CoinsScreen.kt
 ./app/src/main/java/org/stohncoin/wallet/ui/LockScreen.kt
 ./app/src/main/java/org/stohncoin/wallet/ui/NodeStatusScreen.kt
+./app/src/main/java/org/stohncoin/wallet/ui/RootBlockedScreen.kt
 ./app/src/main/java/org/stohncoin/wallet/ui/SendReceiveScreens.kt
 ./app/src/main/java/org/stohncoin/wallet/ui/SettingsScreens.kt
 ./app/src/main/java/org/stohncoin/wallet/ui/StohnScannerActivity.kt
@@ -108,6 +110,7 @@
 ./app/src/test/java/org/stohncoin/wallet/core/NodeControllerLockTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/NodeControllerNetworkTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/NodeControllerPruneModeTest.kt
+./app/src/test/java/org/stohncoin/wallet/core/NodeControllerRootBlockTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/NodeControllerStorageFailureTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/NodeDiagnosticsTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/NodeStartLockRecoveryTest.kt
@@ -147,6 +150,7 @@
 ./app/src/test/java/org/stohncoin/wallet/security/LockGateTest.kt
 ./app/src/test/java/org/stohncoin/wallet/security/PinHasherTest.kt
 ./app/src/test/java/org/stohncoin/wallet/security/PinThrottleTest.kt
+./app/src/test/java/org/stohncoin/wallet/security/RootCheckTest.kt
 ./app/src/test/java/org/stohncoin/wallet/security/Utf8CharsTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/ActivityPageTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/CustomPeerDialogTest.kt
