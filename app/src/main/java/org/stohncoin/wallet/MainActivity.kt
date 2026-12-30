@@ -30,7 +30,9 @@ import org.stohncoin.wallet.runtime.RuntimeTemp
 import org.stohncoin.wallet.runtime.SignedRuntimeManifest
 import org.stohncoin.wallet.security.AppAuthManager
 import org.stohncoin.wallet.security.LockGate
+import org.stohncoin.wallet.security.RootCheck
 import org.stohncoin.wallet.ui.LockScreen
+import org.stohncoin.wallet.ui.RootBlockedScreen
 import org.stohncoin.wallet.ui.StohnWalletScreen
 import org.stohncoin.wallet.ui.failureCause
 import org.stohncoin.wallet.ui.toast
@@ -43,6 +45,10 @@ class MainActivity : FragmentActivity() {
 
     /** Owned by the activity so both cold start and resume gate on the authenticator. */
     private var locked by mutableStateOf(false)
+    /** True when root indicators are present, so the wallet screens stay hidden. */
+    private var deviceRooted by mutableStateOf(false)
+    /** Root checks that matched, shown on the blocked screen for diagnosis. */
+    private var deviceRootReasons by mutableStateOf<List<String>>(emptyList())
     private var backgroundedAtMillis = 0L
     /** Transaction a tapped payment notification asked to open, consumed by the wallet screen. */
     private var pendingTxid by mutableStateOf<String?>(null)
@@ -52,6 +58,23 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         installCrashHandler(applicationContext)
+        // Keep every wallet screen out of screenshots and the recents thumbnail.
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // A rooted device defeats the app's local protections, so refuse to run at all.
+        deviceRootReasons = RootCheck.rootReasons(applicationContext)
+        deviceRooted = deviceRootReasons.isNotEmpty()
+        if (deviceRooted) {
+            // Stop a node the service may still be running from before the app opened.
+            NodeController.get(applicationContext).blockForRootedDevice()
+            setContent {
+                MaterialTheme(colorScheme = DarkScheme) {
+                    CompositionLocalProvider(LocalContentColor provides DarkText) {
+                        RootBlockedScreen(deviceRootReasons)
+                    }
+                }
+            }
+            return
+        }
         // Run ordered update steps before the node or any screen reads stored state. App updates
         // keep the data directory, so wallet and coins are untouched; this only brings app-managed
         // preferences and transient cache forward and records the new build for the next start.
@@ -128,13 +151,13 @@ class MainActivity : FragmentActivity() {
         }.start()
         pendingTxid = intent?.getStringExtra(PaymentNotifier.EXTRA_OPEN_TXID)?.takeIf { it.isNotBlank() }
         pendingOpenScope = intent?.getStringExtra(PaymentNotifier.EXTRA_OPEN_SCOPE)?.takeIf { it.isNotBlank() }
-        // Keep every wallet screen out of screenshots and the recents thumbnail.
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         locked = AppAuthManager.isAppLockEnabled(this)
         setContent {
             MaterialTheme(colorScheme = DarkScheme) {
                             CompositionLocalProvider(LocalContentColor provides DarkText) {
-                if (locked) {
+                if (deviceRooted) {
+                    RootBlockedScreen(deviceRootReasons)
+                } else if (locked) {
                     LockScreen(onUnlocked = { locked = false })
                 } else {
                     StohnWalletScreen(
@@ -154,6 +177,13 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
+        // Re-check on resume: a device rooted while the app is running must be blocked too.
+        deviceRootReasons = RootCheck.rootReasons(applicationContext)
+        deviceRooted = deviceRootReasons.isNotEmpty()
+        if (deviceRooted) {
+            NodeController.get(applicationContext).blockForRootedDevice()
+            return
+        }
         // The decision itself is pure (LockGate) so the cold-start/resume transitions are unit
         // tested: re-lock once the configured grace has passed, stay open for a short trip into a
         // system dialog or picker, and never gate when no PIN is configured.

@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import org.stohncoin.wallet.security.RootCheck
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,6 +38,12 @@ class NodeService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (RootCheck.isRooted(applicationContext)) {
+            controller.blockForRootedDevice()
+            stopSelf()
+            // Do not let the system restart the service on a rooted device.
+            return START_NOT_STICKY
+        }
         controller.startCoreFromService()
         return START_STICKY
     }

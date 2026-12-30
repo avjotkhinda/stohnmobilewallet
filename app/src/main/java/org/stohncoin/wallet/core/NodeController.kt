@@ -32,6 +32,7 @@ import org.stohncoin.wallet.runtime.RuntimePins
 import org.stohncoin.wallet.runtime.SignedRuntimeManifest
 import org.stohncoin.wallet.runtime.StaleCore
 import org.stohncoin.wallet.runtime.TestnetPeer
+import org.stohncoin.wallet.security.RootCheck
 import org.stohncoin.wallet.wallet.AddressBook
 import org.stohncoin.wallet.wallet.BackupManifest
 import org.stohncoin.wallet.wallet.BackupStagingCleanup
@@ -77,6 +78,8 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     // state or restart writes after a wallet or send-path write already failed.
     @Volatile private var storageFailure: StorageFailureException? = null
     @Volatile private var userStopped = false
+    // Set once root is detected while the app is running; no later start or wallet operation runs.
+    @Volatile private var rootBlocked = false
     @Volatile private var activeNetwork: RuntimeBackend.Network =
         RuntimeBackend.Network.values().firstOrNull { it.name == prefs.getString(KEY_NETWORK, null) }
             ?: RuntimeBackend.Network.MAINNET
@@ -173,7 +176,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     )
 
     fun start() {
-        if (_state.value.isRunning || _state.value.status == Status.STOPPING) return
+        if (_state.value.isRunning || _state.value.status == Status.STOPPING || rootBlocked) return
         userStopped = false
         val intent = Intent(appContext, NodeService::class.java)
         runCatching { ContextCompat.startForegroundService(appContext, intent) }
@@ -192,10 +195,19 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
             }
     ) {
         logDiagnostic("startCoreFromService", "enter; startJobActive=${startJob?.isActive == true} backendPresent=${backend != null}")
+        if (rootBlocked || RootCheck.isRooted(appContext)) {
+            blockForRootedDevice()
+            return
+        }
         if (startJob?.isActive == true || backend != null) return
         startJob = scope.launch {
             startMutex.withLock {
                 if (backend != null) return@withLock
+                // Root can appear while this job waited for the start lock.
+                if (rootBlocked || RootCheck.isRooted(appContext)) {
+                    blockForRootedDevice()
+                    return@withLock
+                }
                 var started: RuntimeBackend? = null
                 try {
                     storageFailure = null
@@ -496,6 +508,11 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         // TEMPORARY startup timing: the first successful status call, and how late it landed.
         var firstTickLogged = false
         while (scope.coroutineContext.isActive && backend === b) {
+            // A device rooted while the node runs must stop the node, not only hide the screen.
+            if (rootBlocked || RootCheck.isRooted(appContext)) {
+                blockForRootedDevice()
+                return
+            }
             // A wallet or send-path write already reported a storage failure: stop the poll before
             // a healthy status answer can overwrite the ERROR state or drive more writes.
             failOnRecordedStorageFailure()
@@ -620,7 +637,15 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         }
     }
 
-    private fun node(): RuntimeBackend = backend ?: error("Full Mode node is not running")
+    private fun node(): RuntimeBackend {
+        requireNotRootBlocked()
+        return backend ?: error("Full Mode node is not running")
+    }
+
+    /** Throws when root was detected, so no wallet operation can proceed. */
+    private fun requireNotRootBlocked() {
+        if (rootBlocked) error("Stohn Wallet does not run on a rooted device")
+    }
     private fun walletRpc(): WalletRpc = WalletRpc(node(), activeScope().walletName)
 
     private fun storageDetail(t: Throwable): String {
@@ -1370,6 +1395,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
 
     /** Lists the wallets on the active network, active first, then by name. */
     suspend fun wallets(): List<WalletSummary> {
+        requireNotRootBlocked()
         val active = activeScope().walletName
         val b = backend ?: return active?.let { listOf(WalletSummary(it, loaded = false, active = true)) }.orEmpty()
         return guardStorage("Listing wallets") {
@@ -1395,6 +1421,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         // Hold the send lock too, so the active wallet cannot change while a send is in flight.
         sendMutex.withLock {
             walletMutex.withLock {
+                requireNotRootBlocked()
                 val b = backend ?: error("Start the node before switching wallets")
                 val loaded = guardStorage("Listing wallets") { loadedWalletNames(b) }
                 if (walletName == activeScope().walletName && walletName in loaded) return@withLock
@@ -1421,6 +1448,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         val walletName = validateWalletName(name)
         sendMutex.withLock {
             walletMutex.withLock {
+                requireNotRootBlocked()
                 val b = backend ?: error("Start the node before creating a wallet")
                 val existing = guardStorage("Listing wallets") {
                     loadedWalletNames(b) + walletNamesOnDisk(b)
@@ -1447,6 +1475,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         require(walletName.isNotEmpty()) { "Wallet name is required" }
         sendMutex.withLock {
             walletMutex.withLock {
+                requireNotRootBlocked()
                 val b = backend ?: error("Start the node before unloading a wallet")
                 check(walletName != activeScope().walletName) {
                     "Switch to another wallet before unloading '$walletName'"
@@ -1653,6 +1682,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
      */
     suspend fun upgradeWalletBackup(input: File, output: File, password: CharArray): Int =
         walletMutex.withLock {
+            requireNotRootBlocked()
             try {
                 WalletBackupVerifier(appContext, backend).upgrade(input, output, password)
             } finally {
@@ -1662,6 +1692,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
 
     suspend fun verifyWalletBackup(input: File, password: CharArray): BackupVerification =
         walletMutex.withLock {
+            requireNotRootBlocked()
             try {
                 val verification = WalletBackupVerifier(appContext, backend).verify(input, password)
                 // Compare what the backup claims with this device: a different wallet, a different
@@ -2110,6 +2141,23 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 freed
             }
         }
+    }
+
+    /**
+     * Stops the node and refuses every later start or wallet operation after root is detected.
+     * Called from the activity and the node service, so the node stops even when the screen is gone.
+     */
+    fun blockForRootedDevice() {
+        rootBlocked = true
+        userStopped = true
+        forgetRunPeers()
+        if (_state.value.isRunning) {
+            stop()
+            return
+        }
+        val stopped = runCatching { appContext.stopService(Intent(appContext, NodeService::class.java)) }
+            .getOrDefault(false)
+        if (!stopped) stopCoreFromService()
     }
 
     /**

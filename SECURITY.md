@@ -142,7 +142,7 @@ Stohn Wallet is an experimental, pre-release Android full-node wallet prototype.
   one, and a successful passkey change locks the wallet so the old unlocked session cannot spend.
   The backup password is never stored by the app in any form.
 
-- The app does not perform local rooted-device detection or block on it. It relies on Android Keystore-backed keys and biometric authentication to protect secrets.
+- The app checks for common root indicators on start, on resume and while the node runs (superuser binaries, Magisk paths, root manager packages and test-key builds) and shows a blocking screen instead of the wallet. When root is found while the app is running, the app also stops the node service and refuses later node starts and wallet operations. Detection is best effort and can be bypassed by a concealed root, so Android Keystore-backed keys and biometric authentication remain the real protection for secrets.
 
 ## Passkeys and passwords in memory
 
