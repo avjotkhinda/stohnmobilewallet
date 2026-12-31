@@ -84,7 +84,9 @@ fun WalletSetupPage(
     onCreateWallet: suspend (String) -> Unit,
     onFinished: () -> Unit,
     writeBackup: (suspend (Context, Uri, CharArray) -> Unit)? = null,
-    sessionKey: Int = 0
+    sessionKey: Int = 0,
+    walletLoadError: String? = null,
+    onRetryWallet: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -264,7 +266,7 @@ fun WalletSetupPage(
                             fontSize = 12.sp
                         )
                         if (!walletReady) {
-                            WorkingRow("Waiting for your wallet to open…")
+                            WalletLoadStatus(walletLoadError, onRetryWallet, enabled = !working)
                         }
                         OutlinedTextField(
                             value = backupPassword,
@@ -389,7 +391,9 @@ fun WalletSetupPage(
                                 fontSize = 12.sp
                             )
                             SendingNeedsPasskeyNote()
-                            if (!walletReady) WorkingRow("Waiting for your wallet to open…")
+                            if (!walletReady) {
+                                WalletLoadStatus(walletLoadError, onRetryWallet, enabled = !working)
+                            }
                             OutlinedTextField(
                                 value = passkey,
                                 onValueChange = { passkey = filterPasswordInput(it); passkeyError = null },
@@ -708,6 +712,24 @@ private fun WorkingRow(message: String) {
         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Electric)
         Spacer(Modifier.width(8.dp))
         Text(message, color = DarkMuted, fontSize = 11.sp)
+    }
+}
+
+/** Shows why the wallet could not be opened and offers Retry instead of waiting forever. */
+@Composable
+private fun WalletLoadStatus(error: String?, onRetry: (() -> Unit)?, enabled: Boolean) {
+    if (error != null) {
+        Text("Could not open your wallet: $error", color = Danger, fontSize = 11.sp)
+        if (onRetry != null) {
+            OutlinedButton(
+                onClick = onRetry,
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+                shape = RoundedCornerShape(15.dp)
+            ) { Text("Retry") }
+        }
+    } else {
+        WorkingRow("Waiting for your wallet to open…")
     }
 }
 

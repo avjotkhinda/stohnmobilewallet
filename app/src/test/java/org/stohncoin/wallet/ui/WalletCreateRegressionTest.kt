@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -137,8 +138,7 @@ class WalletCreateRegressionTest {
         }.commit()
     }
 
-    @Test
-    fun `Create wallet opens a new wallet at the name step and reaches backup ready`() {
+    private fun openCreateWalletAtNameStep() {
         compose.setContent { StohnWalletScreen(node = node) }
 
         compose.onNodeWithText("Wallet").performClick()
@@ -154,6 +154,11 @@ class WalletCreateRegressionTest {
         }
         compose.onNodeWithText("Name your wallet").assertIsDisplayed()
         compose.onAllNodesWithText("Save a backup").assertCountEquals(0)
+    }
+
+    @Test
+    fun `Create wallet opens a new wallet at the name step and reaches backup ready`() {
+        openCreateWalletAtNameStep()
 
         compose.onNode(hasSetTextAction() and hasText("Wallet name")).performTextInput("travel")
         compose.onNodeWithText("Continue").performClick()
@@ -183,6 +188,38 @@ class WalletCreateRegressionTest {
         )
     }
 
+    @Test
+    fun `backup step shows a wallet load failure and Retry opens the wallet`() {
+        backend.failWalletInfoFor = "travel"
+        openCreateWalletAtNameStep()
+
+        compose.onNode(hasSetTextAction() and hasText("Wallet name")).performTextInput("travel")
+        compose.onNodeWithText("Continue").performClick()
+
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Could not open your wallet", substring = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Could not open your wallet: Wallet busy")
+            .performScrollTo()
+            .assertIsDisplayed()
+        compose.onNodeWithText("Retry").performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("Continue").performScrollTo().assertIsNotEnabled()
+        compose.onAllNodesWithText("Waiting for your wallet to open…").assertCountEquals(0)
+
+        backend.failWalletInfoFor = null
+        compose.onNodeWithText("Retry").performScrollTo().performClick()
+
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Retry").fetchSemanticsNodes().isEmpty()
+        }
+        compose.onNodeWithText("Continue").performScrollTo().assertIsEnabled()
+        assertTrue(
+            "Retry must ask for the new wallet again",
+            backend.walletInfoCalls.count { it == "travel" } >= 2
+        )
+    }
+
     private class WalletBackend(
         loaded: List<String>,
         onDisk: List<String>
@@ -191,6 +228,7 @@ class WalletCreateRegressionTest {
         val onDisk = onDisk.toMutableList()
         val createCalls = mutableListOf<String>()
         val walletInfoCalls = mutableListOf<String?>()
+        var failWalletInfoFor: String? = null
         override val dataDir: File = File("/tmp/fake-wallet-create-regression")
         override val rpcPort: Int = 10807
         override fun corePath(file: File): String = file.absolutePath
@@ -238,6 +276,9 @@ class WalletCreateRegressionTest {
             }
             "getwalletinfo" -> {
                 walletInfoCalls += walletName
+                if (walletName == failWalletInfoFor) {
+                    throw org.stohncoin.wallet.runtime.CoreRpcException("Wallet busy")
+                }
                 JSONObject()
                     .put("balance", 0.0)
                     .put("unconfirmed_balance", 0.0)
