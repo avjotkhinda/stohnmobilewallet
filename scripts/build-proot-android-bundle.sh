@@ -61,7 +61,9 @@ fetch() {
   local deb="$DL_DIR/${name}.deb" url="" mirror
   for mirror in "${MIRRORS[@]}"; do
     url="$mirror/$path"
-    if curl --silent --fail --location --max-time 120 --output "$deb" "$url" 2>/dev/null; then
+    # Retry transient network and mirror errors (5xx, 429, resets) so one slow mirror does not
+    # fail the release. A permanent 404 is not retried; the next mirror is tried instead.
+    if curl --silent --fail --location --retry 3 --retry-delay 2 --max-time 120 --output "$deb" "$url" 2>/dev/null; then
       break
     fi
     url=""
