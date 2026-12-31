@@ -56,6 +56,7 @@ import kotlinx.coroutines.launch
 import org.stohncoin.wallet.core.NodeController
 import org.stohncoin.wallet.core.NodeStorage
 import org.stohncoin.wallet.core.SeedConnectionSelfTest
+import org.stohncoin.wallet.core.SyncSpeed
 import org.stohncoin.wallet.runtime.RuntimeBackend
 import org.stohncoin.wallet.runtime.TestnetPeer
 import org.stohncoin.wallet.wallet.WalletRpc
@@ -232,6 +233,7 @@ fun NodeStatusPage(
                 HorizontalDivider(color = Color(0xFF203244))
                 NodeFact("Block Height", state.blocks.toString())
                 NodeFact("Headers", state.headers.toString())
+                NodeFact("Sync speed", syncSpeedText(state))
                 NodeFact("Connections", "${state.peers} peers")
                 NodeFact("Network", network.label)
                 TextButton(onClick = { dialogs.openNetwork() }) { Text("Change network", color = Electric) }
@@ -746,6 +748,14 @@ private fun nodeHeadline(state: NodeController.State): String = when (state.stat
     else -> state.status.name.lowercase().replaceFirstChar { it.uppercase() }
 }
 
+
+/** Live readout of the measured block rate, or a plain state when no rate applies. */
+internal fun syncSpeedText(state: NodeController.State): String = when {
+    state.status == NodeController.Status.READY -> SyncSpeed.format(0.0)
+    state.status == NodeController.Status.SYNCING || state.status == NodeController.Status.STARTING ->
+        state.blocksPerSecond?.let(SyncSpeed::format) ?: "Measuring…"
+    else -> "—"
+}
 
 private fun nodeSyncLabel(state: NodeController.State): String = when {
     state.canStart -> "Not running"

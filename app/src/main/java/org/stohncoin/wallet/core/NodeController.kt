@@ -148,7 +148,9 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
          * enough to be the answer. Null before that, after a peer connects, and for a run that has
          * not probed, so the screen only ever shows an answer about the run it is looking at.
          */
-        val peerProbe: String? = null
+        val peerProbe: String? = null,
+        /** Blocks per second between the last two polls, or null before two samples exist. */
+        val blocksPerSecond: Double? = null
     ) {
         /** True while the node is up, which is when the user may ask it to stop. */
         val isRunning: Boolean
@@ -505,11 +507,14 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     private suspend fun poll(b: RuntimeBackend, runStartedAtMillis: Long) {
         var failures = 0
         var lastPaymentCheckMillis = 0L
+        var previousBlocks: Long? = null
+        var previousSampleAtMillis: Long? = null
         // TEMPORARY startup timing: the first successful status call, and how late it landed.
         var firstTickLogged = false
         while (scope.coroutineContext.isActive && backend === b) {
             // A device rooted while the node runs must stop the node, not only hide the screen.
-            if (rootBlocked || RootCheck.isRooted(appContext)) {
+            // File paths are checked on every poll; the expensive package scan is throttled.
+            if (rootBlocked || RootCheck.isRootedForPoll(appContext)) {
                 blockForRootedDevice()
                 return
             }
@@ -543,6 +548,15 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
             }
             logDiagnostic("poll", "blocks=${info.blocks} headers=${info.headers} peers=${info.peers} ibd=${info.ibd}")
             val ready = info.headers > 0 && info.blocks >= info.headers && !info.ibd
+            val sampleAtMillis = SystemClock.elapsedRealtime()
+            val blocksPerSecond = if (ready) 0.0 else SyncSpeed.blocksPerSecond(
+                previousBlocks,
+                previousSampleAtMillis,
+                info.blocks,
+                sampleAtMillis
+            )
+            previousBlocks = info.blocks
+            previousSampleAtMillis = sampleAtMillis
             explainZeroPeersOnce(info)
             _state.value = State(
                 status = if (ready) Status.READY else Status.SYNCING,
@@ -553,7 +567,8 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 syncPercent = if (ready) 100 else SyncProgress.percent(info.blocks, info.headers),
                 message = syncMessage(info, ready),
                 // A probe answer belongs to the zero-peer stretch it was measured in.
-                peerProbe = if (info.peers == 0) zeroPeerProbe else null
+                peerProbe = if (info.peers == 0) zeroPeerProbe else null,
+                blocksPerSecond = blocksPerSecond
             )
             if (ready && System.currentTimeMillis() - lastPaymentCheckMillis >= PAYMENT_CHECK_INTERVAL_MILLIS) {
                 lastPaymentCheckMillis = System.currentTimeMillis()

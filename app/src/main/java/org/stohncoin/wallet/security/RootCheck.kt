@@ -76,19 +76,38 @@ object RootCheck {
     /** True when the evidence shows a rooted device or a test-key build. */
     fun isRooted(evidence: RootEvidence): Boolean = rootReasons(evidence).isNotEmpty()
 
+    // PackageManager queries are the expensive part of the check, so the node's 3-second sync
+    // poll reuses one scan for PACKAGE_SCAN_TTL_NANOS instead of asking ten times per tick.
+    private val pollPackageCache = RootPackageCache()
+
     /** Collects the root evidence this device exposes. */
-    fun evidence(context: Context): RootEvidence = RootEvidence(
-        suPaths = SU_PATHS.filter { File(it).exists() },
-        magiskPaths = MAGISK_PATHS.filter { File(it).exists() },
-        rootPackages = installedRootPackages(context),
-        buildTags = Build.TAGS
-    )
+    fun evidence(context: Context): RootEvidence = evidenceWith(installedRootPackages(context))
+
+    /**
+     * Evidence for the node's 3-second sync poll.
+     *
+     * The package scan is cached for [PACKAGE_SCAN_TTL_NANOS], while the su/Magisk paths and build
+     * tags are read on every call. A root binary or directory that appears during sync is still
+     * caught on the next poll; a root manager package is caught within the TTL.
+     */
+    fun evidenceForPoll(context: Context): RootEvidence =
+        evidenceWith(pollPackageCache.rootPackages(System.nanoTime()) { installedRootPackages(context) })
 
     /** Returns the reasons this device is blocked. Empty when the device is allowed. */
     fun rootReasons(context: Context): List<String> = rootReasons(evidence(context))
 
     /** True when this device is rooted or runs a test-key build. */
     fun isRooted(context: Context): Boolean = rootReasons(context).isNotEmpty()
+
+    /** [isRooted] with the expensive package scan throttled for the sync poll. */
+    fun isRootedForPoll(context: Context): Boolean = rootReasons(evidenceForPoll(context)).isNotEmpty()
+
+    private fun evidenceWith(rootPackages: List<String>): RootEvidence = RootEvidence(
+        suPaths = SU_PATHS.filter { File(it).exists() },
+        magiskPaths = MAGISK_PATHS.filter { File(it).exists() },
+        rootPackages = rootPackages,
+        buildTags = Build.TAGS
+    )
 
     private fun installedRootPackages(context: Context): List<String> {
         val manager = context.packageManager ?: return emptyList()
@@ -98,6 +117,31 @@ object RootCheck {
                 manager.getPackageInfo(name, 0)
                 true
             }.getOrDefault(false)
+        }
+    }
+}
+
+/** How long the sync poll reuses one root package scan before asking PackageManager again. */
+internal const val PACKAGE_SCAN_TTL_NANOS = 30_000_000_000L
+
+/**
+ * Caches the last root package scan for [ttlNanos].
+ *
+ * A scan is reused only while the monotonic clock reading is inside the TTL. A clock that moves
+ * backwards triggers a fresh scan instead of trusting an invalid cache age.
+ */
+internal class RootPackageCache(private val ttlNanos: Long = PACKAGE_SCAN_TTL_NANOS) {
+    private var cached: List<String>? = null
+    private var cachedAtNanos: Long = 0L
+
+    @Synchronized
+    fun rootPackages(nowNanos: Long, scan: () -> List<String>): List<String> {
+        val previous = cached
+        val age = nowNanos - cachedAtNanos
+        if (previous != null && age >= 0L && age < ttlNanos) return previous
+        return scan().also {
+            cached = it
+            cachedAtNanos = nowNanos
         }
     }
 }

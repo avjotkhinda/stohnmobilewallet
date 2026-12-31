@@ -43,12 +43,14 @@ class NodeStatusPageTest {
         peers: Int,
         status: NodeController.Status = NodeController.Status.SYNCING,
         peerProbe: String? = null,
-        message: String = "Synchronizing Stohn blockchain…"
+        message: String = "Synchronizing Stohn blockchain…",
+        blocksPerSecond: Double? = null
     ) = NodeController.State(
         status = status,
         peers = peers,
         message = message,
-        peerProbe = peerProbe
+        peerProbe = peerProbe,
+        blocksPerSecond = blocksPerSecond
     )
 
     /**
@@ -74,6 +76,7 @@ class NodeStatusPageTest {
         running: Boolean = true,
         peerProbe: String? = null,
         message: String = "Synchronizing Stohn blockchain…",
+        blocksPerSecond: Double? = null,
         onTestnetPeer: (String?) -> Unit = {},
         onMainnetPeer: (String?) -> Unit = {},
         dialogs: NodeStatusDialogs = NodeStatusDialogs()
@@ -84,7 +87,8 @@ class NodeStatusPageTest {
                     peers(),
                     if (running) NodeController.Status.SYNCING else NodeController.Status.STOPPED,
                     peerProbe = peerProbe,
-                    message = message
+                    message = message,
+                    blocksPerSecond = blocksPerSecond
                 ),
                 runningForMillis = ZeroPeerHint.DELAY_MILLIS,
                 target = NodeStatusTarget(
@@ -107,6 +111,14 @@ class NodeStatusPageTest {
                 )
             )
         }
+    }
+
+    @Test
+    fun theMeasuredSyncSpeedIsShownOnNodeStatus() {
+        render(peers = { 1 }, blocksPerSecond = 16.0)
+
+        compose.onNodeWithText("Sync speed").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("16.0 blocks/s").assertExists()
     }
 
     @Test

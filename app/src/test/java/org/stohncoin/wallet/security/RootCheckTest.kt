@@ -88,6 +88,46 @@ class RootCheckTest {
     }
 
     @Test
+    fun pollPackageCacheReusesAScanUntilItsTtlExpires() {
+        val cache = RootPackageCache(ttlNanos = 30_000_000_000L)
+        var scans = 0
+
+        val first = cache.rootPackages(1_000L) {
+            scans++
+            emptyList()
+        }
+        assertTrue(first.isEmpty())
+        assertEquals(1, scans)
+
+        val cached = cache.rootPackages(1_000L + 29_999_999_999L) {
+            scans++
+            listOf("com.topjohnwu.magisk")
+        }
+        assertTrue("a package scan inside the TTL must be reused", cached.isEmpty())
+        assertEquals(1, scans)
+
+        val refreshed = cache.rootPackages(1_000L + 30_000_000_000L) {
+            scans++
+            listOf("com.topjohnwu.magisk")
+        }
+        assertEquals(listOf("com.topjohnwu.magisk"), refreshed)
+        assertEquals(2, scans)
+    }
+
+    @Test
+    fun pollPackageCacheRescansWhenTheClockGoesBackwards() {
+        val cache = RootPackageCache(ttlNanos = 30_000_000_000L)
+        var scans = 0
+        cache.rootPackages(1_000_000L) { scans++; emptyList() }
+        val refreshed = cache.rootPackages(500_000L) {
+            scans++
+            listOf("com.topjohnwu.magisk")
+        }
+        assertEquals(listOf("com.topjohnwu.magisk"), refreshed)
+        assertEquals(2, scans)
+    }
+
+    @Test
     fun knownRootPathsAreCovered() {
         assertTrue(
             "the su path list must include the common system locations",

@@ -1,5 +1,7 @@
 package org.stohncoin.wallet.core
 
+import java.util.Locale
+
 /**
  * Sync completion derived from Core's own block and header counters.
  *
@@ -29,4 +31,33 @@ object SyncProgress {
 
     /** True while headers are still ahead of blocks, which is what "syncing" means here. */
     fun isSyncing(blocks: Long, headers: Long): Boolean = headers > 0L && blocks < headers
+}
+
+/**
+ * Sync speed measured from two block-count samples taken at known monotonic times.
+ *
+ * Kept pure so the rate and its formatting are unit tested instead of being re-derived in the UI.
+ */
+object SyncSpeed {
+    /** Blocks per second between two samples, or null before there are two usable samples. */
+    fun blocksPerSecond(
+        previousBlocks: Long?,
+        previousAtMillis: Long?,
+        currentBlocks: Long,
+        currentAtMillis: Long
+    ): Double? {
+        if (previousBlocks == null || previousAtMillis == null) return null
+        val elapsedMillis = currentAtMillis - previousAtMillis
+        if (elapsedMillis <= 0L) return null
+        val blocks = currentBlocks - previousBlocks
+        // A chain reset or reorg can move the count backwards; one tick without a rate is safer
+        // than showing a negative speed.
+        if (blocks < 0L) return null
+        return blocks * 1000.0 / elapsedMillis.toDouble()
+    }
+
+    /** One-decimal readout for the Node Status screen, with a dash when no rate exists yet. */
+    fun format(blocksPerSecond: Double?): String =
+        if (blocksPerSecond == null) "—"
+        else String.format(Locale.US, "%.1f blocks/s", blocksPerSecond.coerceAtLeast(0.0))
 }

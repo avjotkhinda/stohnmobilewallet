@@ -45,6 +45,23 @@ class SyncProgressTest {
     }
 
     @Test
+    fun `sync speed needs two samples and ignores backwards time or block counts`() {
+        assertNull(SyncSpeed.blocksPerSecond(null, null, 100, 3000))
+        assertNull(SyncSpeed.blocksPerSecond(100, 1000, 100, 1000))
+        assertNull(SyncSpeed.blocksPerSecond(100, 2000, 100, 1000))
+        assertNull(SyncSpeed.blocksPerSecond(100, 1000, 90, 4000))
+    }
+
+    @Test
+    fun `sync speed reports blocks per second between two samples`() {
+        assertEquals(16.0, SyncSpeed.blocksPerSecond(100, 1000, 148, 4000) ?: 0.0, 0.0001)
+        assertEquals(0.0, SyncSpeed.blocksPerSecond(100, 1000, 100, 4000) ?: 1.0, 0.0001)
+        assertEquals("16.0 blocks/s", SyncSpeed.format(16.0))
+        assertEquals("0.0 blocks/s", SyncSpeed.format(0.0))
+        assertEquals("—", SyncSpeed.format(null))
+    }
+
+    @Test
     fun `a chain far larger than a phone will ever see does not overflow`() {
         val headers = 21_000_000_000_000L
 
