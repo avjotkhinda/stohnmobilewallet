@@ -126,6 +126,9 @@ fun StohnWalletScreen(
     var setupMode by rememberSaveable {
         mutableIntStateOf(if (firstWalletSetupNeeded) SETUP_FIRST_WALLET else SETUP_OFF)
     }
+    // Bumped each time the setup screen opens, so saved step state from an earlier wallet
+    // cannot reopen a new setup on a later step.
+    var setupSession by rememberSaveable { mutableIntStateOf(0) }
     // The wallet named "Not now" on the unencrypted-wallet offer, so it is asked once per wallet.
     var unencryptedDismissedFor by remember { mutableStateOf<String?>(null) }
     var balance by remember { mutableLongStateOf(0L) }
@@ -765,7 +768,7 @@ fun StohnWalletScreen(
                             nodeRunning = state.isRunning,
                             onImport = { importLauncher.launch(arrayOf(DAT_FILE_MIME)) },
                             onSecurity = { route = "security" },
-                            onCreate = { setupMode = SETUP_NEW_WALLET },
+                            onCreate = { setupSession++; setupMode = SETUP_NEW_WALLET },
                             onSwitch = { name ->
                                 scope.launch {
                                     busy = true
@@ -1049,9 +1052,17 @@ fun StohnWalletScreen(
         if (setupMode != SETUP_OFF) {
             WalletSetupPage(
                 node = node,
-                walletName = if (setupMode == SETUP_FIRST_WALLET) null else activeWallet,
-                walletEncrypted = walletInfo?.encrypted == true,
-                walletReady = walletInfo != null,
+                // A new wallet has no name yet in both modes, so setup always starts at the name
+                // step. Passing the active wallet's name here skipped creation and set up the
+                // existing wallet instead.
+                walletName = null,
+                walletEncrypted = if (setupMode == SETUP_NEW_WALLET) false else walletInfo?.encrypted == true,
+                walletReady = if (setupMode == SETUP_NEW_WALLET) {
+                    activeWallet != null && walletInfo != null
+                } else {
+                    walletInfo != null
+                },
+                sessionKey = setupSession,
                 onCreateWallet = { name ->
                     if (setupMode == SETUP_FIRST_WALLET) {
                         // The node creates this wallet on its first start.
@@ -1059,6 +1070,12 @@ fun StohnWalletScreen(
                         node.startUnlessStopped()
                     } else {
                         node.createWallet(name)
+                        // Show the new wallet on the backup and passkey steps, and keep the
+                        // wallet list in step with the active wallet.
+                        walletInfo = null
+                        runCatching {
+                            refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi }
+                        }
                         reloadWallets()
                     }
                 },

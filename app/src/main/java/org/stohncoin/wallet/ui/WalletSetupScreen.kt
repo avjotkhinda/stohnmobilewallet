@@ -83,11 +83,12 @@ fun WalletSetupPage(
     walletReady: Boolean,
     onCreateWallet: suspend (String) -> Unit,
     onFinished: () -> Unit,
-    writeBackup: (suspend (Context, Uri, CharArray) -> Unit)? = null
+    writeBackup: (suspend (Context, Uri, CharArray) -> Unit)? = null,
+    sessionKey: Int = 0
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var step by rememberSaveable {
+    var step by rememberSaveable(sessionKey) {
         mutableIntStateOf(if (walletName == null) WalletSetupSteps.NAME else WalletSetupSteps.BACKUP)
     }
     var working by remember { mutableStateOf(false) }
@@ -95,9 +96,9 @@ fun WalletSetupPage(
     LaunchedEffect(step) { scrollState.scrollTo(0) }
 
     // Name
-    var name by rememberSaveable { mutableStateOf(walletName.orEmpty()) }
+    var name by rememberSaveable(sessionKey) { mutableStateOf(walletName.orEmpty()) }
     var nameError by remember { mutableStateOf<String?>(null) }
-    var createdName by rememberSaveable { mutableStateOf(walletName) }
+    var createdName by rememberSaveable(sessionKey) { mutableStateOf(walletName) }
 
     // Backup
     var backupPassword by remember { mutableStateOf("") }

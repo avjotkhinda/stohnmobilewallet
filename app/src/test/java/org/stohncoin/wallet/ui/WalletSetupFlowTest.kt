@@ -8,7 +8,9 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -93,6 +95,37 @@ class WalletSetupFlowTest {
             compose.onAllNodesWithText("Save a backup").fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals("main", createdName)
+    }
+
+    @Test
+    fun `a new wallet setup starts at the name step and opens its own wallet`() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        var createdName: String? = null
+        val ready = mutableStateOf(false)
+
+        compose.setContent {
+            WalletSetupPage(
+                node = NodeController.get(context),
+                walletName = null,
+                walletEncrypted = false,
+                walletReady = ready.value,
+                onCreateWallet = {
+                    createdName = it
+                    ready.value = true
+                },
+                onFinished = {}
+            )
+        }
+
+        compose.onNode(hasSetTextAction() and hasText("Wallet name"))
+            .performTextInput("travel")
+        compose.onNodeWithText("Continue").performClick()
+
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Save a backup").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals("travel", createdName)
+        compose.onNodeWithText("Continue").performScrollTo().assertIsEnabled()
     }
 
     @Test

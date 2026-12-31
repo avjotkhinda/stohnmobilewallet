@@ -175,6 +175,7 @@
 ./app/src/test/java/org/stohncoin/wallet/ui/SystemServicesNullSafeTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/TransactionDetailPageTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/UiCommonShareCopyFailureTest.kt
+./app/src/test/java/org/stohncoin/wallet/ui/WalletCreateRegressionTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/WalletHomePendingSendTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/WalletHomeSkippedPeerTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/WalletSetupCompletionScreenTest.kt
