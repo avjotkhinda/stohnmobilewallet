@@ -2,6 +2,7 @@ package org.stohncoin.wallet.ui
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -9,7 +10,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -43,7 +44,7 @@ import org.stohncoin.wallet.runtime.RuntimeBackend
 class WalletCreateRegressionTest {
 
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
     private lateinit var context: Context
     private lateinit var node: NodeController
@@ -185,6 +186,38 @@ class WalletCreateRegressionTest {
         assertFalse(
             "the old wallet must not be listed as active: $wallets",
             wallets.any { it.name == "stohn-wallet" && it.active }
+        )
+    }
+
+    @Test
+    fun `the new wallet appears as active in the Wallet screen list`() {
+        openCreateWalletAtNameStep()
+
+        compose.onNode(hasSetTextAction() and hasText("Wallet name")).performTextInput("travel")
+        compose.onNodeWithText("Continue").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Save a backup").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
+
+        // Leave setup: Back returns from backup to the name step, then Cancel setup closes it.
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Cancel setup").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Cancel setup").performScrollTo().performClick()
+        compose.waitForIdle()
+
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("travel"))
+        compose.onAllNodesWithText("travel").assertCountEquals(1)
+        compose.onNodeWithText("travel").assertIsDisplayed()
+        compose.onAllNodesWithText("ACTIVE").assertCountEquals(1)
+        compose.onNodeWithText("ACTIVE").assertIsDisplayed()
+        assertEquals("the new wallet must be created", listOf("travel"), backend.createCalls)
+        assertEquals("the new wallet must be active", "travel", node.activeWallet.value)
+        assertTrue(
+            "the active wallet card must be the new wallet",
+            runBlocking { node.wallets() }.any { it.name == "travel" && it.active && it.loaded }
         )
     }
 
