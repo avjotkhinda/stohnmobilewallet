@@ -18,8 +18,9 @@ LOCK="$ROOT/runtime/proot/TERMUX-PACKAGE-LOCK.json"
 
 REPO="https://packages.termux.dev/apt/termux-main"
 MIRRORS=(
-  "https://packages.termux.dev/apt/termux-main"
   "https://packages-cf.termux.dev/apt/termux-main"
+  "https://mirror.mwt.me/termux/main"
+  "https://packages.termux.dev/apt/termux-main"
 )
 
 DL_DIR="$ROOT/tmp"
