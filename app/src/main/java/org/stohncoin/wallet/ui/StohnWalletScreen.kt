@@ -522,7 +522,7 @@ fun StohnWalletScreen(
                                 require(total <= MAX_BACKUP_BYTES) { "Backup file is too large" }
                                 output.write(buffer, 0, n)
                             }
-                            output.fd.sync()
+                            output.flush()
                         }
                     } ?: error("Unable to read the backup file")
                 }
