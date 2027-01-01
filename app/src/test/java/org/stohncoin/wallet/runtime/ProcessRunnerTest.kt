@@ -43,6 +43,22 @@ class ProcessRunnerTest {
     }
 
     @Test
+    fun `a prohibited environment variable supplied by the caller is not passed to the child`() {
+        val result = ProcessRunner.run(
+            sh("echo \"LD_PRELOAD=\$LD_PRELOAD\"; echo \"SAFE_VAR=\$SAFE_VAR\""),
+            environment = mapOf(
+                "LD_PRELOAD" to "evil.so",
+                "SAFE_VAR" to "ok"
+            ),
+            label = "probe"
+        )
+
+        assertEquals(0, result.exitCode)
+        assertFalse("a prohibited variable reached the child", result.stdout.contains("evil.so"))
+        assertTrue("a safe variable did not reach the child", result.stdout.contains("SAFE_VAR=ok"))
+    }
+
+    @Test
     fun `a tool that exits does not leave its readers behind`() {
         val result = ProcessRunner.run(sh("exit 7"), label = "probe")
 

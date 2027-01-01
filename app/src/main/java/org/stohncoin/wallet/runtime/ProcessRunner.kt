@@ -49,9 +49,10 @@ internal object ProcessRunner {
         val process = ProcessBuilder(command)
             .apply {
                 if (directory != null) directory(directory)
-                // Do not inherit dangerous linker/library overrides from the parent process.
-                DANGEROUS_ENV_KEYS.forEach { environment().remove(it) }
+                // Apply caller overrides first, then strip the prohibited keys again so a caller
+                // cannot reintroduce a linker/library override the denylist exists to block.
                 environment().putAll(environment)
+                DANGEROUS_ENV_KEYS.forEach { environment().remove(it) }
             }
             .start()
         val stdout = StringBuilder()

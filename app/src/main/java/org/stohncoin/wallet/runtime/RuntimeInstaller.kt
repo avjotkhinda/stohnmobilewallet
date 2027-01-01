@@ -488,12 +488,13 @@ object RuntimeInstaller {
         }
     }
 
-    private fun extractCore(
+    internal fun extractCore(
         archive: File,
         out: File
     ) {
         var entries = 0
         var bytes = 0L
+        val seenPaths = mutableSetOf<String>()
 
         GZIPInputStream(
             FileInputStream(archive),
@@ -533,6 +534,10 @@ object RuntimeInstaller {
                     }
 
                     val path = safeArchivePath(e.name)
+
+                    require(seenPaths.add(path)) {
+                        "Duplicate archive entry: $path"
+                    }
 
                     if (e.isDirectory) {
                         continue
@@ -617,6 +622,7 @@ object RuntimeInstaller {
 
         var entries = 0
         var bytes = 0L
+        val seenPaths = mutableSetOf<String>()
 
         try {
             XZInputStream(
@@ -632,6 +638,11 @@ object RuntimeInstaller {
                         }
 
                         val path = safeArchivePath(e.name)
+
+                        require(seenPaths.add(path)) {
+                            "Duplicate archive entry: $path"
+                        }
+
                         val destination = safeDestination(temp, path)
 
                         if (path == "bin" || path.startsWith("bin/")) {
@@ -948,6 +959,10 @@ object RuntimeInstaller {
         val buffer = ByteArray(128 * 1024)
 
         while (true) {
+            if (Thread.currentThread().isInterrupted) {
+                throw InterruptedException("Archive extraction interrupted")
+            }
+
             val n = input.read(buffer)
 
             if (n < 0) {

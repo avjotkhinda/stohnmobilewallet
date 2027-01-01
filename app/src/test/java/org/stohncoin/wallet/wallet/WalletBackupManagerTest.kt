@@ -38,6 +38,7 @@ class WalletBackupManagerTest {
         private val snapshots = mutableListOf<Pair<String, String?>>()
         var snapshotBytes: ByteArray = ByteArray(256) { (it % 251).toByte() }
         var walletToolResult: (ToolCall) -> RuntimeBackend.ToolResult = { RuntimeBackend.ToolResult(0, "", "") }
+        var networkAwareToolResult: ((ToolCall, RuntimeBackend.Network?) -> RuntimeBackend.ToolResult)? = null
         var snapshotFailure: Throwable? = null
 
         val requestedSnapshots: List<Pair<String, String?>> get() = snapshots
@@ -70,6 +71,7 @@ class WalletBackupManagerTest {
         ): RuntimeBackend.ToolResult {
             val call = ToolCall(walletName, command, dumpFile, walletFormat)
             toolCalls += call
+            networkAwareToolResult?.let { return it(call, network) }
             when (command) {
                 "info" -> return RuntimeBackend.ToolResult(0, "Format: sqlite, encrypted with mkey", "")
                 "dump" -> dumpFile?.writeText("dumped keys")
@@ -696,6 +698,37 @@ class WalletBackupManagerTest {
                     .restoreCoreBackup(backup, password.toCharArray(), destination)
             }
         }
+        assertFalse("a rejected backup must not leave a wallet behind", destination.exists())
+        assertTrue("a rejected backup left decrypted temporary files in cache", cacheDir.listFiles().isNullOrEmpty())
+    }
+
+    @Test
+    fun `restoreCoreBackup refuses a wallet created on another network`() {
+        val backup = backupFile()
+        val destination = File(temporaryFolder.root, "network-mismatch.dat")
+        val cacheDir = cacheDir()
+        val runtime = FakeRuntime(temporaryFolder.root)
+        runtime.networkAwareToolResult = { call, network ->
+            if (call.command == "info") {
+                if (network == RuntimeBackend.Network.MAINNET) {
+                    RuntimeBackend.ToolResult(1, "", "Failed to load database path '/workspace/wallet.dat'. Data is not in recognized format.")
+                } else {
+                    RuntimeBackend.ToolResult(0, "Wallet info\nFormat: sqlite\n", "")
+                }
+            } else {
+                RuntimeBackend.ToolResult(0, "", "")
+            }
+        }
+
+        val failure = runCatching {
+            runBlocking { newManager(cacheDir, filesDir(), runtime).restoreCoreBackup(backup, password.toCharArray(), destination) }
+        }.exceptionOrNull()
+
+        assertTrue(
+            "expected a network mismatch message but got $failure",
+            failure != null && failure.message.orEmpty().contains("created on Testnet") &&
+                failure.message.orEmpty().contains("configured for Mainnet")
+        )
         assertFalse("a rejected backup must not leave a wallet behind", destination.exists())
         assertTrue("a rejected backup left decrypted temporary files in cache", cacheDir.listFiles().isNullOrEmpty())
     }
