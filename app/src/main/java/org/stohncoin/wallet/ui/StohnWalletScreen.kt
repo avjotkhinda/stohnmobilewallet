@@ -795,8 +795,8 @@ fun StohnWalletScreen(
                                 icon = { Icon(icon, null) },
                                 label = { Text(label) },
                                 colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = if (route == "backup") Blue else Electric,
-                                    selectedTextColor = if (route == "backup") Blue else Electric,
+                                    selectedIconColor = Electric,
+                                    selectedTextColor = Electric,
                                     indicatorColor = Color(0xFF102B43),
                                     unselectedIconColor = DarkMuted,
                                     unselectedTextColor = DarkMuted

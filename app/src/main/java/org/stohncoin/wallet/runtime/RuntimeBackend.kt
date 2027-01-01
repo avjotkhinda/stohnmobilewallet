@@ -159,7 +159,7 @@ interface RuntimeBackend {
             val snapshot = File(dataDir, "backup-$snapshotName.dat")
             if (snapshot.exists()) snapshot.delete()
             val rpc = LocalRpc(dataDir, rpcPort, walletName)
-            rpc.objectResult("backupwallet", org.json.JSONArray().put(corePath(snapshot)))
+            rpc.voidResult("backupwallet", org.json.JSONArray().put(corePath(snapshot)))
             check(snapshot.isFile && snapshot.length() > 0L) { "Core did not create a backup snapshot" }
             snapshot
         }

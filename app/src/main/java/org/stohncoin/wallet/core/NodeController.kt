@@ -604,7 +604,6 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 delay(500)
                 continue
             }
-            val statusStart = System.currentTimeMillis()
             val info = try {
                 b.status()
             } catch (t: Throwable) {
@@ -618,8 +617,6 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 delay(1000)
                 continue
             }
-            val statusElapsed = System.currentTimeMillis() - statusStart
-            if (statusElapsed > 50L) logDiagnostic("syncTiming", "status RPC took ${statusElapsed} ms")
             failOnRecordedStorageFailure()
             failures = 0
             if (!firstTickLogged) {
@@ -649,7 +646,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 lastPaymentCheckMillis = System.currentTimeMillis()
                 checkNewPaymentsDuringSync(b)
             }
-            delay(1000)
+            delay(3000)
         }
     }
 
