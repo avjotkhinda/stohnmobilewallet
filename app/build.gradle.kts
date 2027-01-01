@@ -364,7 +364,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("org.apache.commons:commons-compress:1.28.0")
-    implementation("androidx.biometric:biometric:1.4.0-rc01")
+    implementation("androidx.biometric:biometric:1.4.0")
     // Deprecated in 1.1.0 with no replacement class: the final release, not a version to bump.
     // AppAuthManager records why the migration cannot be a drive-by.
     implementation("androidx.security:security-crypto:1.1.0")
