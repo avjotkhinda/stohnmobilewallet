@@ -117,7 +117,7 @@ fun WalletSetupPage(
     var passkeyError by remember { mutableStateOf<String?>(null) }
     // Tracked separately from the wallet's encrypted flag, which is re-read on every
     // composition below, so a wallet that becomes encrypted elsewhere is not missed.
-    var passkeySetLocally by remember { mutableStateOf(false) }
+    var passkeySetLocally by rememberSaveable(sessionKey) { mutableStateOf(false) }
 
     // App security
     var pin by remember { mutableStateOf("") }
@@ -213,6 +213,7 @@ fun WalletSetupPage(
                             modifier = Modifier.fillMaxWidth(),
                             label = { Text("Wallet name") },
                             singleLine = true,
+                            enabled = createdName == null,
                             isError = nameError != null,
                             shape = RoundedCornerShape(14.dp)
                         )
@@ -224,26 +225,31 @@ fun WalletSetupPage(
                         nameError?.let { Text(it, color = Danger, fontSize = 11.sp) }
                         Button(
                             onClick = {
-                                val checked = runCatching { node.validateWalletName(name) }
-                                val walletNameValue = checked.getOrNull()
-                                if (walletNameValue == null) {
-                                    nameError = checked.exceptionOrNull()?.message ?: "Enter a wallet name"
+                                if (createdName != null) {
+                                    // Coming back from a later step must not create the same wallet again.
+                                    advance(WalletSetupSteps.NAME)
                                 } else {
-                                    scope.launch {
-                                        working = true
-                                        val outcome = runCatching { onCreateWallet(walletNameValue) }
-                                        // Clear the busy flag first so advance() does not ignore the
-                                        // successful step change.
-                                        working = false
-                                        outcome
-                                            .onSuccess {
-                                                createdName = walletNameValue
-                                                name = walletNameValue
-                                                advance(WalletSetupSteps.NAME)
-                                            }
-                                            .onFailure {
-                                                nameError = it.message ?: "The wallet could not be created"
-                                            }
+                                    val checked = runCatching { node.validateWalletName(name) }
+                                    val walletNameValue = checked.getOrNull()
+                                    if (walletNameValue == null) {
+                                        nameError = checked.exceptionOrNull()?.message ?: "Enter a wallet name"
+                                    } else {
+                                        scope.launch {
+                                            working = true
+                                            val outcome = runCatching { onCreateWallet(walletNameValue) }
+                                            // Clear the busy flag first so advance() does not ignore the
+                                            // successful step change.
+                                            working = false
+                                            outcome
+                                                .onSuccess {
+                                                    createdName = walletNameValue
+                                                    name = walletNameValue
+                                                    advance(WalletSetupSteps.NAME)
+                                                }
+                                                .onFailure {
+                                                    nameError = it.message ?: "The wallet could not be created"
+                                                }
+                                        }
                                     }
                                 }
                             },

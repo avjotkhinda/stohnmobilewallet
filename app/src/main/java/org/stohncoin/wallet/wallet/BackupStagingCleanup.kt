@@ -181,5 +181,5 @@ object BackupStagingCleanup {
 
     private fun isCoreSnapshotName(name: String): Boolean = CORE_SNAPSHOT_NAME.matches(name)
 
-    private fun isMigrationWorkspaceName(name: String): Boolean = MIGRATION_WORKSPACE_NAME.matches(name)
+    internal fun isMigrationWorkspaceName(name: String): Boolean = MIGRATION_WORKSPACE_NAME.matches(name)
 }

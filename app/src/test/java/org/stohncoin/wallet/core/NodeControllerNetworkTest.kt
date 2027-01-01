@@ -13,6 +13,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -400,6 +401,184 @@ class NodeControllerNetworkTest {
         assertEquals("stohn-wallet", loaded)
         assertFalse("an existing wallet must be reused, not replaced", created)
         assertEquals("stohn-wallet", activeField.get(node))
+    }
+
+    @Test
+    fun freshNetworkNeedsFirstWalletNameAndExistingWalletOnDiskDoesNot() {
+        // Rebuild the controller for this test's data directory after the shared prefs reset.
+        NodeController::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
+        val node = node()
+        val prefs = prefs(node)
+        val activeField = activeWalletField()
+        val dataDir = RuntimeBackend.dataDirectory(context)
+        dataDir.deleteRecursively()
+        val previousMain = prefs.getString("active_wallet_name_MAINNET", null)
+        val previousTest = prefs.getString("active_wallet_name_TESTNET", null)
+        val previousActive = activeField.get(node)
+        try {
+            prefs.edit()
+                .remove("active_wallet_name_MAINNET")
+                .remove("active_wallet_name_TESTNET")
+                .commit()
+            activeField.set(node, null)
+            assertTrue("a fresh mainnet must open first-wallet setup", node.needsFirstWalletName())
+
+            val mainWallet = File(dataDir, "wallets/stohn-wallet/wallet.dat")
+            mainWallet.parentFile?.mkdirs()
+            mainWallet.writeText("wallet")
+            assertFalse(
+                "a wallet on disk must not be treated as a new first wallet",
+                node.needsFirstWalletName()
+            )
+
+            kotlinx.coroutines.runBlocking { node.applyNetwork(RuntimeBackend.Network.TESTNET) }
+            assertTrue("a fresh testnet must open first-wallet setup", node.needsFirstWalletName())
+            val testWallet = File(dataDir, "testnet3/wallets/testnet-wallet/wallet.dat")
+            testWallet.parentFile?.mkdirs()
+            testWallet.writeText("wallet")
+            assertFalse(
+                "a testnet wallet on disk must be reused instead of first-wallet setup",
+                node.needsFirstWalletName()
+            )
+        } finally {
+            kotlinx.coroutines.runBlocking { node.applyNetwork(RuntimeBackend.Network.MAINNET) }
+            dataDir.deleteRecursively()
+            activeField.set(node, previousActive)
+            prefs.edit().apply {
+                if (previousMain == null) remove("active_wallet_name_MAINNET") else putString("active_wallet_name_MAINNET", previousMain)
+                if (previousTest == null) remove("active_wallet_name_TESTNET") else putString("active_wallet_name_TESTNET", previousTest)
+            }.commit()
+        }
+    }
+
+    @Test
+    fun firstWalletNameDoesNotLeakBetweenNetworks() {
+        NodeController::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
+        val prefs = context.getSharedPreferences("stohn_wallet", Context.MODE_PRIVATE)
+        prefs.edit()
+            .remove("active_wallet_name_MAINNET")
+            .remove("active_wallet_name_TESTNET")
+            .commit()
+        try {
+            val node = node()
+            node.setFirstWalletName("main-first")
+            assertEquals(
+                "main-first",
+                prefs.getString(NodeController.firstWalletNameKey(RuntimeBackend.Network.MAINNET), null)
+            )
+            assertNull(prefs.getString(NodeController.firstWalletNameKey(RuntimeBackend.Network.TESTNET), null))
+
+            kotlinx.coroutines.runBlocking { node.applyNetwork(RuntimeBackend.Network.TESTNET) }
+            val testnetBackend = WalletBackend(loaded = emptyList(), onDisk = emptyList())
+            kotlinx.coroutines.runBlocking { node.restoreWallet(testnetBackend) }
+            assertEquals(
+                "testnet must use the default name, not the mainnet first-wallet name",
+                listOf("stohn-wallet"),
+                testnetBackend.createCalls
+            )
+            assertEquals(
+                "testnet creation must not clear the mainnet name",
+                "main-first",
+                prefs.getString(NodeController.firstWalletNameKey(RuntimeBackend.Network.MAINNET), null)
+            )
+
+            node.setFirstWalletName("test-first")
+            kotlinx.coroutines.runBlocking { node.applyNetwork(RuntimeBackend.Network.MAINNET) }
+            val mainBackend = WalletBackend(loaded = emptyList(), onDisk = emptyList())
+            kotlinx.coroutines.runBlocking { node.restoreWallet(mainBackend) }
+            assertEquals(
+                "mainnet must keep its own first-wallet name",
+                listOf("main-first"),
+                mainBackend.createCalls
+            )
+            assertEquals(
+                "mainnet creation must not clear the testnet name",
+                "test-first",
+                prefs.getString(NodeController.firstWalletNameKey(RuntimeBackend.Network.TESTNET), null)
+            )
+        } finally {
+            prefs.edit().clear().commit()
+            NodeController::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
+        }
+    }
+
+    @Test
+    fun switchingToAFreshNetworkStopsBeforeCreatingTheDefaultWallet() {
+        val dataDir = RuntimeBackend.dataDirectory(context)
+        dataDir.deleteRecursively()
+        NodeController::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
+        val prefs = context.getSharedPreferences("stohn_wallet", Context.MODE_PRIVATE)
+        prefs.edit()
+            .clear()
+            .putString("active_wallet_name_MAINNET", "stohn-wallet")
+            .commit()
+        val node = node()
+        val backend = WalletBackend(loaded = listOf("stohn-wallet"), onDisk = listOf("stohn-wallet"))
+        val backendField = NodeController::class.java.getDeclaredField("backend").apply { isAccessible = true }
+        val stateField = NodeController::class.java.getDeclaredField("_state").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val stateFlow = stateField.get(node) as kotlinx.coroutines.flow.MutableStateFlow<NodeController.State>
+        val previousBackend = backendField.get(node)
+        val previousState = stateFlow.value
+        try {
+            backendField.set(node, backend)
+            stateFlow.value = NodeController.State(status = NodeController.Status.SYNCING, message = "Synchronizing")
+
+            kotlinx.coroutines.runBlocking { node.applyNetwork(RuntimeBackend.Network.TESTNET) }
+
+            assertTrue(
+                "switching to a fresh network must not create the default wallet",
+                backend.createCalls.isEmpty()
+            )
+            assertEquals(NodeController.Status.STOPPED, stateFlow.value.status)
+            assertEquals("Set up your wallet", stateFlow.value.message)
+            assertNull(node.activeWallet.value)
+            assertNull(prefs.getString("active_wallet_name_TESTNET", null))
+            assertNull(prefs.getString("first_wallet_name_TESTNET", null))
+        } finally {
+            backendField.set(node, previousBackend)
+            stateFlow.value = previousState
+            dataDir.deleteRecursively()
+            prefs.edit().clear().commit()
+            NodeController::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
+        }
+    }
+
+    @Test
+    fun restoreWalletClearsStoredFirstNameWhenTheSavedWalletIsReused() {
+        val backend = WalletBackend(loaded = listOf("stohn-wallet"), onDisk = listOf("stohn-wallet"))
+        withWalletBackend(backend, active = "stohn-wallet") { node ->
+            node.setFirstWalletName("stale-name")
+            kotlinx.coroutines.runBlocking { node.restoreWallet(backend) }
+
+            assertEquals("stohn-wallet", activeWalletField().get(node))
+            assertNull(prefs(node).getString(NodeController.KEY_FIRST_WALLET_NAME, null))
+        }
+    }
+
+    @Test
+    fun restoreWalletClearsStoredFirstNameWhenALoadedWalletIsReused() {
+        val backend = WalletBackend(loaded = listOf("stohn-wallet"), onDisk = listOf("stohn-wallet"))
+        withWalletBackend(backend, active = null) { node ->
+            node.setFirstWalletName("stale-name")
+            kotlinx.coroutines.runBlocking { node.restoreWallet(backend) }
+
+            assertEquals("stohn-wallet", activeWalletField().get(node))
+            assertNull(prefs(node).getString(NodeController.KEY_FIRST_WALLET_NAME, null))
+        }
+    }
+
+    @Test
+    fun restoreWalletClearsStoredFirstNameWhenAnOnDiskWalletIsReused() {
+        val backend = WalletBackend(loaded = emptyList(), onDisk = listOf("saved-on-disk"))
+        withWalletBackend(backend, active = null) { node ->
+            node.setFirstWalletName("stale-name")
+            kotlinx.coroutines.runBlocking { node.restoreWallet(backend) }
+
+            assertEquals(listOf("saved-on-disk"), backend.loadCalls)
+            assertEquals("saved-on-disk", activeWalletField().get(node))
+            assertNull(prefs(node).getString(NodeController.KEY_FIRST_WALLET_NAME, null))
+        }
     }
 
     @Test
@@ -1139,6 +1318,7 @@ class NodeControllerNetworkTest {
         val loadCalls = mutableListOf<String>()
         val createCalls = mutableListOf<String>()
         val unloadCalls = mutableListOf<String>()
+        var cancelAfterCreate = false
         override val rpcPort: Int = 10806
         override fun corePath(file: File): String = file.absolutePath
         override suspend fun start() = Unit
@@ -1159,6 +1339,7 @@ class NodeControllerNetworkTest {
                 if (name in onDisk || name in loaded) throw org.stohncoin.wallet.runtime.CoreRpcException("Database already exists")
                 onDisk += name
                 loaded += name
+                if (cancelAfterCreate) throw CancellationException("cancelled after Core created the wallet")
                 JSONObject()
             }
             "unloadwallet" -> {
@@ -1351,6 +1532,39 @@ class NodeControllerNetworkTest {
             assertEquals("travel", activeWalletField().get(node))
             assertEquals("travel", prefs(node).getString("active_wallet_name_MAINNET", null))
             assertEquals("travel", node.activeWallet.value)
+        }
+    }
+
+    @Test
+    fun createWalletRecoversAfterCancellationOnceCoreCreatedTheWallet() {
+        val backend = WalletBackend(loaded = listOf("stohn-wallet"), onDisk = listOf("stohn-wallet"))
+        backend.cancelAfterCreate = true
+        withWalletBackend(backend, active = "stohn-wallet") { node ->
+            val first = runCatching { kotlinx.coroutines.runBlocking { node.createWallet("travel") } }
+            assertTrue("the cancelled attempt must fail", first.isFailure)
+            assertTrue(first.exceptionOrNull() is CancellationException)
+            assertEquals(listOf("travel"), backend.createCalls)
+            assertEquals("the old wallet stays active after the cancelled activation", "stohn-wallet", activeWalletField().get(node))
+
+            // Simulate the wallet being on disk only after Core restarts before the retry.
+            backend.loaded.remove("travel")
+            backend.cancelAfterCreate = false
+
+            kotlinx.coroutines.runBlocking { node.createWallet("travel") }
+
+            assertEquals("Core must not create the wallet a second time", listOf("travel"), backend.createCalls)
+            assertEquals("the existing wallet must be loaded for activation", listOf("travel"), backend.loadCalls)
+            assertEquals("travel", activeWalletField().get(node))
+            assertEquals("travel", node.activeWallet.value)
+            assertEquals("travel", prefs(node).getString("active_wallet_name_MAINNET", null))
+            assertNull(
+                "the recovery marker must be cleared after activation",
+                prefs(node).getString(NodeController.pendingWalletCreationKey(RuntimeBackend.Network.MAINNET), null)
+            )
+
+            val duplicate = runCatching { kotlinx.coroutines.runBlocking { node.createWallet("travel") } }
+            assertTrue("after activation the same name must be refused again", duplicate.isFailure)
+            assertTrue(duplicate.exceptionOrNull()?.message?.contains("already exists") == true)
         }
     }
 

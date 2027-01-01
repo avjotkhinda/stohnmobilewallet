@@ -120,8 +120,8 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     // Resolves the document's pins for [pinnedPeers]; a field so a test can count resolutions
     // instead of signing a document it would then have to make unreadable to prove the cache works.
     @Volatile internal var documentPins: (Context) -> RuntimePins = { SignedRuntimeManifest.effective(it) }
-    // Restarts Core after a passkey change when the wallet lock cannot be confirmed. A field so a
-    // test can observe the safe response without starting a real Core process.
+    // Restarts Core after a passkey change when the wallet lock cannot be confirmed or a new
+    // passkey was set. A field so a test can observe the safe response without starting Core.
     @Volatile internal var restartForWalletChange: suspend (RuntimeBackend, String) -> Unit =
         { b, message -> restartCoreAfterWalletChange(b, message) }
 
@@ -407,11 +407,13 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                     )
                 }
             }
+            clearFirstWalletName(network)
             return
         }
 
         chooseWalletName(loadedNames)?.let { name ->
             setActiveWalletName(name, network)
+            clearFirstWalletName(network)
             return
         }
 
@@ -436,19 +438,20 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 )
             }
             setActiveWalletName(name, network)
+            clearFirstWalletName(network)
             return
         }
 
         // Only a truly empty wallet directory gets a new wallet. The setup screen may have asked
         // the user for the name first, so it is used here instead of the default one.
-        val newWalletName = firstWalletName()
+        val newWalletName = firstWalletName(network)
             ?.let { raw -> runCatching { validateWalletName(raw) }.getOrNull() }
             ?: DEFAULT_WALLET_NAME
         guardStorage("Creating a new wallet") {
             node.rpcCall("createwallet", org.json.JSONArray().put(newWalletName))
         }
         // The name is used once: a later empty start asks again instead of reusing a stale one.
-        runCatching { prefs.edit().remove(KEY_FIRST_WALLET_NAME).apply() }
+        clearFirstWalletName(network)
         setActiveWalletName(newWalletName, network)
         } catch (t: Throwable) {
             Log.e("NodeController", "restoreWallet failed", t)
@@ -458,30 +461,101 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     }
 
     /**
-     * True before the first wallet on this network has a name, so the setup screen asks for one
-     * before the node creates the wallet.
+     * True before the first wallet on this network has a name and no wallet exists on disk, so the
+     * setup screen asks for one before the node creates the wallet.
      */
     fun needsFirstWalletName(): Boolean {
         val scope = activeScope()
-        val saved = prefs.getString(walletNameKey(scope.network), null)?.trim().orEmpty()
-        return saved.isEmpty() && scope.walletName == null
+        return needsFirstWalletName(scope.network, scope.walletName)
+    }
+
+    private fun needsFirstWalletName(network: Network, walletName: String?): Boolean {
+        val saved = prefs.getString(walletNameKey(network), null)?.trim().orEmpty()
+        return saved.isEmpty() && walletName.isNullOrBlank() && !hasWalletOnDisk(network)
+    }
+
+    /**
+     * True when [network] already has a wallet under the directory Core uses for wallets. A fresh
+     * network has none, so setup asks for the first wallet name; an existing wallet is reused.
+     */
+    private fun hasWalletOnDisk(network: Network): Boolean {
+        val base = when (network) {
+            Network.MAINNET -> dataDir
+            Network.TESTNET -> File(dataDir, "testnet3")
+        }
+        val wallets = File(base, "wallets")
+        val dedicated = wallets.isDirectory
+        val walletDir = if (dedicated) wallets else base
+        val entries = runCatching { walletDir.listFiles() }.getOrNull() ?: return false
+        return entries.any { entry ->
+            when {
+                entry.isDirectory ->
+                    dedicated || (
+                        !BackupStagingCleanup.isMigrationWorkspaceName(entry.name) &&
+                            File(entry, "wallet.dat").isFile
+                        )
+                entry.isFile -> dedicated || isWalletFile(entry)
+                else -> false
+            }
+        }
+    }
+
+    /** A top-level file that Core could list as a wallet in its data directory. */
+    private fun isWalletFile(file: File): Boolean {
+        val name = file.name
+        if (name == "wallet.dat") return true
+        if (name in NON_WALLET_DATA_FILES) return false
+        if (name.startsWith("backup-") && name.endsWith(".dat")) return false
+        if (name.endsWith(".dat")) return true
+        return hasBdbWalletMagic(file)
+    }
+
+    /** Core's Berkeley DB B-tree magic at offset 12, used for legacy top-level wallet files. */
+    private fun hasBdbWalletMagic(file: File): Boolean {
+        if (file.length() < 4096L) return false
+        val magic = ByteArray(4)
+        return runCatching {
+            val read = java.io.RandomAccessFile(file, "r").use { input ->
+                input.seek(12L)
+                input.read(magic) == magic.size
+            }
+            if (!read) return@runCatching false
+            val data = (magic[0].toInt() and 0xFF) or
+                ((magic[1].toInt() and 0xFF) shl 8) or
+                ((magic[2].toInt() and 0xFF) shl 16) or
+                ((magic[3].toInt() and 0xFF) shl 24)
+            data == 0x00053162 || data == 0x62310500
+        }.getOrDefault(false)
+    }
+
+    /** The stored setup name belongs to a new wallet only; an existing wallet must not keep it. */
+    private fun clearFirstWalletName(network: Network) {
+        runCatching {
+            prefs.edit()
+                .remove(firstWalletNameKey(network))
+                .remove(KEY_FIRST_WALLET_NAME)
+                .apply()
+        }
     }
 
     /**
      * Stores the name for the wallet the next start creates in an empty wallet directory. The name
-     * is checked here, so a bad one never reaches Core.
+     * is scoped to the active network and checked here, so a bad one never reaches Core.
      */
-    fun setFirstWalletName(name: String) {
+    fun setFirstWalletName(name: String, network: Network = activeScope().network) {
         val walletName = validateWalletName(name)
         requirePrefsCommit(
-            prefs.edit().putString(KEY_FIRST_WALLET_NAME, walletName).commit(),
+            prefs.edit()
+                .remove(KEY_FIRST_WALLET_NAME)
+                .putString(firstWalletNameKey(network), walletName)
+                .commit(),
             "Saving the wallet name"
         )
     }
 
-    /** The name the setup screen chose for the first wallet, or null when it did not ask. */
-    private fun firstWalletName(): String? =
-        prefs.getString(KEY_FIRST_WALLET_NAME, null)?.trim()?.takeIf { it.isNotEmpty() }
+    /** The name the setup screen chose for [network], or null when it did not ask. */
+    private fun firstWalletName(network: Network): String? =
+        prefs.getString(firstWalletNameKey(network), null)?.trim()?.takeIf { it.isNotEmpty() }
 
     /** Prefer the app's own wallet name when several wallet files exist; never pick an empty one. */
     internal fun chooseWalletName(names: List<String>): String? =
@@ -1353,7 +1427,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         } finally {
             newPassphrase.fill('\u0000')
         }
-        restartCoreAfterWalletChange(b, "Wallet encrypted. Core is restarting…")
+        restartForWalletChange(b, "Wallet encrypted. Core is restarting…")
     }
 
     suspend fun changeWalletPassphrase(oldPassphrase: CharArray, newPassphrase: CharArray) = walletMutex.withLock {
@@ -1465,18 +1539,43 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
             walletMutex.withLock {
                 requireNotRootBlocked()
                 val b = backend ?: error("Start the node before creating a wallet")
-                val existing = guardStorage("Listing wallets") {
-                    loadedWalletNames(b) + walletNamesOnDisk(b)
-                }
-                check(walletName !in existing) { "A wallet named '$walletName' already exists" }
-                guardStorage("Creating wallet '$walletName'") {
-                    b.rpcCall(
-                        "createwallet",
-                        org.json.JSONArray().put(walletName),
-                        readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
+                val network = activeScope().network
+                val pendingKey = pendingWalletCreationKey(network)
+                val pendingName = prefs.getString(pendingKey, null)?.trim()
+                val loaded = guardStorage("Listing wallets") { loadedWalletNames(b) }
+                val onDisk = guardStorage("Listing wallets") { walletNamesOnDisk(b) }
+                val exists = walletName in loaded || walletName in onDisk
+                val recovering = pendingName == walletName && exists
+                check(exists.not() || recovering) { "A wallet named '$walletName' already exists" }
+
+                if (!exists) {
+                    // Record the attempt before Core changes the wallet directory, so a cancelled
+                    // or failed activation can retry without stopping at "already exists".
+                    requirePrefsCommit(
+                        prefs.edit().putString(pendingKey, walletName).commit(),
+                        "Saving the new wallet name"
                     )
+                    guardStorage("Creating wallet '$walletName'") {
+                        b.rpcCall(
+                            "createwallet",
+                            org.json.JSONArray().put(walletName),
+                            readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
+                        )
+                    }
+                } else if (walletName !in loaded) {
+                    // The previous attempt created the wallet but did not finish activation.
+                    guardStorage("Opening wallet '$walletName'") {
+                        b.rpcCall(
+                            "loadwallet",
+                            org.json.JSONArray().put(walletName),
+                            readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
+                        )
+                    }
                 }
-                setActiveWalletName(walletName)
+                setActiveWalletName(walletName, network)
+                // The wallet is active now. A failed cleanup leaves an idempotent recovery marker;
+                // it must not turn a completed activation into an error.
+                runCatching { prefs.edit().remove(pendingKey).commit() }
             }
         }
     }
@@ -2047,6 +2146,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                     if (wasRunning) stopCoreInPlace("Switching network…")
                     // Each network has its own wallet namespace; do not carry a mainnet name onto testnet.
                     val walletName = prefs.getString(walletNameKey(network), null)
+                    val firstWalletSetupNeeded = needsFirstWalletName(network, walletName)
                     synchronized(scopeLock) {
                         activeNetwork = network
                         activeWalletName = walletName
@@ -2056,8 +2156,15 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                     cachedPinnedPeers = null
                     refreshBackupReminder()
                     if (wasRunning) {
-                        userStopped = false
-                        startCoreFromService()
+                        if (firstWalletSetupNeeded) {
+                            // Wait for the setup screen to ask for the wallet name before Core
+                            // creates the first wallet on this network.
+                            runningSinceMillis = null
+                            _state.value = State(status = Status.STOPPED, message = "Set up your wallet")
+                        } else {
+                            userStopped = false
+                            startCoreFromService()
+                        }
                     }
                     logDiagnostic("applyNetwork", "completed; now ${activeScope().network.name}")
                 }
@@ -2232,6 +2339,15 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         private const val DEFAULT_WALLET_NAME = "stohn-wallet"
         // The name the setup screen chose for the first wallet, used once on an empty start.
         internal const val KEY_FIRST_WALLET_NAME = "first_wallet_name"
+        // Top-level Core data files that are not wallets when scanning the data directory.
+        private val NON_WALLET_DATA_FILES = setOf(
+            "anchors.dat",
+            "banlist.dat",
+            "fee_estimates.dat",
+            "mempool.dat",
+            "peers.dat",
+            "settings.dat"
+        )
         private const val DIAGNOSTICS_FILE = "node_diagnostics.log"
         // Long enough for a cold start that has to load and verify its chain index on a slow device.
         private const val RPC_READY_TIMEOUT_MILLIS = 120_000L
@@ -2338,6 +2454,12 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         }
 
         fun walletNameKey(network: Network): String = "active_wallet_name_${network.name}"
+
+        internal fun pendingWalletCreationKey(network: Network): String =
+            "pending_created_wallet_${network.name}"
+
+        internal fun firstWalletNameKey(network: Network): String =
+            "first_wallet_name_${network.name}"
 
         /**
          * Fixed owner for keys written before wallet scoping: the saved active wallet on MAINNET,

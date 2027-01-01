@@ -130,11 +130,19 @@ fun StohnWalletScreen(
     // Bumped each time the setup screen opens, so saved step state from an earlier wallet
     // cannot reopen a new setup on a later step.
     var setupSession by rememberSaveable { mutableIntStateOf(0) }
+    // The wallet created by the current new-wallet setup. Backup and passkey steps stay unready
+    // until wallet information has loaded for this wallet, not the wallet that was active before.
+    var setupCreatedWallet by rememberSaveable { mutableStateOf<String?>(null) }
+    // The last network whose first-wallet setup was checked, so a network switch can open or
+    // close setup while rotation does not reopen a dismissed first-wallet setup.
+    var setupNetwork by rememberSaveable { mutableStateOf(activeNetwork.name) }
     // The wallet named "Not now" on the unencrypted-wallet offer, so it is asked once per wallet.
     var unencryptedDismissedFor by remember { mutableStateOf<String?>(null) }
     var balance by remember { mutableLongStateOf(0L) }
     var transactions by remember { mutableStateOf(emptyList<WalletRpc.WalletTransaction>()) }
     var walletInfo by remember { mutableStateOf<WalletRpc.WalletInfoSnapshot?>(null) }
+    // The wallet that walletInfo belongs to, so setup never applies old wallet data to a new one.
+    var walletInfoWallet by remember { mutableStateOf<String?>(null) }
     // Why opening the active wallet failed, so setup can show the problem and offer Retry.
     var walletLoadError by remember { mutableStateOf<String?>(null) }
     var wallets by remember { mutableStateOf(emptyList<NodeController.WalletSummary>()) }
@@ -217,18 +225,39 @@ fun StohnWalletScreen(
     // Loads the active wallet's balance, transactions and info, and keeps the failure so a
     // setup step does not wait forever when the wallet cannot be opened.
     suspend fun loadWalletDetails() {
+        val requestedWallet = node.activeWallet.value
         try {
             val info = node.walletInfo()
             val txs = runCatching { node.transactions() }.getOrDefault(emptyList())
+            if (node.activeWallet.value != requestedWallet) return
             balance = info.balanceSatoshis
             transactions = txs
             walletInfo = info
+            walletInfoWallet = requestedWallet
             walletLoadError = null
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
+            if (node.activeWallet.value != requestedWallet) return
             walletInfo = null
+            walletInfoWallet = null
             walletLoadError = t.message?.trim()?.takeIf { it.isNotEmpty() } ?: "The wallet did not answer"
+        }
+    }
+    // Refreshes the active wallet while keeping walletInfo tied to the wallet that answered.
+    // A late answer after a wallet switch is ignored instead of marking setup ready.
+    suspend fun refreshWalletDetails(onRefreshed: ((List<WalletRpc.WalletTransaction>) -> Unit)? = null) {
+        val requestedWallet = node.activeWallet.value
+        runCatching {
+            refresh(node) { b, tx, wi ->
+                if (node.activeWallet.value != requestedWallet) return@refresh
+                balance = b
+                transactions = tx
+                walletInfo = wi
+                walletInfoWallet = requestedWallet
+                walletLoadError = null
+                onRefreshed?.invoke(tx)
+            }
         }
     }
     val rootRoutes = setOf("home", "wallets", "activity", "settings")
@@ -305,7 +334,7 @@ fun StohnWalletScreen(
                     node.importWalletDat(staged, destination)
                     Toast.makeText(context, "Imported ${info.format} wallet.dat as ${destination.name}", Toast.LENGTH_LONG).show()
                     reloadWallets()
-                    refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi }
+                    refreshWalletDetails()
                 }.onFailure {
                     Toast.makeText(context, "Import failed: ${it.message ?: "wallet could not be migrated"} (${failureCause(it)})", Toast.LENGTH_LONG).show()
                 }
@@ -410,7 +439,7 @@ fun StohnWalletScreen(
                 require(!destination.exists()) { "A restored wallet already exists" }
                 val restored = node.restoreWalletBackup(pending.file, restoreChars, destination, pending.network)
                 reloadWallets()
-                refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi }
+                refreshWalletDetails()
                 // The import is done either way, so a label failure must read as a finished
                 // restore with one part missing: calling it a failure would invite a retry of a
                 // wallet that is already installed.
@@ -599,10 +628,27 @@ fun StohnWalletScreen(
             }
         )
     }
+    // A switch to a network with no wallet yet opens first-wallet setup. A network whose wallet
+    // is already on disk closes it, because the node reuses that wallet instead.
+    LaunchedEffect(activeNetwork) {
+        if (activeNetwork.name == setupNetwork) return@LaunchedEffect
+        setupNetwork = activeNetwork.name
+        val needsSetup = runCatching { node.needsFirstWalletName() }.getOrDefault(false)
+        walletLoadError = null
+        when {
+            needsSetup -> {
+                setupSession++
+                setupCreatedWallet = null
+                setupMode = SETUP_FIRST_WALLET
+            }
+            setupMode != SETUP_OFF -> setupMode = SETUP_OFF
+        }
+    }
     LaunchedEffect(Unit) {
         // Auto-start on open, but a node the user stopped stays stopped across a rotation. The
-        // first wallet waits for the setup screen to ask for its name.
-        if (setupMode == SETUP_OFF) node.startUnlessStopped()
+        // first wallet waits for the setup screen to ask for its name; a restored new-wallet
+        // setup still needs the node running so it can create or open that wallet.
+        if (setupMode != SETUP_FIRST_WALLET) node.startUnlessStopped()
     }
     LaunchedEffect(state.status) {
         if (state.status == NodeController.Status.READY || state.status == NodeController.Status.SYNCING) {
@@ -616,6 +662,7 @@ fun StohnWalletScreen(
         receiveAddresses = emptyList()
         transactions = emptyList()
         walletInfo = null
+        walletInfoWallet = null
         walletLoadError = null
         pendingSends = emptyList()
         selectedTx = null
@@ -695,7 +742,7 @@ fun StohnWalletScreen(
                 return@LaunchedEffect
             }
             receiveAddresses = loaded.getOrThrow()
-            runCatching { refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi } }
+            refreshWalletDetails()
             busy = false
         }
         while (true) {
@@ -703,7 +750,7 @@ fun StohnWalletScreen(
             val status = node.state.value.status
             if (status != NodeController.Status.READY && status != NodeController.Status.SYNCING) continue
             runCatching { receiveAddresses = node.receiveAddresses() }
-            runCatching { refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi } }
+            refreshWalletDetails()
         }
     }
 
@@ -769,7 +816,7 @@ fun StohnWalletScreen(
                                     loaded.onSuccess { receiveAddresses = it }
                                         .onFailure { Toast.makeText(context, "Unable to create a receiving address: ${it.message}", Toast.LENGTH_LONG).show() }
                                     if (loaded.isSuccess) {
-                                        runCatching { refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi } }
+                                        refreshWalletDetails()
                                         route = "receive"
                                     }
                                     busy = false
@@ -791,6 +838,7 @@ fun StohnWalletScreen(
                             onSecurity = { route = "security" },
                             onCreate = {
                                 setupSession++
+                                setupCreatedWallet = null
                                 walletLoadError = null
                                 setupMode = SETUP_NEW_WALLET
                             },
@@ -834,14 +882,7 @@ fun StohnWalletScreen(
                             onBumped = { quote, newTxid ->
                                 scope.launch {
                                     var refreshed: List<WalletRpc.WalletTransaction> = emptyList()
-                                    runCatching {
-                                        refresh(node) { b, txs, wi ->
-                                            balance = b
-                                            transactions = txs
-                                            walletInfo = wi
-                                            refreshed = txs
-                                        }
-                                    }
+                                    refreshWalletDetails { refreshed = it }
                                     val replacement = refreshed.firstOrNull { it.txid == newTxid }
                                     val updatedOld = refreshed.firstOrNull { it.txid == quote.txid }
                                     feeBumpNotice = FeeBumpNotice(
@@ -902,7 +943,7 @@ fun StohnWalletScreen(
                                 pendingSendInputs = emptyList()
                                 pendingSendAmount = ""
                                 pendingSendSubtractFee = false
-                                scope.launch { runCatching { refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi } } }
+                                scope.launch { refreshWalletDetails() }
                             },
                             onSent = { receipt ->
                                 sentReceipt = receipt
@@ -911,14 +952,14 @@ fun StohnWalletScreen(
                                 pendingSendAmount = ""
                                 pendingSendSubtractFee = false
                                 route = "sent"
-                                scope.launch { runCatching { refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi } } }
+                                scope.launch { refreshWalletDetails() }
                             }
                         )
                         "sent" -> SentSuccessPage(
                             receipt = sentReceipt,
                             onViewDetails = {
                                 scope.launch {
-                                    runCatching { refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi } }
+                                    refreshWalletDetails()
                                     val txid = sentReceipt?.txid.orEmpty()
                                     val match = transactions.firstOrNull { it.txid == txid }
                                     sentReceipt = null
@@ -1075,23 +1116,27 @@ fun StohnWalletScreen(
         }
 
         if (setupMode != SETUP_OFF) {
+            val setupWallet = activeWallet
+            val walletInfoForSetup = walletInfo?.takeIf { walletInfoWallet == setupWallet }
+            val setupWalletReady = when (setupMode) {
+                SETUP_NEW_WALLET -> setupCreatedWallet != null &&
+                    setupWallet == setupCreatedWallet && walletInfoForSetup != null
+                else -> setupWallet != null && walletInfoForSetup != null
+            }
             WalletSetupPage(
                 node = node,
                 // A new wallet has no name yet in both modes, so setup always starts at the name
                 // step. Passing the active wallet's name here skipped creation and set up the
                 // existing wallet instead.
                 walletName = null,
-                walletEncrypted = if (setupMode == SETUP_NEW_WALLET) false else walletInfo?.encrypted == true,
-                walletReady = if (setupMode == SETUP_NEW_WALLET) {
-                    activeWallet != null && walletInfo != null
-                } else {
-                    walletInfo != null
-                },
+                walletEncrypted = walletInfoForSetup?.encrypted == true,
+                walletReady = setupWalletReady,
                 sessionKey = setupSession,
                 walletLoadError = walletLoadError,
                 onRetryWallet = {
                     scope.launch {
                         walletInfo = null
+                        walletInfoWallet = null
                         walletLoadError = null
                         loadWalletDetails()
                     }
@@ -1103,24 +1148,24 @@ fun StohnWalletScreen(
                         node.startUnlessStopped()
                     } else {
                         node.createWallet(name)
+                        setupCreatedWallet = name
                         // Show the new wallet on the backup and passkey steps, and keep the
                         // wallet list in step with the active wallet. A failed load is kept so the
                         // setup screen can report it and let the user retry.
                         walletInfo = null
+                        walletInfoWallet = null
                         walletLoadError = null
                         loadWalletDetails()
                         reloadWallets()
                     }
                 },
                 onFinished = {
-                    // Leaving the first-wallet setup without a name starts the node anyway, so the
-                    // app falls back to the default wallet name instead of waiting on nothing.
-                    if (setupMode == SETUP_FIRST_WALLET) node.startUnlessStopped()
+                    // Cancel setup never starts Core or creates a default wallet. When a first
+                    // wallet was named, onCreateWallet already started the node for it.
                     setupMode = SETUP_OFF
+                    setupCreatedWallet = null
                     walletLoadError = null
-                    scope.launch {
-                        runCatching { refresh(node) { b, tx, wi -> balance = b; transactions = tx; walletInfo = wi } }
-                    }
+                    scope.launch { refreshWalletDetails() }
                 }
             )
         }

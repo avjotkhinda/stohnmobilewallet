@@ -1,5 +1,6 @@
 package org.stohncoin.wallet.ui
 
+import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.activity.ComponentActivity
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -20,18 +22,22 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.stohncoin.wallet.core.NodeController
 import org.stohncoin.wallet.runtime.RuntimeBackend
 
@@ -69,6 +75,7 @@ class WalletCreateRegressionTest {
     private var previousRootBlocked = false
     private var previousUserStopped = false
     private var previousSavedWallet: String? = null
+    private var previousNetworkPref: String? = null
 
     @Before
     fun setUp() {
@@ -100,6 +107,7 @@ class WalletCreateRegressionTest {
         previousRootBlocked = rootBlockedField.getBoolean(node)
         previousUserStopped = userStoppedField.getBoolean(node)
         previousSavedWallet = prefs.getString("active_wallet_name_MAINNET", null)
+        previousNetworkPref = prefs.getString("network", null)
 
         backend = WalletBackend(loaded = listOf("stohn-wallet"), onDisk = listOf("stohn-wallet"))
         backendField.set(node, backend)
@@ -136,6 +144,8 @@ class WalletCreateRegressionTest {
         prefs.edit().apply {
             if (previousSavedWallet == null) remove("active_wallet_name_MAINNET")
             else putString("active_wallet_name_MAINNET", previousSavedWallet)
+            if (previousNetworkPref == null) remove("network")
+            else putString("network", previousNetworkPref)
         }.commit()
     }
 
@@ -253,6 +263,186 @@ class WalletCreateRegressionTest {
         )
     }
 
+    @Test
+    fun `a rotated backup step stays unready until the new wallet's information loads`() {
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { StohnWalletScreen(node = node) }
+
+        compose.onNodeWithText("Wallet").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Your wallets").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Create wallet"))
+        compose.onNodeWithText("Create wallet").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Name your wallet").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(hasSetTextAction() and hasText("Wallet name")).performTextInput("travel")
+        compose.onNodeWithText("Continue").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Save a backup").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Continue").performScrollTo().assertIsEnabled()
+
+        // After rotation the old wallet info is gone and the new wallet info is still loading.
+        backend.blockWalletInfoFor = "travel"
+        restoration.emulateSavedInstanceStateRestore()
+
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Save a backup").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Waiting for your wallet to open…", substring = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Continue").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Skip this step for now").performScrollTo().assertIsNotEnabled()
+
+        backend.walletInfoRelease.complete(Unit)
+
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Waiting for your wallet to open…", substring = true)
+                .fetchSemanticsNodes().isEmpty()
+        }
+        compose.onNodeWithText("Continue").performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("Skip this step for now").performScrollTo().assertIsEnabled()
+    }
+
+    @Test
+    fun `Back from the backup step then Continue does not create the wallet again`() {
+        openCreateWalletAtNameStep()
+
+        compose.onNode(hasSetTextAction() and hasText("Wallet name")).performTextInput("travel")
+        compose.onNodeWithText("Continue").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Save a backup").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Name your wallet").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Continue").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Save a backup").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        assertEquals("the wallet must be created only once", listOf("travel"), backend.createCalls)
+    }
+
+    @Test
+    fun `switching to a fresh network opens first-wallet setup`() {
+        val dataDir = RuntimeBackend.dataDirectory(context)
+        File(dataDir, "testnet3").deleteRecursively()
+        prefs.edit().remove("active_wallet_name_TESTNET").commit()
+
+        compose.setContent { StohnWalletScreen(node = node) }
+        compose.waitForIdle()
+        runBlocking { node.applyNetwork(RuntimeBackend.Network.TESTNET) }
+
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Name your wallet").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Set up your wallet").assertIsDisplayed()
+    }
+
+    @Test
+    fun `restoring during a new wallet setup starts the node`() {
+        userStoppedField.setBoolean(node, false)
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { StohnWalletScreen(node = node) }
+
+        compose.onNodeWithText("Wallet").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Your wallets").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Create wallet"))
+        compose.onNodeWithText("Create wallet").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Name your wallet").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        (stateFlowField.get(node) as MutableStateFlow<NodeController.State>).value =
+            NodeController.State(status = NodeController.Status.STOPPED)
+        val shadowApp = shadowOf(context as Application)
+        shadowApp.clearStartedServices()
+
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+
+        assertNotNull(
+            "a restored new-wallet setup must start the node",
+            shadowApp.nextStartedService
+        )
+    }
+
+    @Test
+    fun `Cancel setup on first-wallet setup does not start Core or create a default wallet`() {
+        val dataDir = RuntimeBackend.dataDirectory(context)
+        dataDir.deleteRecursively()
+        val freshBackend = WalletBackend(loaded = emptyList(), onDisk = emptyList())
+        backend = freshBackend
+        backendField.set(node, freshBackend)
+        activeWalletField.set(node, null)
+        @Suppress("UNCHECKED_CAST")
+        (activeFlowField.get(node) as MutableStateFlow<String?>).value = null
+        @Suppress("UNCHECKED_CAST")
+        (stateFlowField.get(node) as MutableStateFlow<NodeController.State>).value =
+            NodeController.State(status = NodeController.Status.STOPPED)
+        userStoppedField.setBoolean(node, false)
+        prefs.edit()
+            .remove("active_wallet_name_MAINNET")
+            .remove(NodeController.KEY_FIRST_WALLET_NAME)
+            .commit()
+        val shadowApp = shadowOf(context as Application)
+        shadowApp.clearStartedServices()
+
+        compose.setContent { StohnWalletScreen(node = node) }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Name your wallet").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Cancel setup").performClick()
+        compose.waitForIdle()
+
+        assertNull("Cancel must not start the node service", shadowApp.nextStartedService)
+        assertTrue("Cancel must not create a default wallet", freshBackend.createCalls.isEmpty())
+        assertNull(prefs.getString(NodeController.KEY_FIRST_WALLET_NAME, null))
+    }
+
+    @Test
+    fun `a restored new-wallet setup keeps a wallet with a passkey marked encrypted`() {
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { StohnWalletScreen(node = node) }
+
+        compose.onNodeWithText("Wallet").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Your wallets").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Create wallet"))
+        compose.onNodeWithText("Create wallet").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Name your wallet").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(hasSetTextAction() and hasText("Wallet name")).performTextInput("travel")
+        compose.onNodeWithText("Continue").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Save a backup").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Skip this step for now").performScrollTo().performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("This wallet has a passkey").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        restoration.emulateSavedInstanceStateRestore()
+
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("This wallet has a passkey").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("This wallet has a passkey").assertIsDisplayed()
+        compose.onAllNodesWithText("No wallet passkey").assertCountEquals(0)
+    }
+
     private class WalletBackend(
         loaded: List<String>,
         onDisk: List<String>
@@ -262,6 +452,8 @@ class WalletCreateRegressionTest {
         val createCalls = mutableListOf<String>()
         val walletInfoCalls = mutableListOf<String?>()
         var failWalletInfoFor: String? = null
+        var blockWalletInfoFor: String? = null
+        val walletInfoRelease = CompletableDeferred<Unit>()
         override val dataDir: File = File("/tmp/fake-wallet-create-regression")
         override val rpcPort: Int = 10807
         override fun corePath(file: File): String = file.absolutePath
@@ -312,6 +504,7 @@ class WalletCreateRegressionTest {
                 if (walletName == failWalletInfoFor) {
                     throw org.stohncoin.wallet.runtime.CoreRpcException("Wallet busy")
                 }
+                if (walletName == blockWalletInfoFor) walletInfoRelease.await()
                 JSONObject()
                     .put("balance", 0.0)
                     .put("unconfirmed_balance", 0.0)

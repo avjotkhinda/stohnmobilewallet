@@ -9,10 +9,12 @@ import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -35,6 +37,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.stohncoin.wallet.core.NodeController
+import org.stohncoin.wallet.runtime.RuntimeBackend
 import org.stohncoin.wallet.wallet.BackupContainer
 import org.stohncoin.wallet.wallet.BackupCrypto
 import org.stohncoin.wallet.wallet.BackupManifest
@@ -69,6 +72,82 @@ class WalletSetupFlowTest {
         }
         BackupCrypto.encrypt(archive, file, password.toCharArray())
         archive.delete()
+    }
+
+    @Test
+    fun `a passkey set in setup stays marked set after saved-state restore`() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val node = NodeController.get(context)
+        val backendField = NodeController::class.java.getDeclaredField("backend").apply { isAccessible = true }
+        val previousBackend = backendField.get(node) as RuntimeBackend?
+        val previousRestart = node.restartForWalletChange
+        try {
+            backendField.set(
+                node,
+                object : RuntimeBackend {
+                    override val dataDir: File = File(temp.root, "passkey-setup-data")
+                    override val rpcPort: Int = 0
+                    override suspend fun start() {}
+                    override suspend fun stop() {}
+                    override fun corePath(file: File): String = file.absolutePath
+                    override fun runWalletTool(
+                        workspace: File,
+                        walletName: String,
+                        command: String,
+                        dumpFile: File?,
+                        walletFormat: String?,
+                        network: RuntimeBackend.Network?
+                    ): RuntimeBackend.ToolResult = RuntimeBackend.ToolResult(0, "", "")
+                    override suspend fun rpcPassphraseString(
+                        method: String,
+                        passphrases: List<CharArray>,
+                        trailing: List<Any?>,
+                        walletName: String?
+                    ): String {
+                        assertEquals("encryptwallet", method)
+                        return "wallet encrypted"
+                    }
+                }
+            )
+            node.restartForWalletChange = { _, _ -> }
+
+            val tester = StateRestorationTester(compose)
+            tester.setContent {
+                WalletSetupPage(
+                    node = node,
+                    walletName = "Test wallet",
+                    walletEncrypted = false,
+                    walletReady = true,
+                    onCreateWallet = {},
+                    onFinished = {}
+                )
+            }
+
+            compose.onNodeWithText("Skip this step for now").performScrollTo().performClick()
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("Set a wallet passkey").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNode(hasSetTextAction() and hasText("Passkey"))
+                .performTextInput("password123")
+            compose.onNode(hasSetTextAction() and hasText("Confirm passkey"))
+                .performTextInput("password123")
+            compose.onNodeWithText("Set wallet passkey").performScrollTo().performClick()
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("This wallet has a passkey").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            // The host still reports the old flag here; the local set flag must survive restore.
+            tester.emulateSavedInstanceStateRestore()
+
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("This wallet has a passkey").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("This wallet has a passkey").assertIsDisplayed()
+            compose.onAllNodesWithText("Set wallet passkey").assertCountEquals(0)
+        } finally {
+            backendField.set(node, previousBackend)
+            node.restartForWalletChange = previousRestart
+        }
     }
 
     @Test
