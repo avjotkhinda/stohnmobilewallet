@@ -376,7 +376,7 @@ dependencies {
     // Unit tests run against the mockable android.jar, whose org.json throws "not mocked" on
     // every call. WalletRpc speaks JSON-RPC, so its tests need a real implementation on the
     // test classpath; this is the reference org.json that Android's own copy derives from.
-    testImplementation("org.json:json:20240303")
+    testImplementation("org.json:json:20261213")
     // Robolectric runs the app's Android code paths on the JVM against a simulated framework, so
     // the parts that only make sense with a real Context - the app-lock store, Compose screens -
     // can be exercised by the same `test` task as everything else. Pinned to API 35 in
