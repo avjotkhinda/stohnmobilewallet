@@ -213,15 +213,12 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 var started: RuntimeBackend? = null
                 try {
                     storageFailure = null
-                    // TEMPORARY startup timing: remove once the slow device step is known.
-                    val timingStart = System.currentTimeMillis()
-                    runningSinceMillis = timingStart
+                    runningSinceMillis = System.currentTimeMillis()
                     zeroPeerSinceMillis = null
                     peerProbeLogged = false
                     zeroPeerProbe = null
                     _state.value = State(status = Status.STARTING, message = "Installing Full Mode runtime…")
                     install(appContext)
-                    logStartupTiming(timingStart, "install done")
                     _state.value = State(status = Status.STARTING, message = "Starting Stohn Core…")
                     val storedPeer = peer()
                     // Recorded here, next to the arguments Core is launched with: the stored value
@@ -251,20 +248,11 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                     // that reset before Core starts, so Core never opens a half-cleared chain.
                     NodeStorage.cleanupStagedDeletes(dataDir, activeNetwork)
                     started = createBackend(appContext, pruneMode().pruneMiB, activeNetwork, storedPeer, pinnedPeers)
-                    val launchStart = System.currentTimeMillis()
                     started.start()
-                    val launchedAt = System.currentTimeMillis()
-                    logDiagnostic(
-                        "startupTiming",
-                        "core launch returned in ${launchedAt - launchStart} ms " +
-                            "(${launchedAt - timingStart} ms after start)"
-                    )
                     backend = started
                     logDiagnostic("startCoreFromService", "backend created on ${activeNetwork.name}")
                     waitForRpcWithLockRecovery(started)
-                    logStartupTiming(timingStart, "RPC ready")
                     restoreWallet(started)
-                    logStartupTiming(timingStart, "wallet restored")
                     // Create the first receiving address once per wallet, before the screen asks,
                     // and record what the wallet already holds before the poll loop starts so a
                     // payment that arrives during sync is still reported as new once it is ready.
@@ -277,7 +265,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                         logDiagnostic("startCoreFromService", "wallet setup before sync failed", t)
                         reportStorageOrThrow(t, "Preparing the wallet for sync")
                     }
-                    poll(started, timingStart)
+                    poll(started)
                 } catch (c: CancellationException) {
                     // A network switch cancels this job on purpose; stop what it started and let
                     // the switch install the new backend instead of reporting an ERROR state.
@@ -578,14 +566,12 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         if (switched) refreshBackupReminder()
     }
 
-    private suspend fun poll(b: RuntimeBackend, runStartedAtMillis: Long) {
+    private suspend fun poll(b: RuntimeBackend) {
         var failures = 0
         var lastPaymentCheckMillis = 0L
         // Keep the last few block samples so the displayed rate is an average instead of one
         // three-second jump, which is what made 5-10 blocks/s flip to 100 blocks/s.
         val speedSamples = mutableListOf<Pair<Long, Long>>()
-        // TEMPORARY startup timing: the first successful status call, and how late it landed.
-        var firstTickLogged = false
         while (scope.coroutineContext.isActive && backend === b) {
             // A device rooted while the node runs must stop the node, not only hide the screen.
             // File paths are checked on every poll; the expensive package scan is throttled.
@@ -617,10 +603,6 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
             }
             failOnRecordedStorageFailure()
             failures = 0
-            if (!firstTickLogged) {
-                firstTickLogged = true
-                logStartupTiming(runStartedAtMillis, "first sync tick")
-            }
             logDiagnostic("poll", "blocks=${info.blocks} headers=${info.headers} peers=${info.peers} ibd=${info.ibd}")
             val ready = info.headers > 0 && info.blocks >= info.headers && !info.ibd
             val sampleAtMillis = SystemClock.elapsedRealtime()
@@ -2192,13 +2174,6 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         }
         delay(500)
     }
-
-    /**
-     * One temporary startup timing line: [step] and how long it took from [start], a
-     * `currentTimeMillis` reading taken once. The clock is read here, so each line costs one call.
-     */
-    private fun logStartupTiming(start: Long, step: String) =
-        logDiagnostic("startupTiming", "$step in ${System.currentTimeMillis() - start} ms")
 
     private fun logDiagnostic(tag: String, message: String, throwable: Throwable? = null) =
         appendDiagnostic(appContext, tag, message, throwable)
