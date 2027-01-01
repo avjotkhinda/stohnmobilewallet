@@ -56,6 +56,21 @@ object SyncSpeed {
         return blocks * 1000.0 / elapsedMillis.toDouble()
     }
 
+    /**
+     * Blocks per second averaged over a rolling list of samples, or null before two usable samples.
+     * Averaging several three-second samples keeps a single fast burst from making the readout jump.
+     */
+    fun blocksPerSecond(samples: List<Pair<Long, Long>>): Double? {
+        if (samples.size < 2) return null
+        val first = samples.first()
+        val last = samples.last()
+        val elapsedMillis = last.second - first.second
+        if (elapsedMillis <= 0L) return null
+        val blocks = last.first - first.first
+        if (blocks < 0L) return null
+        return blocks * 1000.0 / elapsedMillis.toDouble()
+    }
+
     /** One-decimal readout for the Node Status screen, with a dash when no rate exists yet. */
     fun format(blocksPerSecond: Double?): String =
         if (blocksPerSecond == null) "—"

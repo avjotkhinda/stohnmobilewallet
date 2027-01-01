@@ -581,8 +581,9 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     private suspend fun poll(b: RuntimeBackend, runStartedAtMillis: Long) {
         var failures = 0
         var lastPaymentCheckMillis = 0L
-        var previousBlocks: Long? = null
-        var previousSampleAtMillis: Long? = null
+        // Keep the last few block samples so the displayed rate is an average instead of one
+        // three-second jump, which is what made 5-10 blocks/s flip to 100 blocks/s.
+        val speedSamples = mutableListOf<Pair<Long, Long>>()
         // TEMPORARY startup timing: the first successful status call, and how late it landed.
         var firstTickLogged = false
         while (scope.coroutineContext.isActive && backend === b) {
@@ -626,14 +627,9 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
             logDiagnostic("poll", "blocks=${info.blocks} headers=${info.headers} peers=${info.peers} ibd=${info.ibd}")
             val ready = info.headers > 0 && info.blocks >= info.headers && !info.ibd
             val sampleAtMillis = SystemClock.elapsedRealtime()
-            val blocksPerSecond = if (ready) 0.0 else SyncSpeed.blocksPerSecond(
-                previousBlocks,
-                previousSampleAtMillis,
-                info.blocks,
-                sampleAtMillis
-            )
-            previousBlocks = info.blocks
-            previousSampleAtMillis = sampleAtMillis
+            speedSamples += info.blocks to sampleAtMillis
+            while (speedSamples.size > 5) speedSamples.removeAt(0)
+            val blocksPerSecond = if (ready) 0.0 else SyncSpeed.blocksPerSecond(speedSamples)
             explainZeroPeersOnce(info)
             _state.value = State(
                 status = if (ready) Status.READY else Status.SYNCING,
