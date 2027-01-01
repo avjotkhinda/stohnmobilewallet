@@ -276,6 +276,7 @@ fun SettingsPage(
     onAddressBook: () -> Unit,
     onCoins: () -> Unit = {},
     onDiagnostics: () -> Unit = {},
+    onAppearance: () -> Unit = {},
     // The peer Core started without, so the row that opens Node Status says so too.
     skippedPeer: String? = null
 ) {
@@ -380,6 +381,7 @@ fun SettingsPage(
         item { SettingCard("Coins", "View unspent outputs (coin control)", Icons.Default.Payments, onCoins) }
         item { SettingCard("Import wallet.dat", "Migrate with official Core tooling", Icons.Default.FileOpen, onImport) }
         item { SettingCard("Lock Wallet", "Remove the decryption key from memory", Icons.Default.Lock, onLock) }
+        item { SettingCard("Appearance", "Theme and motion", Icons.Default.Palette, onAppearance) }
         item { SettingCard("About Stohn", "Full node · Local RPC", Icons.Default.Info, {}) }
         item {
             SettingCard(
@@ -395,6 +397,67 @@ fun SettingsPage(
                 "Copy or send the latest runtime log",
                 Icons.Default.BugReport,
                 onClick = { shareCrashLog(context, "Stohn Wallet crash log") }
+            )
+        }
+    }
+}
+
+
+@Composable
+fun AppearancePage(
+    onBack: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    var themeIndex by remember { mutableStateOf(Appearance.themeIndex.value) }
+    var animationEnabled by remember { mutableStateOf(Appearance.animationEnabled.value) }
+    LazyColumn(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
+        item { Text("Appearance", fontSize = 25.sp, fontWeight = FontWeight.Bold); Text("Theme and motion", color = DarkMuted, fontSize = 12.sp) }
+        item { Text("THEME", color = Electric, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp, modifier = Modifier.padding(top = 8.dp)) }
+        items(Appearance.themes.size) { index ->
+            val theme = Appearance.themes[index]
+            Card(
+                onClick = {
+                    themeIndex = index
+                    Appearance.setTheme(context, index)
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(17.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF0A1722)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, if (themeIndex == index) Blue else Color(0xFF1D2F3E))
+            ) {
+                Row(Modifier.padding(horizontal = 15.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(shape = RoundedCornerShape(13.dp), color = theme.scheme.primary.copy(alpha = 0.2f), border = androidx.compose.foundation.BorderStroke(1.dp, theme.scheme.primary)) {
+                        Box(Modifier.size(22.dp)) {}
+                    }
+                    Spacer(Modifier.width(13.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(theme.name, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    }
+                    if (themeIndex == index) {
+                        Icon(Icons.Default.Check, null, tint = Blue, modifier = Modifier.size(19.dp))
+                    }
+                }
+            }
+        }
+        item { Text("MOTION", color = Electric, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp, modifier = Modifier.padding(top = 8.dp)) }
+        item {
+            SettingToggleCard(
+                title = "Breathing animation",
+                subtitle = if (animationEnabled) "On · Animated backdrop" else "Off · Static backdrop",
+                icon = Icons.Default.AutoAwesome,
+                checked = animationEnabled,
+                onCheckedChange = { enabled ->
+                    animationEnabled = enabled
+                    Appearance.setAnimation(context, enabled)
+                }
+            )
+        }
+        item {
+            Text(
+                "Theme changes apply right away. Restart the app if the backdrop does not update.",
+                color = DarkMuted,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(horizontal = 4.dp)
             )
         }
     }

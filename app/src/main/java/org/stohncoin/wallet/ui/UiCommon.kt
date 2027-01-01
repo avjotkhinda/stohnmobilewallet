@@ -105,6 +105,63 @@ val DarkScheme = darkColorScheme(
     onSurfaceVariant = DarkMuted
 )
 
+val MidnightScheme = darkColorScheme(
+    primary = Color(0xFF9B7BFF),
+    secondary = Color(0xFFBFA8FF),
+    background = DarkBg,
+    surface = DarkSurface,
+    onBackground = DarkText,
+    onSurface = DarkText,
+    onSurfaceVariant = DarkMuted
+)
+
+val OceanScheme = darkColorScheme(
+    primary = Color(0xFF00B4D8),
+    secondary = Color(0xFF90E0EF),
+    background = DarkBg,
+    surface = DarkSurface,
+    onBackground = DarkText,
+    onSurface = DarkText,
+    onSurfaceVariant = DarkMuted
+)
+
+val AmberScheme = darkColorScheme(
+    primary = Color(0xFFFFB347),
+    secondary = Color(0xFFFFD6A5),
+    background = DarkBg,
+    surface = DarkSurface,
+    onBackground = DarkText,
+    onSurface = DarkText,
+    onSurfaceVariant = DarkMuted
+)
+
+/** App-wide appearance state, persisted in SharedPreferences and observed by Compose. */
+object Appearance {
+    data class Theme(val name: String, val scheme: androidx.compose.material3.ColorScheme)
+    val themes: List<Theme> = listOf(
+        Theme("Stohn Blue", DarkScheme),
+        Theme("Midnight", MidnightScheme),
+        Theme("Ocean", OceanScheme),
+        Theme("Amber", AmberScheme)
+    )
+    val themeIndex = mutableStateOf(0)
+    val animationEnabled = mutableStateOf(true)
+    fun scheme(): androidx.compose.material3.ColorScheme = themes[themeIndex.value.coerceIn(themes.indices)].scheme
+    fun load(context: android.content.Context) {
+        val prefs = context.getSharedPreferences("appearance", android.content.Context.MODE_PRIVATE)
+        themeIndex.value = prefs.getInt("themeIndex", 0).coerceIn(themes.indices)
+        animationEnabled.value = prefs.getBoolean("animationEnabled", true)
+    }
+    fun setTheme(context: android.content.Context, index: Int) {
+        themeIndex.value = index.coerceIn(themes.indices)
+        context.getSharedPreferences("appearance", android.content.Context.MODE_PRIVATE).edit().putInt("themeIndex", themeIndex.value).apply()
+    }
+    fun setAnimation(context: android.content.Context, enabled: Boolean) {
+        animationEnabled.value = enabled
+        context.getSharedPreferences("appearance", android.content.Context.MODE_PRIVATE).edit().putBoolean("animationEnabled", enabled).apply()
+    }
+}
+
 /** Keeps only digits and caps the length, so a PIN field never feeds a bad PIN to the lock. */
 internal fun filterPinInput(raw: String, maxLength: Int = AppAuthManager.MAX_PIN_LENGTH): String =
     raw.filter { it.isDigit() }.take(maxLength)
@@ -162,42 +219,54 @@ internal fun pinCheckError(verdict: AppAuthManager.PinVerdict): String? = when (
 
 
 @Composable
-fun AnimatedBackdrop(dark: Boolean) {
-    // Static backdrop: the animated glow loops caused jank on slower devices and the cyan
-    // corner glow was visually harsh. Keep the blue/violet washes without motion.
+fun AnimatedBackdrop(dark: Boolean, animate: Boolean = Appearance.animationEnabled.value) {
     val strength = if (dark) 1f else 0.45f
+    // A slow breathing motion. When animation is disabled the value stays at 0 and the backdrop
+    // is fully static, which saves battery on slower devices.
+    val infinite = rememberInfiniteTransition(label = "backdrop")
+    val t by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(7000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "breath"
+    )
+    val breath = if (animate) t else 0f
     Canvas(Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
         val span = maxOf(w, h)
+        val shift = (breath - 0.5f) * 0.06f
         drawRect(
             Brush.radialGradient(
                 colors = listOf(
-                    Color(0xFF0B2A4A).copy(alpha = 0.42f * strength),
+                    Color(0xFF0B2A4A).copy(alpha = (0.42f + 0.08f * breath) * strength),
                     Color.Transparent
                 ),
-                center = Offset(w * 0.50f, h * 0.30f),
-                radius = span * 0.60f
+                center = Offset(w * (0.50f + shift), h * (0.30f + shift)),
+                radius = span * (0.60f + 0.04f * breath)
             )
         )
         drawRect(
             Brush.radialGradient(
                 colors = listOf(
-                    Blue.copy(alpha = 0.28f * strength),
+                    Blue.copy(alpha = (0.28f + 0.06f * breath) * strength),
                     Color.Transparent
                 ),
-                center = Offset(w * 0.18f, h * 0.16f),
-                radius = span * 0.48f
+                center = Offset(w * (0.18f - shift), h * (0.16f + shift)),
+                radius = span * (0.48f + 0.03f * breath)
             )
         )
         drawRect(
             Brush.radialGradient(
                 colors = listOf(
-                    Color(0xFF6D5BFF).copy(alpha = 0.12f * strength),
+                    Color(0xFF6D5BFF).copy(alpha = (0.12f + 0.04f * breath) * strength),
                     Color.Transparent
                 ),
-                center = Offset(w * 0.74f, h * 0.48f),
-                radius = span * 0.34f
+                center = Offset(w * (0.74f + shift), h * (0.48f - shift)),
+                radius = span * (0.34f + 0.02f * breath)
             )
         )
     }

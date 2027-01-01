@@ -758,9 +758,9 @@ fun StohnWalletScreen(
         }
     }
 
-    MaterialTheme(colorScheme = DarkScheme) {
+    MaterialTheme(colorScheme = Appearance.scheme()) {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF06101C), DarkBg, Color(0xFF02070D))))) {
-            AnimatedBackdrop(true)
+            AnimatedBackdrop(true, Appearance.animationEnabled.value)
             Scaffold(
                 containerColor = Color.Transparent,
                 topBar = {
@@ -800,7 +800,10 @@ fun StohnWalletScreen(
                 }
             ) { padding ->
                 Box(Modifier.padding(padding)) {
-                    when (route) {
+                    if (route == "appearance") {
+                        AppearancePage(onBack = { route = "settings" })
+                    } else {
+                        when (route) {
                         "home" -> WalletHome(
                             node = node,
                             state = state,
@@ -918,6 +921,7 @@ fun StohnWalletScreen(
                             onAddressBook = { addressBookFrom = "settings"; route = "addressbook" },
                             onCoins = { route = "coins" },
                             onDiagnostics = { route = "diagnostics" },
+                            onAppearance = { route = "appearance" },
                             skippedPeer = node.skippedPeer()
                         )
                         "diagnostics" -> DiagnosticsPage(
@@ -1103,6 +1107,7 @@ fun StohnWalletScreen(
                             onVerify = { backupVerifyLauncher.launch(arrayOf(DAT_FILE_MIME)) },
                             onUpgrade = { backupUpgradeLauncher.launch("stohn-wallet-backup.dat") }
                         )
+                    }
                     }
                 }
             }

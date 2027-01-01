@@ -14,6 +14,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import org.stohncoin.wallet.ui.Appearance
 import org.stohncoin.wallet.ui.DarkScheme
 import org.stohncoin.wallet.ui.DarkText
 import androidx.compose.runtime.mutableStateOf
@@ -63,11 +64,12 @@ class MainActivity : FragmentActivity() {
         // A rooted device defeats the app's local protections, so refuse to run at all.
         deviceRootReasons = RootCheck.rootReasons(applicationContext)
         deviceRooted = deviceRootReasons.isNotEmpty()
+        Appearance.load(applicationContext)
         if (deviceRooted) {
             // Stop a node the service may still be running from before the app opened.
             NodeController.get(applicationContext).blockForRootedDevice()
             setContent {
-                MaterialTheme(colorScheme = DarkScheme) {
+                MaterialTheme(colorScheme = Appearance.scheme()) {
                     CompositionLocalProvider(LocalContentColor provides DarkText) {
                         RootBlockedScreen(deviceRootReasons)
                     }
@@ -153,7 +155,7 @@ class MainActivity : FragmentActivity() {
         pendingOpenScope = intent?.getStringExtra(PaymentNotifier.EXTRA_OPEN_SCOPE)?.takeIf { it.isNotBlank() }
         locked = AppAuthManager.isAppLockEnabled(this)
         setContent {
-            MaterialTheme(colorScheme = DarkScheme) {
+            MaterialTheme(colorScheme = Appearance.scheme()) {
                             CompositionLocalProvider(LocalContentColor provides DarkText) {
                 if (deviceRooted) {
                     RootBlockedScreen(deviceRootReasons)

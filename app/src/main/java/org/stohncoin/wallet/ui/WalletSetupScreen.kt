@@ -179,7 +179,7 @@ fun WalletSetupPage(
         step = (from + 1).coerceAtMost(WalletSetupSteps.DONE)
     }
 
-    MaterialTheme(colorScheme = DarkScheme) {
+    MaterialTheme(colorScheme = Appearance.scheme()) {
         Surface(Modifier.fillMaxSize(), color = DarkBg) {
             Column(
                 Modifier
