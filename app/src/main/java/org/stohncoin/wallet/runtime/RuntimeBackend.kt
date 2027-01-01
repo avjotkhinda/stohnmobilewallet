@@ -205,6 +205,7 @@ interface RuntimeBackend {
          */
         val BUNDLED_MAINNET_SEEDS: List<String> = listOf(
             MAINNET_DNS_SEED,
+            "vps.stohnpool.com",
         )
 
         /**
