@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.SystemClock
 import android.util.Log
+import org.stohncoin.wallet.BuildConfig
 import android.content.Intent
 import android.os.StatFs
 import androidx.core.content.ContextCompat
@@ -609,6 +610,9 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
             speedSamples += info.blocks to sampleAtMillis
             while (speedSamples.size > 5) speedSamples.removeAt(0)
             val blocksPerSecond = if (ready) 0.0 else SyncSpeed.blocksPerSecond(speedSamples)
+            if (BuildConfig.DEBUG) runCatching {
+                Log.d("NodeController", "syncSpeed blocks/s=$blocksPerSecond blocks=${info.blocks} headers=${info.headers} peers=${info.peers}")
+            }
             explainZeroPeersOnce(info)
             _state.value = State(
                 status = if (ready) Status.READY else Status.SYNCING,

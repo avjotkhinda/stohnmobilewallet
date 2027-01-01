@@ -10,6 +10,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.stohncoin.wallet.BuildConfig
 import org.stohncoin.wallet.runtime.RuntimeBackend
 import org.stohncoin.wallet.runtime.RuntimeManifest
 import org.stohncoin.wallet.security.AddressBookKey
@@ -90,10 +91,19 @@ class WalletBackupManager internal constructor(
             decrypted = decryptedFile
             val stagedFile = File.createTempFile("stohn-restore-wallet-", ".dat", cacheDir)
             stagedWallet = stagedFile
+            val decryptStart = System.currentTimeMillis()
             BackupCrypto.decrypt(input, decryptedFile, password, MAX_BACKUP_PLAINTEXT_BYTES)
+            val decryptMs = System.currentTimeMillis() - decryptStart
+            val containerStart = System.currentTimeMillis()
             val contents = BackupContainer.restore(decryptedFile, stagedFile, MAX_WALLET_BYTES)
+            val containerMs = System.currentTimeMillis() - containerStart
             destination.parentFile?.mkdirs()
+            val importStart = System.currentTimeMillis()
             val imported = CoreWalletMigration(runtime).import(contents.wallet, destination)
+            val importMs = System.currentTimeMillis() - importStart
+            if (BuildConfig.DEBUG) runCatching {
+                Log.d("WalletBackupManager", "restore decrypt=${decryptMs}ms container=${containerMs}ms import=${importMs}ms total=${decryptMs + containerMs + importMs}ms")
+            }
             // Labels live outside the wallet file, so re-apply them only after the import succeeds.
             // At this point the wallet is installed, so a label failure must not throw: that would
             // tell the user the restore failed and send them into a second import of a wallet that
