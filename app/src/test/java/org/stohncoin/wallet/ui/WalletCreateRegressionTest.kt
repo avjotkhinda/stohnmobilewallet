@@ -210,12 +210,11 @@ class WalletCreateRegressionTest {
         }
         compose.waitForIdle()
 
-        // Leave setup: Back returns from backup to the name step, then Cancel setup closes it.
+        // Back from backup closes setup and keeps the new wallet active on the Wallet screen.
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("Cancel setup").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("Your wallets").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText("Cancel setup").performScrollTo().performClick()
         compose.waitForIdle()
 
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("travel"))
@@ -309,7 +308,7 @@ class WalletCreateRegressionTest {
     }
 
     @Test
-    fun `Back from the backup step then Continue does not create the wallet again`() {
+    fun `Back from the backup step closes setup without creating the wallet again`() {
         openCreateWalletAtNameStep()
 
         compose.onNode(hasSetTextAction() and hasText("Wallet name")).performTextInput("travel")
@@ -319,15 +318,16 @@ class WalletCreateRegressionTest {
         }
 
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("Name your wallet").fetchSemanticsNodes().isNotEmpty()
-        }
-        compose.onNodeWithText("Continue").performClick()
-        compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("Save a backup").fetchSemanticsNodes().isNotEmpty()
-        }
 
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Your wallets").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onAllNodesWithText("Name your wallet").assertCountEquals(0)
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("travel"))
+        compose.onNodeWithText("travel").assertIsDisplayed()
+        compose.onAllNodesWithText("ACTIVE").assertCountEquals(1)
         assertEquals("the wallet must be created only once", listOf("travel"), backend.createCalls)
+        assertEquals("the created wallet must stay active", "travel", node.activeWallet.value)
     }
 
     @Test
@@ -344,6 +344,35 @@ class WalletCreateRegressionTest {
             compose.onAllNodesWithText("Name your wallet").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("Set up your wallet").assertIsDisplayed()
+    }
+
+    @Test
+    fun `existing wallets with a missing saved name skip first-wallet setup`() {
+        val dataDirField = NodeController::class.java.getDeclaredField("dataDir").apply { isAccessible = true }
+        val walletsDir = File(dataDirField.get(node) as File, "wallets")
+        walletsDir.deleteRecursively()
+        File(walletsDir, "stohn-wallet").mkdirs()
+        try {
+            prefs.edit().remove("active_wallet_name_MAINNET").commit()
+            activeWalletField.set(node, null)
+            @Suppress("UNCHECKED_CAST")
+            (activeFlowField.get(node) as MutableStateFlow<String?>).value = null
+
+            assertFalse("existing wallet on disk must not need first-wallet setup", node.needsFirstWalletName())
+            compose.setContent { StohnWalletScreen(node = node) }
+            compose.waitForIdle()
+
+            compose.onAllNodesWithText("Name your wallet").assertCountEquals(0)
+            compose.onAllNodesWithText("Set up your wallet").assertCountEquals(0)
+            compose.onNodeWithText("Wallet").performClick()
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("Your wallets").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("stohn-wallet"))
+            compose.onNodeWithText("stohn-wallet").assertIsDisplayed()
+        } finally {
+            walletsDir.deleteRecursively()
+        }
     }
 
     @Test
@@ -375,6 +404,36 @@ class WalletCreateRegressionTest {
             "a restored new-wallet setup must start the node",
             shadowApp.nextStartedService
         )
+    }
+
+    @Test
+    fun `Cancel setup during a restored new-wallet setup starts the stopped node`() {
+        userStoppedField.setBoolean(node, false)
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { StohnWalletScreen(node = node) }
+
+        compose.onNodeWithText("Wallet").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Your wallets").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Create wallet"))
+        compose.onNodeWithText("Create wallet").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Name your wallet").fetchSemanticsNodes().isNotEmpty()
+        }
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onAllNodesWithText("Name your wallet").assertCountEquals(1)
+        @Suppress("UNCHECKED_CAST")
+        (stateFlowField.get(node) as MutableStateFlow<NodeController.State>).value =
+            NodeController.State(status = NodeController.Status.STOPPED)
+        val shadowApp = shadowOf(context as Application)
+        shadowApp.clearStartedServices()
+
+        compose.onNodeWithText("Cancel setup").performScrollTo().performClick()
+        compose.waitForIdle()
+
+        compose.onAllNodesWithText("Name your wallet").assertCountEquals(0)
+        assertNotNull("closing new-wallet setup must start the node", shadowApp.nextStartedService)
     }
 
     @Test

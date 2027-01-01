@@ -648,7 +648,11 @@ fun StohnWalletScreen(
         // Auto-start on open, but a node the user stopped stays stopped across a rotation. The
         // first wallet waits for the setup screen to ask for its name; a restored new-wallet
         // setup still needs the node running so it can create or open that wallet.
-        if (setupMode != SETUP_FIRST_WALLET) node.startUnlessStopped()
+        when (setupMode) {
+            SETUP_NEW_WALLET -> node.start()
+            SETUP_FIRST_WALLET -> Unit
+            else -> node.startUnlessStopped()
+        }
     }
     LaunchedEffect(state.status) {
         if (state.status == NodeController.Status.READY || state.status == NodeController.Status.SYNCING) {
@@ -841,6 +845,8 @@ fun StohnWalletScreen(
                                 setupCreatedWallet = null
                                 walletLoadError = null
                                 setupMode = SETUP_NEW_WALLET
+                                // A stopped node must still let Create wallet work.
+                                node.start()
                             },
                             onSwitch = { name ->
                                 scope.launch {
@@ -1160,11 +1166,13 @@ fun StohnWalletScreen(
                     }
                 },
                 onFinished = {
-                    // Cancel setup never starts Core or creates a default wallet. When a first
-                    // wallet was named, onCreateWallet already started the node for it.
+                    val closesWithoutFirstWallet = setupMode != SETUP_FIRST_WALLET
                     setupMode = SETUP_OFF
                     setupCreatedWallet = null
                     walletLoadError = null
+                    // First-wallet Cancel never starts Core or creates a default wallet. A new-wallet
+                    // setup closes without dead-ending: start a stopped node so the wallet screen works.
+                    if (closesWithoutFirstWallet) node.start()
                     scope.launch { refreshWalletDetails() }
                 }
             )

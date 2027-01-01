@@ -159,9 +159,15 @@ fun WalletSetupPage(
 
     BackHandler(enabled = !working) {
         when {
-            step in WalletSetupSteps.BACKUP until WalletSetupSteps.APP_LOCK -> {
+            // The wallet already exists by the backup step. Going back to the name step would
+            // ask to create it again, so close setup and keep the created wallet active.
+            step == WalletSetupSteps.BACKUP -> {
                 backupPassword = ""
-                step--
+                onFinished()
+            }
+            step == WalletSetupSteps.PASSKEY -> {
+                backupPassword = ""
+                step = WalletSetupSteps.BACKUP
             }
             step == WalletSetupSteps.APP_LOCK || step == WalletSetupSteps.DONE -> onFinished()
             // The name step keeps the flow: a wallet with no name cannot be created.
