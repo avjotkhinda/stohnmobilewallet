@@ -30,8 +30,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import org.stohncoin.wallet.core.NodeController
 import org.stohncoin.wallet.core.PaymentNotifier
@@ -1133,12 +1131,7 @@ fun SecurityDialog(node: NodeController, info: WalletRpc.WalletInfoSnapshot?, on
 suspend fun refresh(node: NodeController, apply: (Long, List<WalletRpc.WalletTransaction>, WalletRpc.WalletInfoSnapshot) -> Unit) {
     // A stopped node has no RPC to answer; keep the last known balance on screen instead of
     // throwing during composition. Other failures degrade the same way.
-    val (info, transactions) = coroutineScope {
-        val infoDeferred = async { runCatching { node.walletInfo() }.getOrNull() }
-        val transactionsDeferred = async { runCatching { node.transactions() }.getOrDefault(emptyList()) }
-        val resolvedInfo = infoDeferred.await() ?: return@coroutineScope null to emptyList()
-        resolvedInfo to transactionsDeferred.await()
-    }
-    if (info == null) return
+    val info = runCatching { node.walletInfo() }.getOrNull() ?: return
+    val transactions = runCatching { node.transactions() }.getOrDefault(emptyList())
     apply(info.balanceSatoshis, transactions, info)
 }

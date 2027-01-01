@@ -45,8 +45,6 @@ import com.google.zxing.MultiFormatWriter
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -229,13 +227,8 @@ fun StohnWalletScreen(
     suspend fun loadWalletDetails() {
         val requestedWallet = node.activeWallet.value
         try {
-            // Wallet info and the transaction list are independent reads; fetch them together so
-            // the home screen does not wait for one and then the other.
-            val (info, txs) = coroutineScope {
-                val infoDeferred = async { node.walletInfo() }
-                val txsDeferred = async { runCatching { node.transactions() }.getOrDefault(emptyList()) }
-                infoDeferred.await() to txsDeferred.await()
-            }
+            val info = node.walletInfo()
+            val txs = runCatching { node.transactions() }.getOrDefault(emptyList())
             if (node.activeWallet.value != requestedWallet) return
             balance = info.balanceSatoshis
             transactions = txs

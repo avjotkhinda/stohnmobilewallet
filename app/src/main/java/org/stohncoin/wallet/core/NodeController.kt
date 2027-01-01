@@ -9,8 +9,6 @@ import android.os.StatFs
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
@@ -646,7 +644,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 lastPaymentCheckMillis = System.currentTimeMillis()
                 checkNewPaymentsDuringSync(b)
             }
-            delay(3000)
+            delay(2000)
         }
     }
 
@@ -815,51 +813,41 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
             guardStorage("Loading receiving addresses") {
                 val book = receiveAddressBook()
                 val rpc = walletRpc()
-                // The two Core reads are independent, so run them together instead of one after
-                // the other. This halves the round trips on the receive page without changing what
-                // is returned.
-                coroutineScope {
-                    val existingDeferred = async {
-                        try {
-                            rpc.receivingAddresses()
-                        } catch (c: CancellationException) {
-                            throw c
-                        } catch (t: Throwable) {
-                            if (t.reportsStorageFailure()) throw reportStorageFailure(t, "Loading receiving addresses")
-                            emptyList()
-                        }
-                    }
-                    val receivedDeferred = async {
-                        try {
-                            rpc.receivedByAddress()
-                        } catch (c: CancellationException) {
-                            throw c
-                        } catch (t: Throwable) {
-                            if (t.reportsStorageFailure()) throw reportStorageFailure(t, "Loading receiving addresses")
-                            emptyMap()
-                        }
-                    }
-                    val existing = existingDeferred.await()
-                    val recordedBefore = book.all()
-                    val needsNewAddress = regenerate || (recordedBefore.isEmpty() && existing.isEmpty())
-                    // Create the wallet address before saving the app-side list, so a failed wallet
-                    // write leaves the saved receiving addresses unchanged.
-                    val newAddress = if (needsNewAddress) {
-                        guardStorage("Creating a receiving address") { rpc.newAddress() }
-                    } else {
-                        null
-                    }
-                    if (existing.isNotEmpty()) book.prepend(existing)
-                    if (newAddress != null) book.add(newAddress)
-                    val recorded = book.all()
-                    val received = receivedDeferred.await()
-                    recorded.mapIndexed { index, entry ->
-                        ReceiveAddressSummary(
-                            address = entry.address,
-                            receivedSatoshis = received[entry.address] ?: 0L,
-                            current = index == recorded.lastIndex
-                        )
-                    }
+                // Bring addresses made before this list existed into it, without change addresses.
+                val existing = try {
+                    rpc.receivingAddresses()
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    if (t.reportsStorageFailure()) throw reportStorageFailure(t, "Loading receiving addresses")
+                    emptyList()
+                }
+                val recordedBefore = book.all()
+                val needsNewAddress = regenerate || (recordedBefore.isEmpty() && existing.isEmpty())
+                // Create the wallet address before saving the app-side list, so a failed wallet
+                // write leaves the saved receiving addresses unchanged.
+                val newAddress = if (needsNewAddress) {
+                    guardStorage("Creating a receiving address") { rpc.newAddress() }
+                } else {
+                    null
+                }
+                if (existing.isNotEmpty()) book.prepend(existing)
+                if (newAddress != null) book.add(newAddress)
+                val recorded = book.all()
+                val received = try {
+                    rpc.receivedByAddress()
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    if (t.reportsStorageFailure()) throw reportStorageFailure(t, "Loading receiving addresses")
+                    emptyMap()
+                }
+                recorded.mapIndexed { index, entry ->
+                    ReceiveAddressSummary(
+                        address = entry.address,
+                        receivedSatoshis = received[entry.address] ?: 0L,
+                        current = index == recorded.lastIndex
+                    )
                 }
             }
         }
