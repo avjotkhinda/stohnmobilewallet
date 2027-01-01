@@ -90,10 +90,16 @@ class WalletBackupManager internal constructor(
             decrypted = decryptedFile
             val stagedFile = File.createTempFile("stohn-restore-wallet-", ".dat", cacheDir)
             stagedWallet = stagedFile
+            val decryptStart = System.currentTimeMillis()
             BackupCrypto.decrypt(input, decryptedFile, password, MAX_BACKUP_PLAINTEXT_BYTES)
+            Log.d("WalletBackupManager", "restore decrypt took ${System.currentTimeMillis() - decryptStart} ms")
+            val restoreStart = System.currentTimeMillis()
             val contents = BackupContainer.restore(decryptedFile, stagedFile, MAX_WALLET_BYTES)
+            Log.d("WalletBackupManager", "restore container took ${System.currentTimeMillis() - restoreStart} ms")
             destination.parentFile?.mkdirs()
+            val importStart = System.currentTimeMillis()
             val imported = CoreWalletMigration(runtime).import(contents.wallet, destination)
+            Log.d("WalletBackupManager", "restore import took ${System.currentTimeMillis() - importStart} ms")
             // Labels live outside the wallet file, so re-apply them only after the import succeeds.
             // At this point the wallet is installed, so a label failure must not throw: that would
             // tell the user the restore failed and send them into a second import of a wallet that
