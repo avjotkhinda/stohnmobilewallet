@@ -20,6 +20,24 @@ internal object ProcessRunner {
      */
     private const val MAX_CAPTURED_BYTES = 1024 * 1024
 
+    /**
+     * Environment variables that must not be inherited by a child process: they can redirect
+     * dynamic linking or preload code into a process launched by the app.
+     */
+    private val DANGEROUS_ENV_KEYS = setOf(
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+        "LD_AUDIT",
+        "LD_DEBUG",
+        "LD_DEBUG_OUTPUT",
+        "LD_PROFILE",
+        "LD_PROFILE_OUTPUT",
+        "LD_SHOW_AUXV",
+        "DYLD_INSERT_LIBRARIES",
+        "DYLD_LIBRARY_PATH",
+        "DYLD_FRAMEWORK_PATH"
+    )
+
     fun run(
         command: List<String>,
         directory: File? = null,
@@ -31,6 +49,8 @@ internal object ProcessRunner {
         val process = ProcessBuilder(command)
             .apply {
                 if (directory != null) directory(directory)
+                // Do not inherit dangerous linker/library overrides from the parent process.
+                DANGEROUS_ENV_KEYS.forEach { environment().remove(it) }
                 environment().putAll(environment)
             }
             .start()

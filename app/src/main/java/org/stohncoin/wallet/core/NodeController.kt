@@ -2368,6 +2368,14 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         internal fun requestGracefulStopOnCrash(context: Context): List<Int> =
             StaleCore.requestGracefulStop(RuntimeBackend.coreDataDirectories(context.applicationContext))
 
+        /** Masks long hex values and wallet addresses before a diagnostic line is persisted. */
+        private fun redactDiagnostic(text: String): String {
+            var out = text
+            out = out.replace(Regex("\\b[0-9a-fA-F]{32,}\\b"), "[redacted-hex]")
+            out = out.replace(Regex("Stoh[A-Za-z0-9]{8,}"), "Stoh…[redacted]")
+            return out
+        }
+
         /** Appends to the persistent diagnostics log, rotating it once it exceeds 512 KiB. */
         fun appendDiagnostic(context: Context, tag: String, message: String, throwable: Throwable? = null) {
             try {
@@ -2378,9 +2386,9 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                     append(" [")
                     append(tag)
                     append("] ")
-                    append(message)
+                    append(redactDiagnostic(message))
                     append('\n')
-                    throwable?.let { append(android.util.Log.getStackTraceString(it)); append('\n') }
+                    throwable?.let { append(redactDiagnostic(android.util.Log.getStackTraceString(it))); append('\n') }
                 }
                 synchronized(DIAGNOSTICS_LOCK) {
                     if (file.length() >= DIAGNOSTICS_MAX_BYTES) {
