@@ -788,8 +788,8 @@ fun StohnWalletScreen(
                                 icon = { Icon(icon, null) },
                                 label = { Text(label) },
                                 colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = Electric,
-                                    selectedTextColor = Electric,
+                                    selectedIconColor = if (route == "backup") Blue else Electric,
+                                    selectedTextColor = if (route == "backup") Blue else Electric,
                                     indicatorColor = Color(0xFF102B43),
                                     unselectedIconColor = DarkMuted,
                                     unselectedTextColor = DarkMuted
@@ -1109,7 +1109,7 @@ fun StohnWalletScreen(
             AnimatedVisibility(visible = busy, modifier = Modifier.align(Alignment.Center), enter = androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.fadeOut()) {
                 Surface(shape = RoundedCornerShape(24.dp), color = DarkSurface2, tonalElevation = 8.dp) {
                     Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = Electric)
+                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = if (route == "backup") Blue else Electric)
                         Text("Working…", fontWeight = FontWeight.SemiBold)
                     }
                 }
