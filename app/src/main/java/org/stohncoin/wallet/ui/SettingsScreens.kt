@@ -284,6 +284,7 @@ fun SettingsPage(
     var paymentNotificationsEnabled by remember { mutableStateOf(PaymentNotifier.isEnabled(context)) }
     var notificationPrivacy by remember { mutableStateOf(PaymentNotifier.isPrivacyEnabled(context)) }
     var notificationPermissionOn by remember { mutableStateOf(PaymentNotifier.notificationsAvailable(context)) }
+    var batteryOptimizationIgnored by remember { mutableStateOf(NodeController.isIgnoringBatteryOptimizations(context)) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) {
@@ -295,6 +296,7 @@ fun SettingsPage(
     // Refresh the Android permission state when the user returns from system settings.
     LifecycleResumeEffect(Unit) {
         notificationPermissionOn = PaymentNotifier.notificationsAvailable(context)
+        batteryOptimizationIgnored = NodeController.isIgnoringBatteryOptimizations(context)
         onPauseOrDispose { }
     }
     LazyColumn(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
@@ -382,6 +384,18 @@ fun SettingsPage(
         item { SettingCard("Import wallet.dat", "Migrate with official Core tooling", Icons.Default.FileOpen, onImport) }
         item { SettingCard("Lock Wallet", "Remove the decryption key from memory", Icons.Default.Lock, onLock) }
         item { SettingCard("Appearance", "Theme and motion", Icons.Default.Palette, onAppearance) }
+        item {
+            SettingCard(
+                "Battery optimization",
+                if (batteryOptimizationIgnored) "Allowed · Sync runs unrestricted" else "Restricted · Tap to allow",
+                Icons.Default.BatteryFull,
+                onClick = {
+                    if (!batteryOptimizationIgnored) {
+                        NodeController.requestBatteryOptimizationExemption(context)
+                    }
+                }
+            )
+        }
         item { SettingCard("About Stohn", "Full node · Local RPC", Icons.Default.Info, {}) }
         item {
             SettingCard(

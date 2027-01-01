@@ -2,7 +2,10 @@ package org.stohncoin.wallet.core
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
+import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import org.stohncoin.wallet.BuildConfig
 import android.content.Intent
@@ -181,6 +184,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     fun start() {
         if (_state.value.isRunning || _state.value.status == Status.STOPPING || rootBlocked) return
         userStopped = false
+        runCatching { requestBatteryOptimizationExemption(appContext) }
         val intent = Intent(appContext, NodeService::class.java)
         runCatching { ContextCompat.startForegroundService(appContext, intent) }
             .onFailure {
@@ -2300,6 +2304,23 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     companion object {
         /** True when [t] (or a cause of it) reports a full disk or a failed database write. */
         fun isStorageFailure(t: Throwable): Boolean = t.reportsStorageFailure()
+
+        /** True when the app is exempt from battery optimizations. */
+        fun isIgnoringBatteryOptimizations(context: Context): Boolean =
+            (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
+                .isIgnoringBatteryOptimizations(context.packageName)
+
+        /** Opens the system dialog asking the user to exempt the app from battery optimizations. */
+        fun requestBatteryOptimizationExemption(context: Context) {
+            runCatching {
+                if (isIgnoringBatteryOptimizations(context)) return
+                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            }
+        }
 
         private const val KEY_LAST_BACKUP_AT = "last_backup_at"
         private const val KEY_SENDS_SINCE_BACKUP = "sends_since_backup"
