@@ -135,6 +135,7 @@
 ./app/src/test/java/org/stohncoin/wallet/runtime/RuntimeArtifactDigestsTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/RuntimeBackendNetworkTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/RuntimeInstallerCorePinTest.kt
+./app/src/test/java/org/stohncoin/wallet/runtime/RuntimeInstallerHostileArchiveTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/RuntimeInstallerInstallFailureTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/RuntimeInstallerLayoutTest.kt
 ./app/src/test/java/org/stohncoin/wallet/runtime/RuntimeInstallerPathFuzzTest.kt
@@ -193,6 +194,7 @@
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupContainerFuzzTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupContainerTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupContainerVersionTest.kt
+./app/src/test/java/org/stohncoin/wallet/wallet/BackupCryptoDestructiveFailureTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupCryptoGuardsTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupCryptoTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupHeapFootprintTest.kt
