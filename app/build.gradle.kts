@@ -170,7 +170,7 @@ val robolectricRuntime by configurations.creating {
 dependencies {
     // Must stay the runtime for sdk=35 in src/test/resources/robolectric.properties: Robolectric
     // maps API 35 to this exact artifact, and an offline run looks for its file name there.
-    robolectricRuntime("org.robolectric:android-all-instrumented:15-robolectric-14663667-2-i7")
+    robolectricRuntime("org.robolectric:android-all-instrumented:17-robolectric-16653203-i7")
 }
 
 val robolectricRuntimeDir = layout.buildDirectory.dir("robolectric-runtime")
@@ -225,7 +225,7 @@ abstract class CopyRobolectricRuntimeTask : DefaultTask() {
 }
 
 val copyRobolectricRuntime by tasks.registering(CopyRobolectricRuntimeTask::class) {
-    dependencyCoordinate.set("org.robolectric:android-all-instrumented:15-robolectric-14663667-2-i7")
+    dependencyCoordinate.set("org.robolectric:android-all-instrumented:17-robolectric-16653203-i7")
     destinationDir.set(robolectricRuntimeDir)
 }
 
