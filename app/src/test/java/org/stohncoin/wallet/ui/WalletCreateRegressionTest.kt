@@ -231,6 +231,80 @@ class WalletCreateRegressionTest {
     }
 
     @Test
+    fun `create wallet failure after Core creates it recovers on Continue without already exists`() {
+        backend.failAfterCreatingWallet = true
+        openCreateWalletAtNameStep()
+
+        compose.onNode(hasSetTextAction() and hasText("Wallet name")).performTextInput("travel")
+        compose.onNodeWithText("Continue").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Connection lost after creating wallet")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onAllNodesWithText("already exists", substring = true).assertCountEquals(0)
+        assertEquals("the first attempt must create the wallet", listOf("travel"), backend.createCalls)
+        assertEquals(
+            "the pending creation marker must stay after the failed activation",
+            "travel",
+            prefs.getString(NodeController.pendingWalletCreationKey(RuntimeBackend.Network.MAINNET), null)
+        )
+
+        compose.onNodeWithText("Continue").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Save a backup").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onAllNodesWithText("already exists", substring = true).assertCountEquals(0)
+        assertEquals("recovery must not call createwallet again", listOf("travel"), backend.createCalls)
+        assertEquals("travel", node.activeWallet.value)
+        assertTrue(
+            "the recovered wallet must be active and loaded",
+            runBlocking { node.wallets() }.any { it.name == "travel" && it.active && it.loaded }
+        )
+    }
+
+    @Test
+    fun `new wallet setup retries after activation cancellation once Core created the wallet`() {
+        backend.cancelAfterCreatingWallet = true
+        openCreateWalletAtNameStep()
+
+        compose.onNode(hasSetTextAction() and hasText("Wallet name")).performTextInput("travel")
+        compose.onNodeWithText("Continue").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("cancelled after Core created the wallet")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onAllNodesWithText("already exists", substring = true).assertCountEquals(0)
+        assertEquals("the first attempt must create the wallet", listOf("travel"), backend.createCalls)
+        assertEquals(
+            "the pending creation marker must stay after the cancelled activation",
+            "travel",
+            prefs.getString(NodeController.pendingWalletCreationKey(RuntimeBackend.Network.MAINNET), null)
+        )
+
+        // Simulate Core restarting before the retry: the new wallet is on disk but not loaded.
+        backend.loaded.remove("travel")
+        backend.cancelAfterCreatingWallet = false
+
+        compose.onNodeWithText("Continue").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Save a backup").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onAllNodesWithText("already exists", substring = true).assertCountEquals(0)
+        assertEquals("retry must not call createwallet again", listOf("travel"), backend.createCalls)
+        assertEquals("retry must load the existing wallet", listOf("travel"), backend.loadCalls)
+        assertEquals("travel", node.activeWallet.value)
+        assertTrue(
+            "the recovered wallet must be active and loaded",
+            runBlocking { node.wallets() }.any { it.name == "travel" && it.active && it.loaded }
+        )
+        assertNull(
+            "the recovery marker must clear after activation",
+            prefs.getString(NodeController.pendingWalletCreationKey(RuntimeBackend.Network.MAINNET), null)
+        )
+        compose.onNodeWithText("Continue").performScrollTo().assertIsEnabled()
+    }
+
+    @Test
     fun `backup step shows a wallet load failure and Retry opens the wallet`() {
         backend.failWalletInfoFor = "travel"
         openCreateWalletAtNameStep()
@@ -437,6 +511,53 @@ class WalletCreateRegressionTest {
     }
 
     @Test
+    fun `first-wallet setup starts the node after the user stopped it`() {
+        val dataDirField = NodeController::class.java.getDeclaredField("dataDir").apply { isAccessible = true }
+        val dataDir = dataDirField.get(node) as File
+        dataDir.deleteRecursively()
+        val freshBackend = WalletBackend(loaded = emptyList(), onDisk = emptyList())
+        backend = freshBackend
+        backendField.set(node, freshBackend)
+        activeWalletField.set(node, null)
+        @Suppress("UNCHECKED_CAST")
+        (activeFlowField.get(node) as MutableStateFlow<String?>).value = null
+        @Suppress("UNCHECKED_CAST")
+        (stateFlowField.get(node) as MutableStateFlow<NodeController.State>).value =
+            NodeController.State(status = NodeController.Status.STOPPED)
+        userStoppedField.setBoolean(node, true)
+        prefs.edit()
+            .remove("active_wallet_name_MAINNET")
+            .remove(NodeController.KEY_FIRST_WALLET_NAME)
+            .remove(NodeController.firstWalletNameKey(RuntimeBackend.Network.MAINNET))
+            .commit()
+        val shadowApp = shadowOf(context as Application)
+        shadowApp.clearStartedServices()
+        try {
+            compose.setContent { StohnWalletScreen(node = node) }
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("Name your wallet").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNode(hasSetTextAction() and hasText("Wallet name")).performTextInput("main")
+            compose.onNodeWithText("Continue").performClick()
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("Save a backup").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            assertNotNull("naming the first wallet must start the node", shadowApp.nextStartedService)
+            assertEquals(
+                "main",
+                prefs.getString(NodeController.firstWalletNameKey(RuntimeBackend.Network.MAINNET), null)
+            )
+        } finally {
+            dataDir.deleteRecursively()
+            prefs.edit()
+                .remove(NodeController.KEY_FIRST_WALLET_NAME)
+                .remove(NodeController.firstWalletNameKey(RuntimeBackend.Network.MAINNET))
+                .commit()
+        }
+    }
+
+    @Test
     fun `Cancel setup on first-wallet setup does not start Core or create a default wallet`() {
         val dataDir = RuntimeBackend.dataDirectory(context)
         dataDir.deleteRecursively()
@@ -510,8 +631,11 @@ class WalletCreateRegressionTest {
         val onDisk = onDisk.toMutableList()
         val createCalls = mutableListOf<String>()
         val walletInfoCalls = mutableListOf<String?>()
+        val loadCalls = mutableListOf<String>()
         var failWalletInfoFor: String? = null
         var blockWalletInfoFor: String? = null
+        var failAfterCreatingWallet = false
+        var cancelAfterCreatingWallet = false
         val walletInfoRelease = CompletableDeferred<Unit>()
         override val dataDir: File = File("/tmp/fake-wallet-create-regression")
         override val rpcPort: Int = 10807
@@ -539,6 +663,7 @@ class WalletCreateRegressionTest {
             )
             "loadwallet" -> {
                 val name = params.optString(0)
+                loadCalls += name
                 if (name !in onDisk) throw org.stohncoin.wallet.runtime.CoreRpcException("Wallet file not found")
                 if (name !in loaded) loaded += name
                 JSONObject()
@@ -551,6 +676,13 @@ class WalletCreateRegressionTest {
                 }
                 onDisk += name
                 loaded += name
+                if (failAfterCreatingWallet) {
+                    failAfterCreatingWallet = false
+                    throw org.stohncoin.wallet.runtime.CoreRpcException("Connection lost after creating wallet")
+                }
+                if (cancelAfterCreatingWallet) {
+                    throw kotlinx.coroutines.CancellationException("cancelled after Core created the wallet")
+                }
                 JSONObject()
             }
             "unloadwallet" -> {

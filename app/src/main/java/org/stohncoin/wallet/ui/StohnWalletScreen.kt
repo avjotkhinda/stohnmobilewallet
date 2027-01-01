@@ -1149,9 +1149,10 @@ fun StohnWalletScreen(
                 },
                 onCreateWallet = { name ->
                     if (setupMode == SETUP_FIRST_WALLET) {
-                        // The node creates this wallet on its first start.
+                        // The node creates this wallet on its first start. The user chose a name,
+                        // so start even if the node was stopped before this setup opened.
                         node.setFirstWalletName(name)
-                        node.startUnlessStopped()
+                        node.start()
                     } else {
                         node.createWallet(name)
                         setupCreatedWallet = name
