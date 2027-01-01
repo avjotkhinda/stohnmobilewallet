@@ -199,7 +199,7 @@ fun WalletSetupPage(
                 )
                 Text(
                     WalletSetupSteps.label(step),
-                    color = Electric,
+                    color = if (step == WalletSetupSteps.BACKUP) Blue else Electric,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.2.sp
@@ -269,7 +269,7 @@ fun WalletSetupPage(
                     }
 
                     WalletSetupSteps.BACKUP -> {
-                        RecommendationCard(SETUP_RECOMMENDATION)
+                        RecommendationCard(SETUP_RECOMMENDATION, Blue)
                         Text("Save a backup", fontWeight = FontWeight.Bold, fontSize = 17.sp)
                         Text(
                             "The backup is an encrypted file of this wallet. Without one, a lost or broken " +
@@ -278,7 +278,7 @@ fun WalletSetupPage(
                             fontSize = 12.sp
                         )
                         if (!walletReady) {
-                            WalletLoadStatus(walletLoadError, onRetryWallet, enabled = !working)
+                            WalletLoadStatus(walletLoadError, onRetryWallet, enabled = !working, accent = Blue)
                         }
                         OutlinedTextField(
                             value = backupPassword,
@@ -703,25 +703,25 @@ private fun SendingNeedsPasskeyNote() {
 
 /** A recommendation the user may ignore, said once and then left alone. */
 @Composable
-private fun RecommendationCard(message: String) {
+private fun RecommendationCard(message: String, accent: Color = Electric) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(15.dp),
         colors = CardDefaults.cardColors(containerColor = Color(0xFF2A2410)),
-        border = BorderStroke(1.dp, Electric)
+        border = BorderStroke(1.dp, accent)
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Info, null, tint = Electric, modifier = Modifier.size(17.dp))
+            Icon(Icons.Default.Info, null, tint = accent, modifier = Modifier.size(17.dp))
             Spacer(Modifier.width(8.dp))
-            Text(message, color = Electric, fontSize = 11.sp)
+            Text(message, color = accent, fontSize = 11.sp)
         }
     }
 }
 
 @Composable
-private fun WorkingRow(message: String) {
+private fun WorkingRow(message: String, accent: Color = Electric) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Electric)
+        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = accent)
         Spacer(Modifier.width(8.dp))
         Text(message, color = DarkMuted, fontSize = 11.sp)
     }
@@ -729,7 +729,7 @@ private fun WorkingRow(message: String) {
 
 /** Shows why the wallet could not be opened and offers Retry instead of waiting forever. */
 @Composable
-private fun WalletLoadStatus(error: String?, onRetry: (() -> Unit)?, enabled: Boolean) {
+private fun WalletLoadStatus(error: String?, onRetry: (() -> Unit)?, enabled: Boolean, accent: Color = Electric) {
     if (error != null) {
         Text("Could not open your wallet: $error", color = Danger, fontSize = 11.sp)
         if (onRetry != null) {
@@ -741,7 +741,7 @@ private fun WalletLoadStatus(error: String?, onRetry: (() -> Unit)?, enabled: Bo
             ) { Text("Retry") }
         }
     } else {
-        WorkingRow("Waiting for your wallet to open…")
+        WorkingRow("Waiting for your wallet to open…", accent)
     }
 }
 
