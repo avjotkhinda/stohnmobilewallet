@@ -87,8 +87,8 @@ class WalletSetupFlowTest {
                 object : RuntimeBackend {
                     override val dataDir: File = File(temp.root, "passkey-setup-data")
                     override val rpcPort: Int = 0
-                    override suspend fun start() {}
-                    override suspend fun stop() {}
+                    override suspend fun start() = Unit
+                    override suspend fun stop() = Unit
                     override fun corePath(file: File): String = file.absolutePath
                     override fun runWalletTool(
                         workspace: File,
