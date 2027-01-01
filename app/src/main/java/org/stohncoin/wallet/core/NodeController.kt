@@ -647,7 +647,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 lastPaymentCheckMillis = System.currentTimeMillis()
                 checkNewPaymentsDuringSync(b)
             }
-            delay(3000)
+            delay(1000)
         }
     }
 
