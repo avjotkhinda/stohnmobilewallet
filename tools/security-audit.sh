@@ -25,7 +25,7 @@ SERVICE="$ROOT/app/src/main/java/org/stohncoin/wallet/core/NodeService.kt"
 ! grep -R "v1.10.1\|termux/proot-distro/releases/download/v1.10.1" "$ROOT/app" "$ROOT/scripts" "$ROOT/.github" >/dev/null 2>&1 || fail "obsolete Debian source remains"
 ! grep -F 'android:usesCleartextTraffic="true"' "$AM" >/dev/null || fail "global cleartext traffic enabled"
 NETSEC="$ROOT/app/src/main/res/xml/network_security_config.xml"
-grep -F '<base-config cleartextTrafficPermitted="false" />' "$NETSEC" >/dev/null || fail "network security config permits cleartext traffic by default"
+grep -F '<base-config cleartextTrafficPermitted="false"' "$NETSEC" >/dev/null || fail "network security config permits cleartext traffic by default"
 grep -F '<domain includeSubdomains="false">127.0.0.1</domain>' "$NETSEC" >/dev/null || fail "local RPC cleartext is not permitted for 127.0.0.1"
 grep -F 'android.permission.ACCESS_NETWORK_STATE' "$AM" >/dev/null || fail "network-state permission missing"
 grep -F 'android:allowBackup="false"' "$AM" >/dev/null || fail "Android backup is enabled"
@@ -60,7 +60,7 @@ grep -F 'MAX_ARCHIVE_ENTRIES' "$INSTALL" >/dev/null || fail "archive entry limit
 grep -F 'walletpassphrasechange' "$RPC" >/dev/null || fail "wallet passphrase change RPC missing"
 grep -F 'encryptwallet' "$RPC" >/dev/null || fail "wallet encryption RPC missing"
 grep -F 'passphrase.fill' "$RPC" >/dev/null || fail "RPC passphrase wipe missing"
-grep -R -F 'passphrase = ""' "$UIDIR" >/dev/null || fail "UI passphrase clearing missing"
+grep -R -E 'replace\(0, length, ""\)' "$UIDIR" >/dev/null || fail "UI passphrase clearing missing"
 # A damaged pending record refuses every send, so it needs a way out that is the user's decision
 # and not a lookup's: the clear asks the wallet once more and keeps the raw text instead of
 # deleting the only evidence that a payment may exist.
