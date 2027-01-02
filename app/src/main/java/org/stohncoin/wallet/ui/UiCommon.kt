@@ -230,10 +230,10 @@ fun AnimatedBackdrop(dark: Boolean, animate: Boolean = Appearance.animationEnabl
     // the pulse stays at 1 so the backdrop is fully static and saves battery on slower devices.
     val infinite = rememberInfiniteTransition(label = "backdrop")
     val pulse by infinite.animateFloat(
-        initialValue = if (animate) 0.92f else 1f,
-        targetValue = if (animate) 1.08f else 1f,
+        initialValue = if (animate) 0.85f else 1f,
+        targetValue = if (animate) 1.15f else 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(if (animate) 2200 else 1000, easing = FastOutSlowInEasing),
+            animation = tween(if (animate) 1500 else 1000, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulse"
