@@ -4,9 +4,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -19,7 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -70,7 +71,7 @@ internal fun WalletDeleteAuthDialog(
     onDismiss: () -> Unit,
     onAuthorized: () -> Unit
 ) {
-    var secret by remember(request.walletName, request.mode) { mutableStateOf("") }
+    val secretState = remember(request.walletName, request.mode) { TextFieldState() }
     var error by remember(request.walletName, request.mode) { mutableStateOf<String?>(null) }
     var working by remember(request.walletName, request.mode) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -82,7 +83,7 @@ internal fun WalletDeleteAuthDialog(
     }
 
     AlertDialog(
-        onDismissRequest = { if (!working) { secret = ""; onDismiss() } },
+        onDismissRequest = { if (!working) { secretState.edit { replace(0, length, "") }; onDismiss() } },
         title = { Text("Confirm wallet deletion", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -91,16 +92,21 @@ internal fun WalletDeleteAuthDialog(
                     else "Enter the wallet passkey for '${request.walletName}' to delete it.",
                     fontSize = 12.sp
                 )
-                OutlinedTextField(
-                    value = secret,
-                    onValueChange = { raw ->
-                        secret = if (isPin) filterPinInput(raw) else filterPasswordInput(raw)
+                val secretInputTransformation = InputTransformation {
+                    val raw = toString()
+                    val filtered = if (isPin) filterPinInput(raw) else filterPasswordInput(raw)
+                    if (filtered != raw) {
+                        replace(0, length, filtered)
+                    }
+                    if (originalText.toString() != raw) {
                         error = null
-                    },
+                    }
+                }
+                OutlinedSecureTextField(
+                    state = secretState,
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text(if (isPin) "App-lock PIN" else "Wallet passkey") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
+                    inputTransformation = secretInputTransformation,
                     keyboardOptions = if (isPin) {
                         KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
                     } else {
@@ -113,17 +119,18 @@ internal fun WalletDeleteAuthDialog(
         },
         confirmButton = {
             Button(
-                enabled = !working && secret.isNotEmpty(),
+                enabled = !working && secretState.text.isNotEmpty(),
                 onClick = {
                     if (isPin) {
-                        when (val verdict = verifyPin(secret)) {
+                        val secretValue = secretState.text.toString()
+                        when (val verdict = verifyPin(secretValue)) {
                             AppAuthManager.PinVerdict.Success -> {
-                                secret = ""
+                                secretState.edit { replace(0, length, "") }
                                 onAuthorized()
                             }
                             AppAuthManager.PinVerdict.Incorrect -> reject("Incorrect PIN")
                             is AppAuthManager.PinVerdict.Blocked -> {
-                                secret = ""
+                                secretState.edit { replace(0, length, "") }
                                 val seconds = (verdict.retryAfterMillis / 1000L).coerceAtLeast(1L)
                                 reject("Too many attempts. Try again in $seconds s")
                             }
@@ -131,8 +138,8 @@ internal fun WalletDeleteAuthDialog(
                         }
                     } else {
                         working = true
-                        val chars = secret.toCharArray()
-                        secret = ""
+                        val chars = secretState.text.toString().toCharArray()
+                        secretState.edit { replace(0, length, "") }
                         scope.launch {
                             val ok = runCatching { verifyPasskey(chars) }.getOrDefault(false)
                             chars.fill('\u0000')
@@ -144,7 +151,7 @@ internal fun WalletDeleteAuthDialog(
         },
         dismissButton = {
             TextButton(
-                onClick = { secret = ""; onDismiss() },
+                onClick = { secretState.edit { replace(0, length, "") }; onDismiss() },
                 enabled = !working
             ) { Text("Cancel") }
         }
