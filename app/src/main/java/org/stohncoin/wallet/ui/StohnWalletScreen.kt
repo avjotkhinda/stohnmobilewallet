@@ -881,6 +881,33 @@ fun StohnWalletScreen(
                                     refreshWalletDetails()
                                     busy = false
                                 }
+                            },
+                            onBackup = { name ->
+                                scope.launch {
+                                    busy = true
+                                    val ready = if (node.activeWallet.value == name) {
+                                        true
+                                    } else {
+                                        runCatching { node.switchWallet(name) }
+                                            .onFailure {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Could not open wallet for backup: ${it.message}",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                            .isSuccess
+                                    }
+                                    reloadWallets()
+                                    if (ready) {
+                                        backupPassword = ""
+                                        backupVerification = null
+                                        backupVerifyError = null
+                                        backupFrom = "wallets"
+                                        route = "backup"
+                                    }
+                                    busy = false
+                                }
                             }
                         )
                         "activity" -> ActivityPage(

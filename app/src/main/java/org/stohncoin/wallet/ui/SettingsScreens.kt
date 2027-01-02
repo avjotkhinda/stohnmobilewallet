@@ -55,7 +55,8 @@ fun WalletManagerPage(
     onCreate: () -> Unit,
     onSwitch: (String) -> Unit,
     onUnload: (String) -> Unit,
-    onDelete: (String) -> Unit = {}
+    onDelete: (String) -> Unit = {},
+    onBackup: (String) -> Unit = {}
 ) {
     var pendingDelete by remember { mutableStateOf<String?>(null) }
     LazyColumn(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
@@ -150,7 +151,8 @@ fun WalletManagerPage(
                 Text(
                     "This permanently deletes the wallet file from this device. If you have no backup, " +
                         "the funds in this wallet cannot be recovered. If this is the active wallet, " +
-                        "the app switches to another wallet on this network first.",
+                        "the app switches to another wallet on this network first. You can create an " +
+                        "encrypted backup first.",
                     fontSize = 12.sp
                 )
             },
@@ -160,7 +162,15 @@ fun WalletManagerPage(
                     onDelete(name)
                 }) { Text("Delete", color = Danger) }
             },
-            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Cancel") } }
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        pendingDelete = null
+                        onBackup(name)
+                    }) { Text("Back up first", color = Electric) }
+                    TextButton(onClick = { pendingDelete = null }) { Text("Cancel") }
+                }
+            }
         )
     }
 }
