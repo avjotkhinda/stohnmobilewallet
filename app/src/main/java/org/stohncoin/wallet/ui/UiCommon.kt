@@ -225,6 +225,9 @@ internal fun pinCheckError(verdict: AppAuthManager.PinVerdict): String? = when (
 
 @Composable
 fun AnimatedBackdrop(dark: Boolean, animate: Boolean = Appearance.animationEnabled.value) {
+    // Read the selected theme here so the backdrop recomposes and recolors when the theme changes,
+    // on every theme rather than only the default one.
+    val scheme = Appearance.scheme()
     val strength = if (dark) 1f else 0.45f
     // A visible breathing motion: the whole backdrop scales in and out. When animation is disabled
     // the pulse stays at 1 so the backdrop is fully static and saves battery on slower devices.
@@ -256,7 +259,7 @@ fun AnimatedBackdrop(dark: Boolean, animate: Boolean = Appearance.animationEnabl
         drawRect(
             Brush.radialGradient(
                 colors = listOf(
-                    Color(0xFF0B2A4A).copy(alpha = (0.42f + 0.08f * breath) * strength),
+                    scheme.primary.copy(alpha = (0.42f + 0.08f * breath) * strength),
                     Color.Transparent
                 ),
                 center = Offset(w * (0.50f + shift), h * (0.30f + shift)),
@@ -266,7 +269,7 @@ fun AnimatedBackdrop(dark: Boolean, animate: Boolean = Appearance.animationEnabl
         drawRect(
             Brush.radialGradient(
                 colors = listOf(
-                    Blue.copy(alpha = (0.28f + 0.06f * breath) * strength),
+                    scheme.secondary.copy(alpha = (0.28f + 0.06f * breath) * strength),
                     Color.Transparent
                 ),
                 center = Offset(w * (0.18f - shift), h * (0.16f + shift)),
@@ -276,7 +279,7 @@ fun AnimatedBackdrop(dark: Boolean, animate: Boolean = Appearance.animationEnabl
         drawRect(
             Brush.radialGradient(
                 colors = listOf(
-                    Color(0xFF6D5BFF).copy(alpha = (0.12f + 0.04f * breath) * strength),
+                    scheme.tertiary.copy(alpha = (0.12f + 0.04f * breath) * strength),
                     Color.Transparent
                 ),
                 center = Offset(w * (0.74f + shift), h * (0.48f - shift)),
