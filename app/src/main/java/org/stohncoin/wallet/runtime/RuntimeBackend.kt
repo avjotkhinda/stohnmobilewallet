@@ -171,6 +171,14 @@ interface RuntimeBackend {
         /** The node data directory, shared with the controller so both sides measure the same tree. */
         fun dataDirectory(context: Context): File = File(File(context.filesDir, "fullmode"), "stohn-data")
 
+        /** Where Core keeps wallet files for [network] under [dataDir]. */
+        fun walletDirectory(dataDir: File, network: Network): File =
+            if (network == Network.TESTNET) File(dataDir, "testnet3/wallets") else dataDir
+
+        /** Where Core keeps wallet files for [network] under the app's node data directory. */
+        fun walletDirectory(context: Context, network: Network): File =
+            walletDirectory(dataDirectory(context), network)
+
         /** Every spelling Core's `-datadir` can carry: the real path and the PRoot chroot path. */
         fun coreDataDirectories(context: Context): Set<String> =
             setOf(dataDirectory(context).absolutePath, "/home/stohn/.stohn")

@@ -1652,7 +1652,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                     }
                 }
                 guardStorage("Deleting wallet '$walletName'") {
-                    val walletDir = walletDirectoryFor(b, network)
+                    val walletDir = RuntimeBackend.walletDirectory(b.dataDir, network)
                     val targets = listOf(
                         File(walletDir, walletName),
                         File(File(walletDir, "wallets"), walletName)
@@ -1694,10 +1694,6 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         }
         return stillPending
     }
-
-    /** Where Core keeps wallet files for [network] under this backend's data directory. */
-    private fun walletDirectoryFor(b: RuntimeBackend, network: Network): File =
-        if (network == Network.TESTNET) File(b.dataDir, "testnet3/wallets") else b.dataDir
 
     /** Removes the app-side records and files that belong to a deleted wallet. */
     private fun forgetWalletData(network: Network, walletName: String) {

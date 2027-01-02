@@ -329,7 +329,7 @@ fun StohnWalletScreen(
                     // data dir root on mainnet, under testnet3/wallets on testnet (Core creates
                     // that subdir as the testnet walletdir on daemon start). A taken name gets a
                     // numbered suffix so more than one wallet can be imported.
-                    val walletDir = walletDirectory(context, node.network())
+                    val walletDir = RuntimeBackend.walletDirectory(context, node.network())
                     val destination = uniqueWalletDestination(walletDir, "migrated-wallet")
                     node.importWalletDat(staged, destination)
                     Toast.makeText(context, "Imported ${info.format} wallet.dat as ${destination.name}", Toast.LENGTH_LONG).show()
@@ -381,7 +381,7 @@ fun StohnWalletScreen(
             // root on mainnet, under testnet3/wallets on testnet (Core creates that subdir as the
             // testnet walletdir on daemon start). A taken name gets a numbered suffix so more
             // than one wallet can be restored.
-            val destination = uniqueWalletDestination(walletDirectory(context, network), "restored-wallet")
+            val destination = uniqueWalletDestination(RuntimeBackend.walletDirectory(context, network), "restored-wallet")
             busy = true
             try {
                 withContext(Dispatchers.IO) {
@@ -1444,13 +1444,6 @@ internal fun WalletHome(
         )
     }
 }
-
-/** Where Core keeps wallet files for [network]: the data dir on mainnet, testnet3/wallets on testnet. */
-private fun walletDirectory(context: Context, network: RuntimeBackend.Network): File =
-    if (network == RuntimeBackend.Network.TESTNET)
-        File(context.filesDir, "fullmode/stohn-data/testnet3/wallets")
-    else
-        File(context.filesDir, "fullmode/stohn-data")
 
 /** First free wallet name in [directory], keeping the base name when it is unused. */
 private fun uniqueWalletDestination(directory: File, baseName: String): File {
