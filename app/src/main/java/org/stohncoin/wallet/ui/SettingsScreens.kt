@@ -387,13 +387,9 @@ fun SettingsPage(
         item {
             SettingCard(
                 "Battery optimization",
-                if (batteryOptimizationIgnored) "Allowed · Sync runs unrestricted" else "Restricted · Tap to allow",
+                if (batteryOptimizationIgnored) "Allowed · Tap to change in Android settings" else "Restricted · Tap to allow",
                 Icons.Default.BatteryFull,
-                onClick = {
-                    if (!batteryOptimizationIgnored) {
-                        NodeController.requestBatteryOptimizationExemption(context)
-                    }
-                }
+                onClick = { NodeController.openBatteryOptimizationSettings(context) }
             )
         }
         item { SettingCard("About Stohn", "Full node · Local RPC", Icons.Default.Info, {}) }

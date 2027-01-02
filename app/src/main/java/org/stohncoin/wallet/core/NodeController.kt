@@ -82,6 +82,13 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     // state or restart writes after a wallet or send-path write already failed.
     @Volatile private var storageFailure: StorageFailureException? = null
     @Volatile private var userStopped = false
+    // The automatic battery-optimization prompt runs at most once per app session.
+    @Volatile private var batteryOptPromptShown = false
+    // Seams so a test can observe the prompt without launching a system screen.
+    @Volatile internal var isBatteryOptimizationExempt: (Context) -> Boolean =
+        { isIgnoringBatteryOptimizations(it) }
+    @Volatile internal var requestBatteryOptimization: (Context) -> Unit =
+        { requestBatteryOptimizationExemption(it) }
     // Set once root is detected while the app is running; no later start or wallet operation runs.
     @Volatile private var rootBlocked = false
     @Volatile private var activeNetwork: RuntimeBackend.Network =
@@ -184,7 +191,10 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     fun start() {
         if (_state.value.isRunning || _state.value.status == Status.STOPPING || rootBlocked) return
         userStopped = false
-        runCatching { requestBatteryOptimizationExemption(appContext) }
+        if (!batteryOptPromptShown && !isBatteryOptimizationExempt(appContext)) {
+            batteryOptPromptShown = true
+            runCatching { requestBatteryOptimization(appContext) }
+        }
         val intent = Intent(appContext, NodeService::class.java)
         runCatching { ContextCompat.startForegroundService(appContext, intent) }
             .onFailure {
@@ -2310,10 +2320,17 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
             (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
                 .isIgnoringBatteryOptimizations(context.packageName)
 
-        /** Opens Android's battery optimization settings so the user can allow unrestricted sync. */
+        /** Asks for the exemption only when it is not granted, so automatic starts do not repeat. */
         fun requestBatteryOptimizationExemption(context: Context) {
             runCatching {
                 if (isIgnoringBatteryOptimizations(context)) return
+                openBatteryOptimizationSettings(context)
+            }
+        }
+
+        /** Opens Android's battery optimization settings so the user can allow or undo the exemption. */
+        fun openBatteryOptimizationSettings(context: Context) {
+            runCatching {
                 // The direct request dialog needs a Play-restricted permission, so open the
                 // system battery optimization list instead. Fall back to this app's page when
                 // the device has no such list.
