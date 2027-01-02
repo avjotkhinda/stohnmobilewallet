@@ -1,3 +1,4 @@
+@file:Suppress("DEPRECATION") // no v2 createComposeRule available in this Compose version
 package org.stohncoin.wallet.ui
 
 import androidx.compose.foundation.layout.Column

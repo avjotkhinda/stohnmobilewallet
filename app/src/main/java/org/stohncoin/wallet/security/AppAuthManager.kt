@@ -89,6 +89,7 @@ object AppAuthManager {
      * would lock the user out for the lifetime of the process. Only a store that was built is
      * cached, which is also what keeps the successful path free of repeated keystore work.
      */
+    @Suppress("DEPRECATION") // security-crypto 1.1.0 deprecates EncryptedSharedPreferences/MasterKey with no drop-in replacement
     private fun prefs(context: Context): SharedPreferences? {
         cached?.let { return it }
         synchronized(this) {
