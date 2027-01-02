@@ -502,7 +502,7 @@ object RuntimeInstaller {
         ).use { gzip ->
             TarArchiveInputStream(gzip).use { tar ->
                 while (true) {
-                    val e = tar.nextTarEntry ?: break
+                    val e = tar.getNextTarEntry() ?: break
 
                     require(++entries <= MAX_ARCHIVE_ENTRIES) {
                         "Core archive contains too many entries"
@@ -631,7 +631,7 @@ object RuntimeInstaller {
             ).use { xz ->
                 TarArchiveInputStream(xz).use { tar ->
                     while (true) {
-                        val e = tar.nextTarEntry ?: break
+                        val e = tar.getNextTarEntry() ?: break
 
                         require(++entries <= MAX_ARCHIVE_ENTRIES) {
                             "Rootfs archive contains too many entries"

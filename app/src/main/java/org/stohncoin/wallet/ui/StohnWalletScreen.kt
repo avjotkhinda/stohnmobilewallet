@@ -1329,7 +1329,7 @@ private fun AppHeader(route: String, onBack: () -> Unit, onActivity: () -> Unit)
         actions = {
             if (root) IconButton(onClick = onActivity) { Icon(Icons.Default.NotificationsNone, "Activity", tint = DarkText) }
         },
-        colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = Color.Transparent, titleContentColor = DarkText, navigationIconContentColor = DarkText)
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, titleContentColor = DarkText, navigationIconContentColor = DarkText)
     )
 }
 

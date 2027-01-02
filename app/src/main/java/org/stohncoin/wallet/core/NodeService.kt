@@ -75,7 +75,7 @@ class NodeService : Service() {
         }
         runCatching {
             val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-            wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "StohnWallet:NodeSync").apply {
+            wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL, "StohnWallet:NodeSync").apply {
                 setReferenceCounted(false)
                 acquire()
             }

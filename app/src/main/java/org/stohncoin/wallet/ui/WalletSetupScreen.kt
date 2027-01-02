@@ -287,7 +287,7 @@ fun WalletSetupPage(
                             label = { Text("Backup password") },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(autoCorrect = false),
+                            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                             shape = RoundedCornerShape(14.dp)
                         )
                         Text(
@@ -413,7 +413,7 @@ fun WalletSetupPage(
                                 label = { Text("Passkey") },
                                 singleLine = true,
                                 visualTransformation = PasswordVisualTransformation(),
-                                keyboardOptions = KeyboardOptions(autoCorrect = false),
+                                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                                 shape = RoundedCornerShape(14.dp)
                             )
                             OutlinedTextField(
@@ -423,7 +423,7 @@ fun WalletSetupPage(
                                 label = { Text("Confirm passkey") },
                                 singleLine = true,
                                 visualTransformation = PasswordVisualTransformation(),
-                                keyboardOptions = KeyboardOptions(autoCorrect = false),
+                                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                                 shape = RoundedCornerShape(14.dp)
                             )
                             Text(

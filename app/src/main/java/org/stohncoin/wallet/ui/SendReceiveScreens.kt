@@ -463,7 +463,7 @@ fun SendPage(
                 passphrase, { passphrase = filterPasswordInput(it) }, Modifier.fillMaxWidth(), label = { Text("Wallet passkey") },
                 singleLine = true, visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                    autoCorrect = false,
+                    autoCorrectEnabled = false,
                     capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None
                 ),
                 shape = RoundedCornerShape(15.dp)

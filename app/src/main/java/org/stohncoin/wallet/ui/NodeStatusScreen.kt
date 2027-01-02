@@ -466,7 +466,7 @@ internal fun CustomPeerDialogBody(network: RuntimeBackend.Network, state: Custom
             singleLine = true,
             label = { Text("host or host:port, comma separated") },
             keyboardOptions = KeyboardOptions(
-                autoCorrect = false,
+                autoCorrectEnabled = false,
                 capitalization = KeyboardCapitalization.None
             )
         )

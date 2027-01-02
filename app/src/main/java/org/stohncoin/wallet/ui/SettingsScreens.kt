@@ -1031,7 +1031,7 @@ fun BackupPage(
                         label = { Text("Use a strong backup password") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrect = false, capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrectEnabled = false, capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None),
                         shape = RoundedCornerShape(14.dp)
                     )
                     Text(
@@ -1205,7 +1205,7 @@ fun SecurityDialog(node: NodeController, info: WalletRpc.WalletInfoSnapshot?, on
                 oldPass, { oldPass = filterPasswordInput(it) }, Modifier.fillMaxWidth(), label = { Text("Current passkey") },
                 singleLine = true, visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                    autoCorrect = false,
+                    autoCorrectEnabled = false,
                     capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None
                 )
             )
@@ -1214,7 +1214,7 @@ fun SecurityDialog(node: NodeController, info: WalletRpc.WalletInfoSnapshot?, on
                 label = { Text(if (encrypted) "New passkey" else "Passkey") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                    autoCorrect = false,
+                    autoCorrectEnabled = false,
                     capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None
                 )
             )
@@ -1222,7 +1222,7 @@ fun SecurityDialog(node: NodeController, info: WalletRpc.WalletInfoSnapshot?, on
                 confirmPass, { confirmPass = filterPasswordInput(it) }, Modifier.fillMaxWidth(), label = { Text("Confirm passkey") },
                 singleLine = true, visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                    autoCorrect = false,
+                    autoCorrectEnabled = false,
                     capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None
                 )
             )

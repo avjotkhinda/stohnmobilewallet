@@ -104,7 +104,7 @@ internal fun WalletDeleteAuthDialog(
                     keyboardOptions = if (isPin) {
                         KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
                     } else {
-                        KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrect = false)
+                        KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false)
                     },
                     enabled = !working
                 )
