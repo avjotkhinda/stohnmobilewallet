@@ -1,6 +1,7 @@
 package org.stohncoin.wallet.core
 
 import android.content.Context
+import android.content.SharedPreferences
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
@@ -1364,11 +1365,20 @@ class NodeControllerNetworkTest {
         val createCalls = mutableListOf<String>()
         val unloadCalls = mutableListOf<String>()
         var cancelAfterCreate = false
+        var infoOutput: String = ""
+        var dumpContents: String? = null
         override val rpcPort: Int = 10806
         override fun corePath(file: File): String = file.absolutePath
         override suspend fun start() = Unit
         override suspend fun stop() = Unit
-        override fun runWalletTool(workspace: File, walletName: String, command: String, dumpFile: File?, walletFormat: String?, network: RuntimeBackend.Network?): RuntimeBackend.ToolResult = RuntimeBackend.ToolResult(0, "", "")
+        override fun runWalletTool(workspace: File, walletName: String, command: String, dumpFile: File?, walletFormat: String?, network: RuntimeBackend.Network?): RuntimeBackend.ToolResult = when (command) {
+            "info" -> RuntimeBackend.ToolResult(0, infoOutput, "")
+            "dump" -> {
+                if (dumpContents != null && dumpFile != null) dumpFile.writeText(dumpContents!!)
+                RuntimeBackend.ToolResult(0, "", "")
+            }
+            else -> RuntimeBackend.ToolResult(0, "", "")
+        }
         override suspend fun rpcCall(method: String, params: JSONArray, walletName: String?, readTimeoutMillis: Int): JSONObject = when (method) {
             "listwalletdir" -> JSONObject().put("wallets", JSONArray().also { array -> onDisk.forEach { array.put(JSONObject().put("name", it)) } })
             "loadwallet" -> {
@@ -1964,6 +1974,648 @@ class NodeControllerNetworkTest {
             }
         } finally {
             walletDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun deleteNonActiveWalletWhileStoppedLeavesTheActiveWalletAndItsFile() {
+        val node = node()
+        val dataDirField = NodeController::class.java.getDeclaredField("dataDir").apply { isAccessible = true }
+        val backendField = NodeController::class.java.getDeclaredField("backend").apply { isAccessible = true }
+        val activeField = activeWalletField()
+        val flowField = NodeController::class.java.getDeclaredField("_activeWallet").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val flow = flowField.get(node) as kotlinx.coroutines.flow.MutableStateFlow<String?>
+        val previousDataDir = dataDirField.get(node)
+        val previousBackend = backendField.get(node)
+        val previousActive = activeField.get(node)
+        val previousFlow = flow.value
+        val previousPrefsActive = prefs(node).getString("active_wallet_name_MAINNET", null)
+        val tempDataDir = java.nio.file.Files.createTempDirectory("delete-stopped-inactive").toFile()
+        try {
+            val walletDir = RuntimeBackend.walletDirectory(tempDataDir, RuntimeBackend.Network.MAINNET)
+            listOf("stohn-wallet", "savings").forEach { name ->
+                File(walletDir, name).apply {
+                    mkdirs()
+                    File(this, "wallet.dat").writeText("wallet")
+                }
+            }
+            prefs(node).edit()
+                .putString("active_wallet_name_MAINNET", "stohn-wallet")
+                .putString("receive_addresses_MAINNET_savings", "[]")
+                .commit()
+            dataDirField.set(node, tempDataDir)
+            backendField.set(node, null)
+            activeField.set(node, "stohn-wallet")
+            flow.value = "stohn-wallet"
+
+            val result = kotlinx.coroutines.runBlocking { node.deleteWallet("savings") }
+
+            assertEquals("savings", result.walletName)
+            assertTrue("app data cleanup must succeed", result.appDataCleared)
+            assertTrue("an inactive delete must not switch wallets", result.activeWalletSwitched)
+            assertFalse("the inactive wallet file must be gone", File(walletDir, "savings").exists())
+            assertTrue("the active wallet file must stay", File(walletDir, "stohn-wallet").exists())
+            assertEquals("stohn-wallet", activeField.get(node))
+            assertEquals("stohn-wallet", flow.value)
+            assertEquals("stohn-wallet", prefs(node).getString("active_wallet_name_MAINNET", null))
+            assertNull(
+                "the inactive wallet app data must be removed",
+                prefs(node).getString("receive_addresses_MAINNET_savings", null)
+            )
+        } finally {
+            dataDirField.set(node, previousDataDir)
+            backendField.set(node, previousBackend)
+            activeField.set(node, previousActive)
+            flow.value = previousFlow
+            prefs(node).edit().apply {
+                remove("receive_addresses_MAINNET_savings")
+                if (previousPrefsActive == null) remove("active_wallet_name_MAINNET")
+                else putString("active_wallet_name_MAINNET", previousPrefsActive)
+            }.commit()
+            tempDataDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun deleteWalletFileFailureRestoresTheWalletAndKeepsTheActiveWallet() {
+        val tempDataDir = java.nio.file.Files.createTempDirectory("delete-file-failure").toFile()
+        val savingsDir = File(tempDataDir, "wallets/savings")
+        try {
+            File(tempDataDir, "wallets/stohn-wallet").apply {
+                mkdirs()
+                File(this, "wallet.dat").writeText("wallet")
+            }
+            savingsDir.apply {
+                mkdirs()
+                File(this, "wallet.dat").writeText("wallet")
+            }
+            assertTrue("the wallet folder must be read-only", savingsDir.setWritable(false))
+            val backend = WalletBackend(
+                loaded = listOf("stohn-wallet", "savings"),
+                onDisk = listOf("stohn-wallet", "savings"),
+                dataDir = tempDataDir
+            )
+            withWalletBackend(backend, active = "stohn-wallet") { node ->
+                val failure = runCatching { kotlinx.coroutines.runBlocking { node.deleteWallet("savings") } }
+
+                assertTrue("a file delete failure must fail the delete", failure.isFailure)
+                assertTrue(
+                    "the message must say the file could not be deleted",
+                    failure.exceptionOrNull()?.message?.contains("could not be deleted") == true
+                )
+                assertEquals(listOf("savings"), backend.unloadCalls)
+                assertEquals("the wallet must be opened again after the failure", listOf("savings"), backend.loadCalls)
+                assertTrue("the wallet must be loaded again", "savings" in backend.loaded)
+                assertTrue("the wallet file must stay", File(savingsDir, "wallet.dat").exists())
+                assertEquals("the active wallet must stay", "stohn-wallet", activeWalletField().get(node))
+                assertEquals("stohn-wallet", node.activeWallet.value)
+            }
+        } finally {
+            savingsDir.setWritable(true)
+            tempDataDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun failedActiveWalletDeleteRollsBackTheNextWalletLoad() {
+        val tempRoot = java.nio.file.Files.createTempDirectory("delete-active-failure").toFile()
+        val targetDir = File(tempRoot, "wallets/stohn-wallet")
+        try {
+            File(tempRoot, "wallets/backup").apply {
+                mkdirs()
+                File(this, "wallet.dat").writeText("wallet")
+            }
+            targetDir.apply {
+                mkdirs()
+                File(this, "wallet.dat").writeText("wallet")
+            }
+            assertTrue("the wallet folder must be read-only", targetDir.setWritable(false))
+            val backend = WalletBackend(
+                loaded = listOf("stohn-wallet"),
+                onDisk = listOf("stohn-wallet", "backup"),
+                dataDir = tempRoot
+            )
+            withWalletBackend(backend, active = "stohn-wallet") { node ->
+                val failure = runCatching { kotlinx.coroutines.runBlocking { node.deleteWallet("stohn-wallet") } }
+
+                assertTrue("a file delete failure must fail the delete", failure.isFailure)
+                assertTrue("the wallet file must stay", File(targetDir, "wallet.dat").exists())
+                assertEquals("the target must be loaded again", listOf("stohn-wallet"), backend.loaded)
+                assertEquals(listOf("backup", "stohn-wallet"), backend.loadCalls)
+                assertEquals(listOf("stohn-wallet", "backup"), backend.unloadCalls)
+                assertEquals("the active wallet must stay", "stohn-wallet", activeWalletField().get(node))
+                assertEquals("stohn-wallet", node.activeWallet.value)
+                assertEquals(
+                    "the saved active wallet must stay",
+                    "stohn-wallet",
+                    prefs(node).getString("active_wallet_name_MAINNET", null)
+                )
+            }
+        } finally {
+            targetDir.setWritable(true)
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun deleteWalletCleanupFailureReturnsDeletedWithWarningResult() {
+        val tempRoot = java.nio.file.Files.createTempDirectory("delete-cleanup-result").toFile()
+        try {
+            val walletDir = File(tempRoot, "wallets")
+            listOf("stohn-wallet", "savings").forEach { name ->
+                File(walletDir, name).apply {
+                    mkdirs()
+                    File(this, "wallet.dat").writeText("wallet")
+                }
+            }
+            val backend = WalletBackend(
+                loaded = listOf("stohn-wallet", "savings"),
+                onDisk = listOf("stohn-wallet", "savings"),
+                dataDir = tempRoot
+            )
+            withWalletBackend(backend, active = "stohn-wallet") { node ->
+                val prefsField = NodeController::class.java.getDeclaredField("prefs").apply { isAccessible = true }
+                val realPrefs = prefsField.get(node) as SharedPreferences
+                realPrefs.edit().putString("receive_addresses_MAINNET_savings", "[]").commit()
+                prefsField.set(node, FailingPrefs(realPrefs, setOf("receive_addresses_MAINNET_savings")))
+                try {
+                    val outcome = runCatching { kotlinx.coroutines.runBlocking { node.deleteWallet("savings") } }
+
+                    assertTrue("cleanup failure must not fail the delete", outcome.isSuccess)
+                    val result = outcome.getOrThrow()
+                    assertFalse("the result must carry the cleanup warning", result.appDataCleared)
+                    assertEquals("savings", result.walletName)
+                    assertTrue("the inactive delete must not report a switch", result.activeWalletSwitched)
+                    assertFalse("the wallet file must be gone", File(walletDir, "savings").exists())
+                } finally {
+                    prefsField.set(node, realPrefs)
+                    realPrefs.edit().remove("receive_addresses_MAINNET_savings").commit()
+                }
+            }
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun deleteWalletCleanupFailureIsAWarningAfterTheFileIsRemoved() {
+        val tempRoot = java.nio.file.Files.createTempDirectory("delete-cleanup-failure").toFile()
+        try {
+            val walletDir = File(tempRoot, "wallets")
+            listOf("stohn-wallet", "savings").forEach { name ->
+                File(walletDir, name).apply {
+                    mkdirs()
+                    File(this, "wallet.dat").writeText("wallet")
+                }
+            }
+            val backend = WalletBackend(
+                loaded = listOf("stohn-wallet", "savings"),
+                onDisk = listOf("stohn-wallet", "savings"),
+                dataDir = tempRoot
+            )
+            withWalletBackend(backend, active = "stohn-wallet") { node ->
+                val prefsField = NodeController::class.java.getDeclaredField("prefs").apply { isAccessible = true }
+                val realPrefs = prefsField.get(node) as SharedPreferences
+                realPrefs.edit().putString("receive_addresses_MAINNET_savings", "[]").commit()
+                prefsField.set(
+                    node,
+                    FailingPrefs(realPrefs, setOf("receive_addresses_MAINNET_savings"))
+                )
+                try {
+                    val result = kotlinx.coroutines.runBlocking { node.deleteWallet("savings") }
+
+                    assertEquals("savings", result.walletName)
+                    assertEquals("the delete must still report success", false, result.appDataCleared)
+                    assertFalse("the wallet file must be gone", File(walletDir, "savings").exists())
+                    assertEquals("the active wallet must stay", "stohn-wallet", activeWalletField().get(node))
+                    assertEquals(
+                        "the failed cleanup key must stay in storage",
+                        "[]",
+                        realPrefs.getString("receive_addresses_MAINNET_savings", null)
+                    )
+                } finally {
+                    prefsField.set(node, realPrefs)
+                    realPrefs.edit().remove("receive_addresses_MAINNET_savings").commit()
+                }
+            }
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun deleteWalletClearsLegacyKeysAfterSwitchingWhenCleanupFails() {
+        val tempRoot = java.nio.file.Files.createTempDirectory("delete-legacy-before-switch").toFile()
+        try {
+            val walletDir = File(tempRoot, "wallets")
+            listOf("stohn-wallet", "savings").forEach { name ->
+                File(walletDir, name).apply {
+                    mkdirs()
+                    File(this, "wallet.dat").writeText("wallet")
+                }
+            }
+            val backend = WalletBackend(
+                loaded = listOf("stohn-wallet", "savings"),
+                onDisk = listOf("stohn-wallet", "savings"),
+                dataDir = tempRoot
+            )
+            withWalletBackend(backend, active = "stohn-wallet") { node ->
+                val prefsField = NodeController::class.java.getDeclaredField("prefs").apply { isAccessible = true }
+                val realPrefs = prefsField.get(node) as SharedPreferences
+                realPrefs.edit()
+                    .putLong("last_backup_at", 777L)
+                    .putInt("sends_since_backup", 3)
+                    .putString("receive_addresses_MAINNET_stohn-wallet", "[]")
+                    .commit()
+                prefsField.set(
+                    node,
+                    FailingPrefs(realPrefs, setOf("receive_addresses_MAINNET_stohn-wallet"))
+                )
+                try {
+                    val result = kotlinx.coroutines.runBlocking { node.deleteWallet("stohn-wallet") }
+
+                    assertEquals("stohn-wallet", result.walletName)
+                    assertFalse("cleanup failure must stay a warning", result.appDataCleared)
+                    assertTrue("the active wallet must still switch", result.activeWalletSwitched)
+                    assertFalse("the wallet file must be gone", File(walletDir, "stohn-wallet").exists())
+                    assertEquals("savings", activeWalletField().get(node))
+                    assertNull("the old backup time must be cleared", realPrefs.getAll()["last_backup_at"])
+                    assertNull("the old send count must be cleared", realPrefs.getAll()["sends_since_backup"])
+                    assertEquals(
+                        "the next wallet must not inherit the old backup reminder",
+                        0L,
+                        node.backupReminder.value.lastBackupAt
+                    )
+                    assertEquals(
+                        "the next wallet must not inherit the old send count",
+                        0,
+                        node.backupReminder.value.sendsSinceBackup
+                    )
+                } finally {
+                    prefsField.set(node, realPrefs)
+                    realPrefs.edit()
+                        .remove("receive_addresses_MAINNET_stohn-wallet")
+                        .remove("last_backup_at")
+                        .remove("sends_since_backup")
+                        .commit()
+                }
+            }
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun deletingLegacyOwnerClearsItsBackupNotificationAndPendingKeys() {
+        val tempRoot = java.nio.file.Files.createTempDirectory("delete-legacy-owner").toFile()
+        try {
+            val walletDir = File(tempRoot, "wallets")
+            listOf("stohn-wallet", "backup").forEach { name ->
+                File(walletDir, name).apply {
+                    mkdirs()
+                    File(this, "wallet.dat").writeText("wallet")
+                }
+            }
+            val backend = WalletBackend(
+                loaded = listOf("stohn-wallet", "backup"),
+                onDisk = listOf("stohn-wallet", "backup"),
+                dataDir = tempRoot
+            )
+            withWalletBackend(backend, active = "stohn-wallet") { node ->
+                val appContext = NodeController::class.java.getDeclaredField("appContext")
+                    .apply { isAccessible = true }.get(node) as Context
+                val notifierPrefs = appContext.getSharedPreferences(PaymentNotifier.PREFS, Context.MODE_PRIVATE)
+                prefs(node).edit()
+                    .putLong("last_backup_at", 777L)
+                    .putInt("sends_since_backup", 3)
+                    .putString(PendingSendStore.KEY, "[]")
+                    .putString(PendingSendStore.OWNER_KEY, NodeController.pendingSendKey(RuntimeBackend.Network.MAINNET, "stohn-wallet"))
+                    .putString(PendingSendStore.RETIRED_KEY, "[]")
+                    .putString(PendingSendStore.DAMAGED_KEY, "[]")
+                    .commit()
+                notifierPrefs.edit()
+                    .putString(PaymentNotifier.KEY_SEEN, "[\"txid\"]")
+                    .putString(PaymentNotifier.KEY_CONFIRMED, "[\"txid\"]")
+                    .commit()
+                try {
+                    val result = kotlinx.coroutines.runBlocking { node.deleteWallet("stohn-wallet") }
+
+                    assertEquals("stohn-wallet", result.walletName)
+                    assertTrue("cleanup must succeed", result.appDataCleared)
+                    assertTrue("the active wallet must switch", result.activeWalletSwitched)
+                    assertFalse("the wallet file must be gone", File(walletDir, "stohn-wallet").exists())
+                    assertEquals("backup", activeWalletField().get(node))
+                    assertNull("the old backup time must be cleared", prefs(node).getAll()["last_backup_at"])
+                    assertNull("the old send count must be cleared", prefs(node).getAll()["sends_since_backup"])
+                    assertNull("the old pending record must be cleared", prefs(node).getAll()[PendingSendStore.KEY])
+                    assertNull("the old pending owner must be cleared", prefs(node).getAll()[PendingSendStore.OWNER_KEY])
+                    assertNull("the old retired pending record must be cleared", prefs(node).getAll()[PendingSendStore.RETIRED_KEY])
+                    assertNull("the old damaged pending record must be cleared", prefs(node).getAll()[PendingSendStore.DAMAGED_KEY])
+                    assertNull("the old notification seen key must be cleared", notifierPrefs.getAll()[PaymentNotifier.KEY_SEEN])
+                    assertNull("the old notification confirmed key must be cleared", notifierPrefs.getAll()[PaymentNotifier.KEY_CONFIRMED])
+                    assertEquals(
+                        "the next wallet must not inherit the old reminder",
+                        0L,
+                        node.backupReminder.value.lastBackupAt
+                    )
+                } finally {
+                    prefs(node).edit()
+                        .remove("last_backup_at")
+                        .remove("sends_since_backup")
+                        .remove(PendingSendStore.KEY)
+                        .remove(PendingSendStore.OWNER_KEY)
+                        .remove(PendingSendStore.RETIRED_KEY)
+                        .remove(PendingSendStore.DAMAGED_KEY)
+                        .commit()
+                    notifierPrefs.edit()
+                        .remove(PaymentNotifier.KEY_SEEN)
+                        .remove(PaymentNotifier.KEY_CONFIRMED)
+                        .commit()
+                }
+            }
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun failedWalletFileDeleteKeepsLegacyBackupNotificationAndPendingKeys() {
+        val tempRoot = java.nio.file.Files.createTempDirectory("delete-keeps-legacy").toFile()
+        val targetDir = File(tempRoot, "wallets/stohn-wallet")
+        try {
+            File(tempRoot, "wallets/backup").apply {
+                mkdirs()
+                File(this, "wallet.dat").writeText("wallet")
+            }
+            targetDir.apply {
+                mkdirs()
+                File(this, "wallet.dat").writeText("wallet")
+            }
+            assertTrue("the wallet folder must be read-only", targetDir.setWritable(false))
+            val backend = WalletBackend(
+                loaded = listOf("stohn-wallet"),
+                onDisk = listOf("stohn-wallet", "backup"),
+                dataDir = tempRoot
+            )
+            withWalletBackend(backend, active = "stohn-wallet") { node ->
+                val notifierPrefs = context.getSharedPreferences(PaymentNotifier.PREFS, Context.MODE_PRIVATE)
+                prefs(node).edit()
+                    .putLong("last_backup_at", 777L)
+                    .putInt("sends_since_backup", 3)
+                    .putString(PendingSendStore.KEY, "[]")
+                    .putString(PendingSendStore.OWNER_KEY, NodeController.pendingSendKey(RuntimeBackend.Network.MAINNET, "stohn-wallet"))
+                    .putString(PendingSendStore.RETIRED_KEY, "[]")
+                    .commit()
+                notifierPrefs.edit()
+                    .putString(PaymentNotifier.KEY_SEEN, "[\"txid\"]")
+                    .putString(PaymentNotifier.KEY_CONFIRMED, "[\"txid\"]")
+                    .commit()
+                try {
+                    val outcome = runCatching { kotlinx.coroutines.runBlocking { node.deleteWallet("stohn-wallet") } }
+
+                    assertTrue("the file delete must fail", outcome.isFailure)
+                    assertEquals("the legacy backup time must stay", 777L, prefs(node).getLong("last_backup_at", 0L))
+                    assertEquals("the legacy send count must stay", 3, prefs(node).getInt("sends_since_backup", 0))
+                    assertEquals("the legacy pending keys must stay", "[]", prefs(node).getString(PendingSendStore.KEY, null))
+                    assertEquals(
+                        "the legacy pending owner must stay",
+                        NodeController.pendingSendKey(RuntimeBackend.Network.MAINNET, "stohn-wallet"),
+                        prefs(node).getString(PendingSendStore.OWNER_KEY, null)
+                    )
+                    assertEquals(
+                        "the legacy notification seen key must stay",
+                        "[\"txid\"]",
+                        notifierPrefs.getString(PaymentNotifier.KEY_SEEN, null)
+                    )
+                    assertEquals(
+                        "the legacy notification confirmed key must stay",
+                        "[\"txid\"]",
+                        notifierPrefs.getString(PaymentNotifier.KEY_CONFIRMED, null)
+                    )
+                } finally {
+                    prefs(node).edit()
+                        .remove("last_backup_at")
+                        .remove("sends_since_backup")
+                        .remove(PendingSendStore.KEY)
+                        .remove(PendingSendStore.OWNER_KEY)
+                        .remove(PendingSendStore.RETIRED_KEY)
+                        .commit()
+                    notifierPrefs.edit()
+                        .remove(PaymentNotifier.KEY_SEEN)
+                        .remove(PaymentNotifier.KEY_CONFIRMED)
+                        .commit()
+                }
+            }
+        } finally {
+            targetDir.setWritable(true)
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun deleteWalletRemovesThePathCoreReportsWhenBothLayoutsExist() {
+        val tempRoot = java.nio.file.Files.createTempDirectory("delete-core-path").toFile()
+        try {
+            val liveRoot = File(tempRoot, "stohn-wallet").apply {
+                mkdirs()
+                File(this, "wallet.dat").writeText("legacy live wallet")
+            }
+            val otherRoot = File(tempRoot, "legacy-other").apply {
+                mkdirs()
+                File(this, "wallet.dat").writeText("other legacy wallet")
+            }
+            val wallets = File(tempRoot, "wallets")
+            File(wallets, "stohn-wallet").apply {
+                mkdirs()
+                File(this, "wallet.dat").writeText("new layout copy")
+            }
+            File(wallets, "new-other").apply {
+                mkdirs()
+                File(this, "wallet.dat").writeText("other new wallet")
+            }
+            val backend = WalletBackend(
+                loaded = listOf("stohn-wallet", "legacy-other"),
+                onDisk = listOf("stohn-wallet", "legacy-other"),
+                dataDir = tempRoot
+            )
+            withWalletBackend(backend, active = "stohn-wallet") { node ->
+                val result = kotlinx.coroutines.runBlocking { node.deleteWallet("stohn-wallet") }
+
+                assertEquals("stohn-wallet", result.walletName)
+                assertFalse("Core's reported legacy wallet path must be deleted", liveRoot.exists())
+                assertTrue("the other Core wallet must stay", otherRoot.exists())
+                assertTrue(
+                    "the duplicate in the other layout must stay untouched",
+                    File(wallets, "stohn-wallet/wallet.dat").isFile
+                )
+                assertEquals("the active wallet must switch to Core's other wallet", "legacy-other", activeWalletField().get(node))
+                assertEquals("legacy-other", node.activeWallet.value)
+            }
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun deleteWalletUsesTheWalletsFolderWhenBothLayoutsExist() {
+        val node = node()
+        val dataDirField = NodeController::class.java.getDeclaredField("dataDir").apply { isAccessible = true }
+        val backendField = NodeController::class.java.getDeclaredField("backend").apply { isAccessible = true }
+        val activeField = activeWalletField()
+        val flowField = NodeController::class.java.getDeclaredField("_activeWallet").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val flow = flowField.get(node) as kotlinx.coroutines.flow.MutableStateFlow<String?>
+        val previousDataDir = dataDirField.get(node)
+        val previousBackend = backendField.get(node)
+        val previousActive = activeField.get(node)
+        val previousFlow = flow.value
+        val previousPrefsActive = prefs(node).getString("active_wallet_name_MAINNET", null)
+        val tempDataDir = java.nio.file.Files.createTempDirectory("delete-both-layouts").toFile()
+        try {
+            val liveDir = File(tempDataDir, "wallets")
+            listOf("stohn-wallet", "backup").forEach { name ->
+                File(liveDir, name).apply {
+                    mkdirs()
+                    File(this, "wallet.dat").writeText("live wallet")
+                }
+            }
+            val legacyDir = File(tempDataDir, "stohn-wallet").apply {
+                mkdirs()
+                File(this, "wallet.dat").writeText("legacy wallet")
+            }
+            prefs(node).edit().putString("active_wallet_name_MAINNET", "stohn-wallet").commit()
+            dataDirField.set(node, tempDataDir)
+            backendField.set(node, null)
+            activeField.set(node, "stohn-wallet")
+            flow.value = "stohn-wallet"
+
+            val result = kotlinx.coroutines.runBlocking { node.deleteWallet("stohn-wallet") }
+
+            assertEquals("stohn-wallet", result.walletName)
+            assertFalse("the Core wallet folder copy must be deleted", File(liveDir, "stohn-wallet").exists())
+            assertTrue("the legacy folder copy must stay untouched", File(legacyDir, "wallet.dat").isFile)
+            assertTrue("the other Core wallet must stay", File(liveDir, "backup").exists())
+            assertEquals("backup", activeWalletField().get(node))
+            assertEquals("backup", flow.value)
+            assertEquals("backup", prefs(node).getString("active_wallet_name_MAINNET", null))
+        } finally {
+            dataDirField.set(node, previousDataDir)
+            backendField.set(node, previousBackend)
+            activeField.set(node, previousActive)
+            flow.value = previousFlow
+            prefs(node).edit().apply {
+                if (previousPrefsActive == null) remove("active_wallet_name_MAINNET")
+                else putString("active_wallet_name_MAINNET", previousPrefsActive)
+            }.commit()
+            tempDataDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun stoppedNodeChecksEncryptedWalletPassphraseWithTheWalletTool() {
+        val node = node()
+        val dataDirField = NodeController::class.java.getDeclaredField("dataDir").apply { isAccessible = true }
+        val backendField = NodeController::class.java.getDeclaredField("backend").apply { isAccessible = true }
+        val activeField = activeWalletField()
+        val flowField = NodeController::class.java.getDeclaredField("_activeWallet").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val flow = flowField.get(node) as kotlinx.coroutines.flow.MutableStateFlow<String?>
+        val previousDataDir = dataDirField.get(node)
+        val previousBackend = backendField.get(node)
+        val previousActive = activeField.get(node)
+        val previousFlow = flow.value
+        val previousPrefsActive = prefs(node).getString("active_wallet_name_MAINNET", null)
+        val previousOfflineFactory = node.createOfflineWalletRuntime
+        val tempDataDir = java.nio.file.Files.createTempDirectory("delete-offline-passkey").toFile()
+        try {
+            File(tempDataDir, "stohn-wallet").apply {
+                mkdirs()
+                File(this, "wallet.dat").writeText("wallet")
+            }
+            dataDirField.set(node, tempDataDir)
+            backendField.set(node, null)
+            activeField.set(node, "stohn-wallet")
+            flow.value = "stohn-wallet"
+            prefs(node).edit().putString("active_wallet_name_MAINNET", "stohn-wallet").commit()
+            val fakeRuntime = WalletBackend(emptyList(), emptyList(), dataDir = tempDataDir).apply {
+                infoOutput = "Format: sqlite, encrypted with mkey"
+                dumpContents = org.stohncoin.wallet.wallet.CoreMasterKeyFixture.dumpFor("offline passkey")
+            }
+            node.createOfflineWalletRuntime = { fakeRuntime }
+
+            assertEquals(true, kotlinx.coroutines.runBlocking { node.walletIsEncrypted("stohn-wallet") })
+            assertTrue(
+                "the correct passkey must verify while stopped",
+                kotlinx.coroutines.runBlocking {
+                    node.verifyWalletPassphrase("stohn-wallet", "offline passkey".toCharArray())
+                }
+            )
+            assertFalse(
+                "a wrong passkey must fail while stopped",
+                kotlinx.coroutines.runBlocking {
+                    node.verifyWalletPassphrase("stohn-wallet", "wrong passkey".toCharArray())
+                }
+            )
+        } finally {
+            node.createOfflineWalletRuntime = previousOfflineFactory
+            dataDirField.set(node, previousDataDir)
+            backendField.set(node, previousBackend)
+            activeField.set(node, previousActive)
+            flow.value = previousFlow
+            prefs(node).edit().apply {
+                if (previousPrefsActive == null) remove("active_wallet_name_MAINNET")
+                else putString("active_wallet_name_MAINNET", previousPrefsActive)
+            }.commit()
+            tempDataDir.deleteRecursively()
+        }
+    }
+
+    /** SharedPreferences wrapper whose edits touching [failingKeys] fail to commit. */
+    private class FailingPrefs(
+        private val delegate: SharedPreferences,
+        private val failingKeys: Set<String>
+    ) : SharedPreferences {
+        override fun getAll(): MutableMap<String, *> = delegate.all
+        override fun getString(key: String?, defValue: String?): String? = delegate.getString(key, defValue)
+        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
+            delegate.getStringSet(key, defValues)
+        override fun getInt(key: String?, defValue: Int): Int = delegate.getInt(key, defValue)
+        override fun getLong(key: String?, defValue: Long): Long = delegate.getLong(key, defValue)
+        override fun getFloat(key: String?, defValue: Float): Float = delegate.getFloat(key, defValue)
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean = delegate.getBoolean(key, defValue)
+        override fun contains(key: String?): Boolean = delegate.contains(key)
+        override fun edit(): SharedPreferences.Editor = FailingEditor(delegate.edit())
+        override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+        override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+
+        private inner class FailingEditor(private val real: SharedPreferences.Editor) : SharedPreferences.Editor {
+            private var fail = false
+            private fun watch(key: String?) { if (key in failingKeys) fail = true }
+            override fun putString(key: String?, value: String?): SharedPreferences.Editor {
+                watch(key); real.putString(key, value); return this
+            }
+            override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor {
+                watch(key); real.putStringSet(key, values); return this
+            }
+            override fun putInt(key: String?, value: Int): SharedPreferences.Editor {
+                watch(key); real.putInt(key, value); return this
+            }
+            override fun putLong(key: String?, value: Long): SharedPreferences.Editor {
+                watch(key); real.putLong(key, value); return this
+            }
+            override fun putFloat(key: String?, value: Float): SharedPreferences.Editor {
+                watch(key); real.putFloat(key, value); return this
+            }
+            override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor {
+                watch(key); real.putBoolean(key, value); return this
+            }
+            override fun remove(key: String?): SharedPreferences.Editor {
+                watch(key); real.remove(key); return this
+            }
+            override fun clear(): SharedPreferences.Editor = this
+            override fun commit(): Boolean = if (fail) false else real.commit()
+            override fun apply() { if (!fail) real.apply() }
         }
     }
 }

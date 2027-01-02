@@ -33,6 +33,34 @@ internal data class WalletDeleteAuthRequest(
     val mode: WalletDeleteAuthMode
 )
 
+/** What the delete flow must do before it can continue. */
+internal sealed interface WalletDeleteAuthDecision {
+    data class Authenticate(val request: WalletDeleteAuthRequest) : WalletDeleteAuthDecision
+    data class Blocked(val message: String) : WalletDeleteAuthDecision
+}
+
+/** Picks the PIN, the wallet passkey, or a refusal from the wallet's protection state. */
+internal fun decideWalletDeleteAuth(
+    walletName: String,
+    hasPin: Boolean,
+    nodeRunning: Boolean,
+    walletEncrypted: Boolean?
+): WalletDeleteAuthDecision = when {
+    hasPin -> WalletDeleteAuthDecision.Authenticate(WalletDeleteAuthRequest(walletName, WalletDeleteAuthMode.PIN))
+    walletEncrypted == true -> WalletDeleteAuthDecision.Authenticate(
+        WalletDeleteAuthRequest(walletName, WalletDeleteAuthMode.PASSKEY)
+    )
+    !nodeRunning -> WalletDeleteAuthDecision.Blocked(
+        "Set an app-lock PIN before deleting a wallet whose protection cannot be checked while the node is stopped."
+    )
+    walletEncrypted == false -> WalletDeleteAuthDecision.Blocked(
+        "Set an app-lock PIN before deleting an unencrypted wallet."
+    )
+    else -> WalletDeleteAuthDecision.Blocked(
+        "Could not check the wallet protection. Set an app-lock PIN and try again."
+    )
+}
+
 /** Asks for the app-lock PIN or the wallet passkey before a permanent wallet delete. */
 @Composable
 internal fun WalletDeleteAuthDialog(

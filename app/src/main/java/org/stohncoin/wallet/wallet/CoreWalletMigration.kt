@@ -103,6 +103,28 @@ class CoreWalletMigration(private val runtime: RuntimeBackend) : WalletMigration
         }
     }
 
+    /**
+     * Checks [passphrase] against the encrypted master key of [source] while the node is stopped.
+     * The wallet is copied to a fresh workspace; the live wallet is never opened or changed.
+     */
+    suspend fun checkPassphrase(source: File, passphrase: CharArray): Boolean = withContext(Dispatchers.IO) {
+        val staged = requireReadable(source)
+        val workspace = runtime.createWalletToolWorkspace("passphrase")
+        try {
+            val sourceCopy = walletFile(workspace, runtimeNetwork)
+            stageWallet(staged, sourceCopy)
+            val dump = File(workspace, "wallet.dump")
+            val dumpResult = runtime.runWalletTool(workspace, "wallet.dat", "dump", dump, network = runtimeNetwork)
+            if (dumpResult.exitCode != 0 || !dump.isFile || dump.length() == 0L) return@withContext false
+            val masterKey = CoreWalletPassphrase.findMasterKeyValue(dump) ?: return@withContext false
+            CoreWalletPassphrase.matches(masterKey, passphrase)
+        } finally {
+            if (!workspace.deleteRecursively()) {
+                Log.w("CoreWalletMigration", "passphrase workspace cleanup failed for ${workspace.name}")
+            }
+        }
+    }
+
     override suspend fun import(source: File, destination: File): ImportResult =
         withContext(Dispatchers.IO) {
             val staged = requireReadable(source)

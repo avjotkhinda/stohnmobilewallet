@@ -177,10 +177,14 @@ interface RuntimeBackend {
          * data directory itself.
          */
         fun walletDirectory(dataDir: File, network: Network): File {
-            val base = if (network == Network.TESTNET) File(dataDir, "testnet3") else dataDir
+            val base = walletBaseDirectory(dataDir, network)
             val wallets = File(base, "wallets")
             return if (wallets.isDirectory) wallets else base
         }
+
+        /** The network data directory that can hold the legacy wallet layout. */
+        fun walletBaseDirectory(dataDir: File, network: Network): File =
+            if (network == Network.TESTNET) File(dataDir, "testnet3") else dataDir
 
         /** Where Core keeps wallet files for [network] under the app's node data directory. */
         fun walletDirectory(context: Context, network: Network): File =

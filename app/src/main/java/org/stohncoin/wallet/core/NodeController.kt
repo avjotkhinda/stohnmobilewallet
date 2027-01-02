@@ -568,7 +568,17 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
             prefs.edit().putString(walletNameKey(network), name).commit(),
             "Saving the active wallet"
         )
-        val switched = synchronized(scopeLock) {
+        if (applyActiveWalletName(name, network)) {
+            // The active wallet is already saved and switched. A reminder read failure must not
+            // look like a failed switch.
+            runCatching { refreshBackupReminder() }
+                .onFailure { Log.w("NodeController", "Could not refresh backup reminder after switching to '$name'", it) }
+        }
+    }
+
+    /** Updates the in-memory active wallet after its saved name was committed. */
+    private fun applyActiveWalletName(name: String, network: Network): Boolean =
+        synchronized(scopeLock) {
             if (activeNetwork != network) {
                 false
             } else {
@@ -577,8 +587,6 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 true
             }
         }
-        if (switched) refreshBackupReminder()
-    }
 
     private suspend fun poll(b: RuntimeBackend) {
         var failures = 0
@@ -1603,33 +1611,69 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         }
     }
 
-    /** True when Core reports the loaded wallet [name] as encrypted, or null when it cannot answer. */
-    suspend fun walletIsEncrypted(name: String): Boolean? = withContext(Dispatchers.IO) {
-        requireNotRootBlocked()
-        val b = backend ?: return@withContext null
-        val walletName = runCatching { validateWalletName(name) }.getOrNull() ?: return@withContext null
-        runCatching { WalletRpc(b, walletName).walletInfo().encrypted }.getOrNull()
+    /** Builds a backend only for the offline wallet tool; it is never started or given an RPC port. */
+    internal var createOfflineWalletRuntime: (RuntimeBackend.Network) -> RuntimeBackend =
+        { network -> RuntimeBackendFactory.create(appContext, network = network) }
+
+    /** The wallet database file for [walletName] in the layout Core actually uses. */
+    private suspend fun walletDatFile(b: RuntimeBackend?, network: Network, walletName: String): File? {
+        val coreOnDisk = if (b != null) runCatching { walletNamesOnDisk(b) }.getOrNull() else null
+        val entry = walletEntryPath(b?.dataDir ?: dataDir, network, walletName, coreOnDisk)
+        return when {
+            entry.isDirectory -> File(entry, "wallet.dat").takeIf { it.isFile }
+            entry.isFile -> entry
+            else -> null
+        }
     }
 
-    /** Checks the passkey of the loaded wallet [name] by a short unlock, then locks it again. */
+    /**
+     * True when the wallet [name] is encrypted, or null when it cannot be checked. A loaded
+     * wallet uses Core's RPC answer; otherwise the wallet tool reads a copy of the file.
+     */
+    suspend fun walletIsEncrypted(name: String): Boolean? = withContext(Dispatchers.IO) {
+        requireNotRootBlocked()
+        val walletName = runCatching { validateWalletName(name) }.getOrNull() ?: return@withContext null
+        val b = backend
+        if (b != null) {
+            val fromRpc = runCatching { WalletRpc(b, walletName).walletInfo().encrypted }.getOrNull()
+            if (fromRpc != null) return@withContext fromRpc
+        }
+        val network = activeScope().network
+        val runtime = b ?: createOfflineWalletRuntime(network)
+        val source = walletDatFile(b, network, walletName) ?: return@withContext null
+        runCatching { CoreWalletMigration(runtime).inspect(source).encrypted }.getOrNull()
+    }
+
+    /**
+     * Checks the passkey of [name]. A loaded wallet uses a short Core unlock; otherwise the
+     * wallet tool checks the encrypted master key without changing the live wallet.
+     */
     suspend fun verifyWalletPassphrase(name: String, passphrase: CharArray): Boolean = walletMutex.withLock {
         try {
             requireNotRootBlocked()
-            val b = backend ?: return@withLock false
             val walletName = validateWalletName(name)
-            val rpc = WalletRpc(b, walletName)
-            val info = rpc.walletInfo()
-            if (!info.encrypted) return@withLock true
-            try {
-                guardStorage("Verifying the wallet passkey") { rpc.unlock(passphrase, seconds = 1) }
-                runCatching { rpc.lock() }
-                true
-            } catch (c: CancellationException) {
-                throw c
-            } catch (t: Throwable) {
-                if (t.reportsStorageFailure()) throw reportStorageFailure(t, "Verifying the wallet passkey")
-                false
+            val b = backend
+            if (b != null) {
+                val rpc = WalletRpc(b, walletName)
+                val info = runCatching { rpc.walletInfo() }.getOrNull()
+                if (info != null) {
+                    if (!info.encrypted) return@withLock true
+                    return@withLock try {
+                        guardStorage("Verifying the wallet passkey") { rpc.unlock(passphrase, seconds = 1) }
+                        runCatching { rpc.lock() }
+                        true
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (t: Throwable) {
+                        if (t.reportsStorageFailure()) throw reportStorageFailure(t, "Verifying the wallet passkey")
+                        false
+                    }
+                }
             }
+            val network = activeScope().network
+            val runtime = b ?: createOfflineWalletRuntime(network)
+            val source = walletDatFile(b, network, walletName) ?: return@withLock false
+            CoreWalletMigration(runtime).checkPassphrase(source, passphrase)
         } finally {
             passphrase.fill('\u0000')
         }
@@ -1667,7 +1711,9 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 // Pick and open the next wallet before touching the active wallet. A failure here
                 // leaves the current active wallet unchanged.
                 val wasActive = walletName == activeScope().walletName
-                val next = if (wasActive) {
+                var next: String? = null
+                var nextOpened = false
+                if (wasActive) {
                     val candidates = (loaded + onDisk)
                         .filter { it != walletName && it.isNotBlank() }
                         .distinct()
@@ -1681,26 +1727,32 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                                 readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
                             )
                         }
+                        nextOpened = true
                     }
-                    candidate
-                } else null
-                val wasLoaded = b != null && walletName in loaded
-                if (wasLoaded) {
-                    guardStorage("Unloading wallet '$walletName'") {
-                        b.rpcCall(
-                            "unloadwallet",
-                            org.json.JSONArray().put(walletName),
-                            readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
-                        )
-                    }
+                    next = candidate
                 }
+                val wasLoaded = b != null && walletName in loaded
+                var targetUnloaded = false
                 try {
+                    if (wasLoaded) {
+                        guardStorage("Unloading wallet '$walletName'") {
+                            b!!.rpcCall(
+                                "unloadwallet",
+                                org.json.JSONArray().put(walletName),
+                                readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
+                            )
+                        }
+                        targetUnloaded = true
+                    }
                     guardStorage("Deleting wallet '$walletName'") {
-                        val walletDir = RuntimeBackend.walletDirectory(
-                            b?.dataDir ?: RuntimeBackend.dataDirectory(appContext),
-                            network
+                        // Use the path Core reports as live when both layouts have wallets;
+                        // never delete the first layout copy that happens to exist.
+                        val target = walletEntryPath(
+                            b?.dataDir ?: dataDir,
+                            network,
+                            walletName,
+                            coreOnDisk = if (b != null) onDisk else null
                         )
-                        val target = File(walletDir, walletName)
                         check(target.exists()) { "The wallet file for '$walletName' was not found on this device" }
                         val deleted = if (target.isDirectory) target.deleteRecursively() else target.delete()
                         check(deleted && !target.exists()) {
@@ -1708,8 +1760,9 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                         }
                     }
                 } catch (t: Throwable) {
-                    // The file is still there: open the wallet again so the node matches the app.
-                    if (wasLoaded && b != null) {
+                    // The delete failed: restore the loaded wallets and keep the active wallet as it
+                    // was, so no partial switch remains.
+                    if (targetUnloaded && b != null) {
                         runCatching {
                             b.rpcCall(
                                 "loadwallet",
@@ -1718,26 +1771,61 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                             )
                         }.onFailure { Log.w("NodeController", "Could not reopen wallet '$walletName' after a failed delete", it) }
                     }
+                    if (nextOpened && next != null && b != null) {
+                        runCatching {
+                            b.rpcCall(
+                                "unloadwallet",
+                                org.json.JSONArray().put(next),
+                                readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
+                            )
+                        }.onFailure { Log.w("NodeController", "Could not unload wallet '$next' after a failed delete", it) }
+                    }
                     throw t
                 }
                 // The wallet file is gone. From here on the delete is a success, and cleanup
                 // problems are warnings only.
                 var appDataCleared = true
                 try {
-                    appDataCleared = forgetWalletData(network, walletName, legacyOwner)
+                    appDataCleared = forgetWalletData(network, walletName)
                 } catch (t: Throwable) {
                     Log.w("NodeController", "Wallet '$walletName' was deleted, but app data cleanup failed", t)
                     appDataCleared = false
                 }
                 var activeWalletSwitched = true
+                var legacyCleared = true
                 if (wasActive && next != null) {
                     try {
-                        setActiveWalletName(next, network)
+                        // Store the next active wallet and remove the old shared keys in one commit,
+                        // so the next wallet can never become legacy owner while old keys remain.
+                        val editor = prefs.edit().putString(walletNameKey(network), next)
+                        removeLegacyKeys(editor, network, walletName, legacyOwner)
+                        val notificationsCleared = try {
+                            clearLegacyNotifications(network, walletName, legacyOwner)
+                        } catch (t: Throwable) {
+                            Log.w("NodeController", "Wallet '$walletName' was deleted, but legacy notification cleanup failed", t)
+                            false
+                        }
+                        legacyCleared = notificationsCleared
+                        requirePrefsCommit(editor.commit(), "Saving the active wallet")
+                        activeWalletSwitched = applyActiveWalletName(next, network)
+                        if (activeWalletSwitched) {
+                            runCatching { refreshBackupReminder() }
+                                .onFailure { Log.w("NodeController", "Could not refresh backup reminder after deleting '$walletName'", it) }
+                        }
                     } catch (t: Throwable) {
                         Log.w("NodeController", "Wallet '$walletName' was deleted, but the active wallet switch failed", t)
                         activeWalletSwitched = false
+                        legacyCleared = false
+                    }
+                } else {
+                    try {
+                        legacyCleared = clearLegacyWalletData(network, walletName, legacyOwner)
+                    } catch (t: Throwable) {
+                        Log.w("NodeController", "Wallet '$walletName' was deleted, but legacy data cleanup failed", t)
+                        legacyCleared = false
                     }
                 }
+                appDataCleared = appDataCleared && legacyCleared
                 WalletDeleteResult(walletName, appDataCleared, activeWalletSwitched)
             }
         }
@@ -1769,17 +1857,17 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         return stillPending
     }
 
-    /**
-     * Clears the old shared keys that belong to [walletName] when it is [legacyOwner]. Called
-     * before an active-wallet switch so the next wallet cannot claim the deleted wallet's state.
-     */
-    private fun clearLegacyWalletData(network: Network, walletName: String, legacyOwner: String): Boolean {
-        val scope = "$network:$walletName"
-        if (legacyOwner != scope) return true
+    /** Adds removal of the old shared keys to [editor] when [legacyOwner] owns them. */
+    private fun removeLegacyKeys(
+        editor: SharedPreferences.Editor,
+        network: Network,
+        walletName: String,
+        legacyOwner: String
+    ) {
+        if (legacyOwner != "$network:$walletName") return
         val pendingKey = pendingSendKey(network, walletName)
         val pendingOwner = prefs.getString(PendingSendStore.OWNER_KEY, null)
-        val editor = prefs.edit()
-            .remove(KEY_LAST_BACKUP_AT)
+        editor.remove(KEY_LAST_BACKUP_AT)
             .remove(KEY_SENDS_SINCE_BACKUP)
             .remove(LEGACY_KEY_CREATED_HEIGHT + walletName)
         if (pendingOwner == pendingKey || pendingOwner == null) {
@@ -1788,21 +1876,32 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 .remove(PendingSendStore.DAMAGED_KEY)
                 .remove(PendingSendStore.OWNER_KEY)
         }
-        if (!editor.commit()) return false
+    }
+
+    /** Clears the old shared notification keys when [legacyOwner] owns them. */
+    private fun clearLegacyNotifications(network: Network, walletName: String, legacyOwner: String): Boolean {
+        if (legacyOwner != "$network:$walletName") return true
         return appContext.getSharedPreferences(PaymentNotifier.PREFS, Context.MODE_PRIVATE).edit()
             .remove(PaymentNotifier.KEY_SEEN)
             .remove(PaymentNotifier.KEY_CONFIRMED)
             .commit()
     }
 
+    /** Clears all old shared keys owned by [legacyOwner], for a delete that does not switch wallets. */
+    private fun clearLegacyWalletData(network: Network, walletName: String, legacyOwner: String): Boolean {
+        val editor = prefs.edit()
+        removeLegacyKeys(editor, network, walletName, legacyOwner)
+        if (!editor.commit()) return false
+        return clearLegacyNotifications(network, walletName, legacyOwner)
+    }
+
     /** Removes the app-side records and files of a deleted wallet; false when any cleanup failed. */
-    private fun forgetWalletData(network: Network, walletName: String, legacyOwner: String): Boolean {
+    private fun forgetWalletData(network: Network, walletName: String): Boolean {
         val scope = "$network:$walletName"
         val pendingKey = pendingSendKey(network, walletName)
         val editor = prefs.edit()
             .remove(ReceiveAddressBook.key(network.name, walletName))
             .remove(creationHeightKey(network, walletName))
-            .remove(LEGACY_KEY_CREATED_HEIGHT + walletName)
             .remove(backupLastKey(scope))
             .remove(backupSendsKey(scope))
             .remove(pendingKey)
@@ -1837,8 +1936,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 true
             }
         }.getOrDefault(false)
-        val legacyCleared = clearLegacyWalletData(network, walletName, legacyOwner)
-        val cleared = recordsCleared && notificationsCleared && labelsCleared && legacyCleared
+        val cleared = recordsCleared && notificationsCleared && labelsCleared
         if (!cleared) {
             logDiagnostic(
                 "deleteWallet",
@@ -1876,9 +1974,8 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         }
     }
 
-    /** Wallet names found on disk for [network], used while the node is stopped. */
-    private fun walletNamesOnDisk(network: Network): Set<String> {
-        val walletDir = RuntimeBackend.walletDirectory(dataDir, network)
+    /** Wallet names found in one on-disk wallet directory. */
+    private fun walletNamesInDirectory(walletDir: File): Set<String> {
         val entries = runCatching { walletDir.listFiles() }.getOrNull() ?: return emptySet()
         val names = mutableSetOf<String>()
         for (entry in entries) {
@@ -1896,6 +1993,32 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
             }
         }
         return names
+    }
+
+    /** Wallet names found on disk for [network], used while the node is stopped. */
+    private fun walletNamesOnDisk(network: Network): Set<String> =
+        walletNamesInDirectory(RuntimeBackend.walletDirectory(dataDir, network))
+
+    /**
+     * Resolves the wallet path Core actually uses. Core's own wallet list tells which layout is
+     * live when both the legacy root layout and the `wallets` layout have wallet files; Core's
+     * wallet directory rule is the fallback when both layouts hold the same names.
+     */
+    private fun walletEntryPath(
+        nodeDataDir: File,
+        network: Network,
+        walletName: String,
+        coreOnDisk: Set<String>?
+    ): File {
+        val base = RuntimeBackend.walletBaseDirectory(nodeDataDir, network)
+        val wallets = File(base, "wallets")
+        if (!wallets.isDirectory) return File(base, walletName)
+        if (coreOnDisk != null) {
+            val baseMatches = walletNamesInDirectory(base) == coreOnDisk
+            val walletsMatches = walletNamesInDirectory(wallets) == coreOnDisk
+            if (baseMatches && !walletsMatches) return File(base, walletName)
+        }
+        return File(wallets, walletName)
     }
 
     suspend fun createWalletBackup(destination: File, password: CharArray): WalletBackupManager.BackupResult =
