@@ -87,6 +87,7 @@ internal object CoreWalletPassphrase {
         val iterations = reader.uint32Le() ?: return null
         if (iterations !in 1..MAX_ITERATIONS) return null
         val otherLen = reader.compactSize() ?: return null
+        if (otherLen != 0) return null
         if (reader.bytes(otherLen) == null) return null
         if (reader.pos != value.size) return null
         return MasterKey(crypted, salt, method, iterations)
