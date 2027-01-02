@@ -2885,6 +2885,75 @@ class NodeControllerNetworkTest {
         }
     }
 
+    @Test
+    fun deletingAnEncryptedWalletWorksWhileTheNodeIsRunningAndTheWalletIsNotLoaded() {
+        val tempRoot = java.nio.file.Files.createTempDirectory("delete-encrypted-running").toFile()
+        val walletDir = File(tempRoot, "wallets")
+        try {
+            listOf("stohn-wallet", "encrypted").forEach { name ->
+                File(walletDir, name).apply {
+                    mkdirs()
+                    File(this, "wallet.dat").writeText("wallet")
+                }
+            }
+            val backend = WalletBackend(
+                loaded = listOf("stohn-wallet"),
+                onDisk = listOf("stohn-wallet", "encrypted"),
+                dataDir = tempRoot
+            )
+            withWalletBackend(backend, active = "stohn-wallet") { node ->
+                val result = kotlinx.coroutines.runBlocking { node.deleteWallet("encrypted") }
+
+                assertTrue("the delete must succeed", result.deleted)
+                assertTrue("app data cleanup must succeed", result.appDataCleared)
+                assertTrue("the active wallet must stay unchanged", result.activeWalletSwitched)
+                assertFalse("the wallet file must be gone", File(walletDir, "encrypted").exists())
+                assertEquals("stohn-wallet", activeWalletField().get(node))
+                assertEquals("stohn-wallet", node.activeWallet.value)
+                assertEquals("a non-loaded wallet must not be unloaded", emptyList<String>(), backend.unloadCalls)
+            }
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun deletingUsesCoresWalletDirectoryWhenBothLayoutsShareAName() {
+        val tempRoot = java.nio.file.Files.createTempDirectory("delete-both-layouts").toFile()
+        try {
+            listOf("backup").forEach { name ->
+                File(tempRoot, "wallets/$name").apply {
+                    mkdirs()
+                    File(this, "wallet.dat").writeText("wallet")
+                }
+            }
+            // Core's wallet directory is `wallets`; the same name also exists in the legacy root.
+            File(tempRoot, "wallets/shared").apply {
+                mkdirs()
+                File(this, "wallet.dat").writeText("core wallet")
+            }
+            File(tempRoot, "shared").apply {
+                mkdirs()
+                File(this, "wallet.dat").writeText("legacy wallet")
+            }
+            val backend = WalletBackend(
+                loaded = listOf("backup"),
+                onDisk = listOf("backup", "shared"),
+                dataDir = tempRoot
+            )
+            withWalletBackend(backend, active = "backup") { node ->
+                val result = kotlinx.coroutines.runBlocking { node.deleteWallet("shared") }
+
+                assertTrue("Core's wallet must be deleted", result.deleted)
+                assertFalse("Core's wallet file must be gone", File(tempRoot, "wallets/shared").exists())
+                assertTrue("the legacy root copy must stay", File(tempRoot, "shared/wallet.dat").exists())
+                assertEquals("backup", activeWalletField().get(node))
+            }
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
     /** SharedPreferences wrapper whose edits touching [failingKeys] fail to commit. */
     private class FailingPrefs(
         private val delegate: SharedPreferences,

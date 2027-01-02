@@ -1623,8 +1623,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
 
     /** The wallet database file for [walletName] in the layout Core actually uses. */
     private suspend fun walletDatFile(b: RuntimeBackend?, network: Network, walletName: String): File? {
-        val coreOnDisk = if (b != null) runCatching { walletNamesOnDisk(b) }.getOrNull() else null
-        val entry = walletEntryPath(b?.dataDir ?: dataDir, network, walletName, coreOnDisk)
+        val entry = walletEntryPath(b?.dataDir ?: dataDir, network, walletName)
         return when {
             entry.isDirectory -> File(entry, "wallet.dat").takeIf { it.isFile }
             entry.isFile -> entry
@@ -1756,8 +1755,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                         val target = walletEntryPath(
                             b?.dataDir ?: dataDir,
                             network,
-                            walletName,
-                            coreOnDisk = if (b != null) onDisk else null
+                            walletName
                         )
                         check(target.exists()) { "The wallet file for '$walletName' was not found on this device" }
                         val deleted = if (target.isDirectory) target.deleteRecursively() else target.delete()
@@ -2027,20 +2025,15 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         walletNamesInDirectory(RuntimeBackend.walletDirectory(dataDir, network))
 
     /**
-     * Resolves the wallet path Core actually uses. Core's `listwalletdir` reports wallet names
-     * relative to Core's own wallet directory, so use that reported name there instead of
-     * guessing between the legacy root layout and the `wallets` layout.
+     * Resolves the wallet path Core actually uses. Core reports wallet names relative to its own
+     * wallet directory, and [RuntimeBackend.walletDirectory] applies Core's wallet-directory rule,
+     * so never infer the layout by matching directory contents.
      */
     private fun walletEntryPath(
         nodeDataDir: File,
         network: Network,
-        walletName: String,
-        coreOnDisk: Set<String>?
-    ): File {
-        val walletDir = RuntimeBackend.walletDirectory(nodeDataDir, network)
-        val reportedName = coreOnDisk?.firstOrNull { it == walletName } ?: walletName
-        return File(walletDir, reportedName)
-    }
+        walletName: String
+    ): File = File(RuntimeBackend.walletDirectory(nodeDataDir, network), walletName)
 
     suspend fun createWalletBackup(destination: File, password: CharArray): WalletBackupManager.BackupResult =
         walletMutex.withLock {
