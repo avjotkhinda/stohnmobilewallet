@@ -574,6 +574,9 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
             prefs.edit().putString(walletNameKey(network), name).commit(),
             "Saving the active wallet"
         )
+        // A successful active-wallet switch supersedes any legacy-owner override left by a
+        // previous failed cleanup, so it cannot keep pointing at a stale wallet.
+        runCatching { prefs.edit().remove(KEY_LEGACY_OWNER).commit() }
         if (applyActiveWalletName(name, network)) {
             // The active wallet is already saved and switched. A reminder read failure must not
             // look like a failed switch.
@@ -1919,7 +1922,14 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         val editor = prefs.edit()
         removeLegacyKeys(editor, network, walletName, legacyOwner)
         if (!editor.commit()) return false
-        return clearLegacyNotifications(network, walletName, legacyOwner)
+        val notificationsCleared = clearLegacyNotifications(network, walletName, legacyOwner)
+        // Once this cleanup succeeds, an override that pointed at the deleted wallet is stale.
+        if (notificationsCleared && legacyOwner == "$network:$walletName" &&
+            prefs.getString(KEY_LEGACY_OWNER, null)?.trim() == legacyOwner
+        ) {
+            runCatching { prefs.edit().remove(KEY_LEGACY_OWNER).commit() }
+        }
+        return notificationsCleared
     }
 
     /** Removes the app-side records and files of a deleted wallet; false when any cleanup failed. */
