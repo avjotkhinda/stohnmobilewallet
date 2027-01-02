@@ -1,7 +1,9 @@
 package org.stohncoin.wallet.security
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.os.Build
+import org.stohncoin.wallet.BuildConfig
 import java.io.File
 
 /**
@@ -13,7 +15,8 @@ data class RootEvidence(
     val suPaths: List<String> = emptyList(),
     val magiskPaths: List<String> = emptyList(),
     val rootPackages: List<String> = emptyList(),
-    val buildTags: String? = null
+    val buildTags: String? = null,
+    val debuggable: Boolean = false
 )
 
 /**
@@ -71,6 +74,7 @@ object RootCheck {
         evidence.rootPackages.forEach { add("root manager package installed: $it") }
         evidence.buildTags?.takeIf { it.contains("test-keys") }
             ?.let { add("build signed with test keys (Build.TAGS=$it)") }
+        if (evidence.debuggable) add("app is debuggable (possible tampering)")
     }
 
     /** True when the evidence shows a rooted device or a test-key build. */
@@ -81,7 +85,7 @@ object RootCheck {
     private val pollPackageCache = RootPackageCache()
 
     /** Collects the root evidence this device exposes. */
-    fun evidence(context: Context): RootEvidence = evidenceWith(installedRootPackages(context))
+    fun evidence(context: Context): RootEvidence = evidenceWith(installedRootPackages(context), context)
 
     /**
      * Evidence for the node's 3-second sync poll.
@@ -91,7 +95,7 @@ object RootCheck {
      * caught on the next poll; a root manager package is caught within the TTL.
      */
     fun evidenceForPoll(context: Context): RootEvidence =
-        evidenceWith(pollPackageCache.rootPackages(System.nanoTime()) { installedRootPackages(context) })
+        evidenceWith(pollPackageCache.rootPackages(System.nanoTime()) { installedRootPackages(context) }, context)
 
     /** Returns the reasons this device is blocked. Empty when the device is allowed. */
     fun rootReasons(context: Context): List<String> = rootReasons(evidence(context))
@@ -102,11 +106,13 @@ object RootCheck {
     /** [isRooted] with the expensive package scan throttled for the sync poll. */
     fun isRootedForPoll(context: Context): Boolean = rootReasons(evidenceForPoll(context)).isNotEmpty()
 
-    private fun evidenceWith(rootPackages: List<String>): RootEvidence = RootEvidence(
+    private fun evidenceWith(rootPackages: List<String>, context: Context? = null): RootEvidence = RootEvidence(
         suPaths = SU_PATHS.filter { File(it).exists() },
         magiskPaths = MAGISK_PATHS.filter { File(it).exists() },
         rootPackages = rootPackages,
-        buildTags = Build.TAGS
+        buildTags = Build.TAGS,
+        debuggable = context != null && !BuildConfig.DEBUG &&
+            (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
     )
 
     private fun installedRootPackages(context: Context): List<String> {
