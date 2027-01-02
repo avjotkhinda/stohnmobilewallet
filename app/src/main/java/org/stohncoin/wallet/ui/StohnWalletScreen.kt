@@ -789,7 +789,7 @@ fun StohnWalletScreen(
 
     MaterialTheme(colorScheme = Appearance.scheme()) {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF06101C), DarkBg, Color(0xFF02070D))))) {
-            AnimatedBackdrop(true)
+            AnimatedBackdrop(true, Appearance.animationEnabled.value)
             Scaffold(
                 containerColor = Color.Transparent,
                 topBar = {

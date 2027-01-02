@@ -224,12 +224,20 @@ internal fun pinCheckError(verdict: AppAuthManager.PinVerdict): String? = when (
 
 
 @Composable
-fun AnimatedBackdrop(dark: Boolean) {
-    val animate = Appearance.animationEnabled.value
+fun AnimatedBackdrop(dark: Boolean, animate: Boolean = Appearance.animationEnabled.value) {
     val strength = if (dark) 1f else 0.45f
-    // A slow breathing motion. When animation is disabled the value stays at 0 and the backdrop
-    // is fully static, which saves battery on slower devices.
+    // A visible breathing motion: the whole backdrop scales in and out. When animation is disabled
+    // the pulse stays at 1 so the backdrop is fully static and saves battery on slower devices.
     val infinite = rememberInfiniteTransition(label = "backdrop")
+    val pulse by infinite.animateFloat(
+        initialValue = if (animate) 0.92f else 1f,
+        targetValue = if (animate) 1.08f else 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(if (animate) 2200 else 1000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulse"
+    )
     val t by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -240,7 +248,7 @@ fun AnimatedBackdrop(dark: Boolean) {
         label = "breath"
     )
     val breath = if (animate) t else 0f
-    Canvas(Modifier.fillMaxSize()) {
+    Canvas(Modifier.fillMaxSize().scale(pulse)) {
         val w = size.width
         val h = size.height
         val span = maxOf(w, h)
