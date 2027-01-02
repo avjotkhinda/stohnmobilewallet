@@ -1848,6 +1848,16 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                         }
                         requirePrefsCommit(editor.commit(), "Saving the active wallet")
                         activeWalletSwitched = applyActiveWalletName(next, network)
+                        if (!activeWalletSwitched) {
+                            // Reconcile the in-memory active wallet with the saved value so a failed
+                            // switch does not leave prefs and state out of sync.
+                            synchronized(scopeLock) {
+                                activeWalletName = next
+                                _activeWallet.value = next
+                            }
+                            runCatching { refreshBackupReminder() }
+                                .onFailure { Log.w("NodeController", "Could not refresh backup reminder after deleting '$walletName'", it) }
+                        }
                         if (activeWalletSwitched) {
                             runCatching { refreshBackupReminder() }
                                 .onFailure { Log.w("NodeController", "Could not refresh backup reminder after deleting '$walletName'", it) }
