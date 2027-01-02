@@ -115,12 +115,14 @@ class CoreWalletMigration(private val runtime: RuntimeBackend) : WalletMigration
             Log.w("CoreWalletMigration", "passphrase check failed", t)
             return@withContext false
         }
-        val workspace = runtime.createWalletToolWorkspace("passphrase")
+        var workspace: File? = null
         try {
-            val sourceCopy = walletFile(workspace, runtimeNetwork)
+            val ws = runtime.createWalletToolWorkspace("passphrase")
+            workspace = ws
+            val sourceCopy = walletFile(ws, runtimeNetwork)
             stageWallet(staged, sourceCopy)
-            val dump = File(workspace, "wallet.dump")
-            val dumpResult = runtime.runWalletTool(workspace, "wallet.dat", "dump", dump, network = runtimeNetwork)
+            val dump = File(ws, "wallet.dump")
+            val dumpResult = runtime.runWalletTool(ws, "wallet.dat", "dump", dump, network = runtimeNetwork)
             if (dumpResult.exitCode != 0 || !dump.isFile || dump.length() == 0L) return@withContext false
             val masterKey = CoreWalletPassphrase.findMasterKeyValue(dump) ?: return@withContext false
             CoreWalletPassphrase.matches(masterKey, passphrase)
@@ -130,8 +132,10 @@ class CoreWalletMigration(private val runtime: RuntimeBackend) : WalletMigration
             Log.w("CoreWalletMigration", "passphrase check failed", t)
             false
         } finally {
-            if (!workspace.deleteRecursively()) {
-                Log.w("CoreWalletMigration", "passphrase workspace cleanup failed for ${workspace.name}")
+            workspace?.let { ws ->
+                if (!ws.deleteRecursively()) {
+                    Log.w("CoreWalletMigration", "passphrase workspace cleanup failed for ${ws.name}")
+                }
             }
         }
     }

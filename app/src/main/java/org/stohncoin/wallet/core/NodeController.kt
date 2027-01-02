@@ -1866,6 +1866,13 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                     }
                 }
                 appDataCleared = appDataCleared && legacyCleared
+                // If the deleted wallet was the legacy owner and its cleanup succeeded, the override
+                // is stale; remove it so no deleted wallet stays the legacy owner.
+                if (legacyCleared && legacyOwner == "$network:$walletName" &&
+                    prefs.getString(KEY_LEGACY_OWNER, null)?.trim() == legacyOwner
+                ) {
+                    runCatching { prefs.edit().remove(KEY_LEGACY_OWNER).commit() }
+                }
                 WalletDeleteResult(walletName, appDataCleared, activeWalletSwitched)
             }
         }
