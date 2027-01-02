@@ -801,7 +801,7 @@ fun StohnWalletScreen(
             ) { padding ->
                 Box(Modifier.padding(padding)) {
                     if (route == "appearance") {
-                        AppearancePage(onBack = { route = "settings" })
+                        AppearancePage()
                     } else {
                         when (route) {
                         "home" -> WalletHome(

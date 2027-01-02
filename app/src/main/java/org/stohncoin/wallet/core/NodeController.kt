@@ -2310,15 +2310,24 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
             (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
                 .isIgnoringBatteryOptimizations(context.packageName)
 
-        /** Opens the system dialog asking the user to exempt the app from battery optimizations. */
+        /** Opens Android's battery optimization settings so the user can allow unrestricted sync. */
         fun requestBatteryOptimizationExemption(context: Context) {
             runCatching {
                 if (isIgnoringBatteryOptimizations(context)) return
-                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                    data = Uri.parse("package:${context.packageName}")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                // The direct request dialog needs a Play-restricted permission, so open the
+                // system battery optimization list instead. Fall back to this app's page when
+                // the device has no such list.
+                runCatching {
+                    val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
+                }.onFailure {
+                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.parse("package:${context.packageName}")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
                 }
-                context.startActivity(intent)
             }
         }
 

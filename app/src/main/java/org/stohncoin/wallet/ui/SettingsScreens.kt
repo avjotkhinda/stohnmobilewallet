@@ -418,9 +418,7 @@ fun SettingsPage(
 
 
 @Composable
-fun AppearancePage(
-    onBack: () -> Unit = {}
-) {
+fun AppearancePage() {
     val context = LocalContext.current
     var themeIndex by remember { mutableStateOf(Appearance.themeIndex.value) }
     var animationEnabled by remember { mutableStateOf(Appearance.animationEnabled.value) }
