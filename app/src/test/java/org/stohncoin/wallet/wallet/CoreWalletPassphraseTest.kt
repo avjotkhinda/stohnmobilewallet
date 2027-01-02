@@ -79,15 +79,15 @@ class CoreWalletPassphraseTest {
     }
 
     @Test
-    fun longerCompactSizeLengthsAreAccepted() {
+    fun nonCanonicalCompactSizeLengthsAreRefused() {
         val value = CoreMasterKeyFixture.masterKeyValue("passphrase")
         val crypted = value.copyOfRange(1, 49)
         val rest = value.copyOfRange(49, value.size)
         val withTwoBytes = byteArrayOf(0xfd.toByte(), 48, 0) + crypted + rest
         val withFourBytes = byteArrayOf(0xfe.toByte(), 48, 0, 0, 0) + crypted + rest
 
-        assertTrue(CoreWalletPassphrase.matches(withTwoBytes, "passphrase".toCharArray()))
-        assertTrue(CoreWalletPassphrase.matches(withFourBytes, "passphrase".toCharArray()))
+        assertFalse(CoreWalletPassphrase.matches(withTwoBytes, "passphrase".toCharArray()))
+        assertFalse(CoreWalletPassphrase.matches(withFourBytes, "passphrase".toCharArray()))
     }
 
     @Test

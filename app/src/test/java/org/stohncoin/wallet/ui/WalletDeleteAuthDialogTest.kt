@@ -151,4 +151,24 @@ class WalletDeleteAuthDialogTest {
         assertTrue("cancel must close the dialog", dismissed)
         assertFalse("cancel must not delete the wallet", authorized)
     }
+
+    @Test
+    fun cancelPasskeyKeepsTheWallet() {
+        var authorized = false
+        var dismissed = false
+        compose.setContent {
+            WalletDeleteAuthDialog(
+                request = WalletDeleteAuthRequest("savings", WalletDeleteAuthMode.PASSKEY),
+                verifyPin = { AppAuthManager.PinVerdict.Success },
+                verifyPasskey = { false },
+                onDismiss = { dismissed = true },
+                onAuthorized = { authorized = true }
+            )
+        }
+
+        compose.onNodeWithText("Cancel").performClick()
+
+        assertTrue("cancel must close the passkey prompt", dismissed)
+        assertFalse("cancel must not delete the wallet", authorized)
+    }
 }

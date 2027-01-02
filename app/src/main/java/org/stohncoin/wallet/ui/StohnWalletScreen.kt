@@ -907,19 +907,25 @@ fun StohnWalletScreen(
                                     busy = true
                                     runCatching { node.deleteWallet(name) }
                                         .onSuccess { result ->
-                                            val warnings = buildList {
-                                                if (!result.appDataCleared) add("its app data could not be cleared")
-                                                if (!result.activeWalletSwitched) add("the active wallet could not be changed")
-                                            }
-                                            if (warnings.isEmpty()) {
-                                                Toast.makeText(context, "Deleted wallet $name", Toast.LENGTH_SHORT).show()
-                                            } else {
+                                            if (!result.deleted) {
                                                 Toast.makeText(
                                                     context,
-                                                    "Wallet $name was deleted, but ${warnings.joinToString(" and ")}",
+                                                    "Could not delete wallet $name: ${result.warning ?: "unknown error"}",
                                                     Toast.LENGTH_LONG
                                                 ).show()
+                                                return@launch
                                             }
+                                            val message = deleteWalletToastMessage(
+                                                name,
+                                                result.appDataCleared,
+                                                result.activeWalletSwitched
+                                            )
+                                            val duration = if (result.appDataCleared && result.activeWalletSwitched) {
+                                                Toast.LENGTH_SHORT
+                                            } else {
+                                                Toast.LENGTH_LONG
+                                            }
+                                            Toast.makeText(context, message, duration).show()
                                         }
                                         .onFailure { Toast.makeText(context, "Could not delete wallet: ${it.message}", Toast.LENGTH_LONG).show() }
                                     reloadWallets()
@@ -1580,6 +1586,41 @@ internal suspend fun openBackupForWallet(
  * The toast shown after a restore. Kept as a pure function so the three cases are
  * testable without driving the Compose UI.
  */
+internal fun deleteWalletToastMessage(
+    walletName: String,
+    appDataCleared: Boolean,
+    activeWalletSwitched: Boolean
+): String {
+    val warnings = buildList {
+        if (!appDataCleared) add("its app data could not be cleared")
+        if (!activeWalletSwitched) add("the active wallet could not be changed")
+    }
+    return if (warnings.isEmpty()) {
+        "Deleted wallet $walletName"
+    } else {
+        "Wallet $walletName was deleted, but ${warnings.joinToString(" and ")}"
+    }
+}
+
+// Aliases kept so the delete-success toast stays testable under the names used elsewhere.
+internal fun deleteWalletSuccessToastMessage(
+    walletName: String,
+    appDataCleared: Boolean,
+    activeWalletSwitched: Boolean
+): String = deleteWalletToastMessage(walletName, appDataCleared, activeWalletSwitched)
+
+internal fun deleteToastMessage(
+    walletName: String,
+    appDataCleared: Boolean,
+    activeWalletSwitched: Boolean
+): String = deleteWalletToastMessage(walletName, appDataCleared, activeWalletSwitched)
+
+internal fun walletDeleteToastMessage(
+    walletName: String,
+    appDataCleared: Boolean,
+    activeWalletSwitched: Boolean
+): String = deleteWalletToastMessage(walletName, appDataCleared, activeWalletSwitched)
+
 internal fun restoreToastMessage(
     walletLoaded: Boolean,
     labelsRestored: Boolean,

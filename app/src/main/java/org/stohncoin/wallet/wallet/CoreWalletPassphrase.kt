@@ -57,9 +57,16 @@ internal object CoreWalletPassphrase {
                 first < 0xfd -> first.toLong()
                 first == 0xfd -> {
                     if (pos + 2 > data.size) return null
-                    ((data[pos].toLong() and 0xff) or ((data[pos + 1].toLong() and 0xff) shl 8)).also { pos += 2 }
+                    val value = (data[pos].toLong() and 0xff) or ((data[pos + 1].toLong() and 0xff) shl 8)
+                    pos += 2
+                    if (value < 0xfd) return null
+                    value
                 }
-                first == 0xfe -> uint32Le() ?: return null
+                first == 0xfe -> {
+                    val value = uint32Le() ?: return null
+                    if (value < 0x10000L) return null
+                    value
+                }
                 else -> return null
             }
             if (value < 0 || value > Int.MAX_VALUE) return null
@@ -70,11 +77,15 @@ internal object CoreWalletPassphrase {
     private fun parseMasterKey(value: ByteArray): MasterKey? {
         val reader = Reader(value)
         val cryptedLen = reader.compactSize() ?: return null
+        if (cryptedLen <= 0 || cryptedLen % 16 != 0) return null
         val crypted = reader.bytes(cryptedLen) ?: return null
         val saltLen = reader.compactSize() ?: return null
+        if (saltLen != WALLET_CRYPTO_SALT_SIZE) return null
         val salt = reader.bytes(saltLen) ?: return null
         val method = reader.uint32Le() ?: return null
+        if (method != 0L) return null
         val iterations = reader.uint32Le() ?: return null
+        if (iterations !in 1..MAX_ITERATIONS) return null
         val otherLen = reader.compactSize() ?: return null
         if (reader.bytes(otherLen) == null) return null
         if (reader.pos != value.size) return null
@@ -101,10 +112,6 @@ internal object CoreWalletPassphrase {
     /** True when [passphrase] decrypts [masterKeyValue] to a 32-byte master key. */
     fun matches(masterKeyValue: ByteArray, passphrase: CharArray): Boolean {
         val master = parseMasterKey(masterKeyValue) ?: return false
-        if (master.derivationMethod != 0L) return false
-        if (master.salt.size != WALLET_CRYPTO_SALT_SIZE) return false
-        if (master.iterations !in 1..MAX_ITERATIONS) return false
-        if (master.cryptedKey.isEmpty() || master.cryptedKey.size % 16 != 0) return false
         val password = Utf8Chars.toBytes(passphrase)
         val buffer = ByteArray(64)
         val key = ByteArray(WALLET_CRYPTO_KEY_SIZE)
