@@ -54,8 +54,10 @@ fun WalletManagerPage(
     // The name, backup, passkey and app-lock questions are asked by the setup screen.
     onCreate: () -> Unit,
     onSwitch: (String) -> Unit,
-    onUnload: (String) -> Unit
+    onUnload: (String) -> Unit,
+    onDelete: (String) -> Unit = {}
 ) {
+    var pendingDelete by remember { mutableStateOf<String?>(null) }
     LazyColumn(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
         item { Text("Your wallets", fontSize = 25.sp, fontWeight = FontWeight.Bold); Text("Manage the wallets on this device", color = DarkMuted, fontSize = 12.sp) }
         if (wallets.isEmpty()) {
@@ -105,19 +107,22 @@ fun WalletManagerPage(
                             }
                         }
                     }
-                    if (!wallet.active && nodeRunning) {
+                    if (nodeRunning) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { onSwitch(wallet.name) }) { Text("Switch", color = Electric, fontSize = 12.sp) }
-                            if (wallet.loaded) {
-                                TextButton(onClick = { onUnload(wallet.name) }) { Text("Unload", color = Danger, fontSize = 12.sp) }
+                            if (!wallet.active) {
+                                TextButton(onClick = { onSwitch(wallet.name) }) { Text("Switch", color = Electric, fontSize = 12.sp) }
+                                if (wallet.loaded) {
+                                    TextButton(onClick = { onUnload(wallet.name) }) { Text("Unload", color = Danger, fontSize = 12.sp) }
+                                }
                             }
+                            TextButton(onClick = { pendingDelete = wallet.name }) { Text("Delete", color = Danger, fontSize = 12.sp) }
                         }
                     }
                 }
             }
         }
         if (!nodeRunning) {
-            item { Text("Start the node to create, switch or unload wallets.", color = Electric, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 4.dp)) }
+            item { Text("Start the node to create, switch, unload or delete wallets.", color = Electric, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 4.dp)) }
         }
         if (nodeRunning) {
             item {
@@ -130,12 +135,33 @@ fun WalletManagerPage(
             Text(
                 "Each wallet has its own balance, addresses and transactions. Unload closes a wallet " +
                     "in the running node but keeps its file on this device. Switching loads the wallet " +
-                    "in the running node.",
+                    "in the running node. Delete permanently removes the wallet file from this device.",
                 color = DarkMuted,
                 fontSize = 11.sp,
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
         }
+    }
+    pendingDelete?.let { name ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Delete wallet '$name'?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "This permanently deletes the wallet file from this device. If you have no backup, " +
+                        "the funds in this wallet cannot be recovered. If this is the active wallet, " +
+                        "the app switches to another wallet on this network first.",
+                    fontSize = 12.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDelete = null
+                    onDelete(name)
+                }) { Text("Delete", color = Danger) }
+            },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Cancel") } }
+        )
     }
 }
 

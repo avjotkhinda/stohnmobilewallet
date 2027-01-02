@@ -870,6 +870,17 @@ fun StohnWalletScreen(
                                     reloadWallets()
                                     busy = false
                                 }
+                            },
+                            onDelete = { name ->
+                                scope.launch {
+                                    busy = true
+                                    runCatching { node.deleteWallet(name) }
+                                        .onSuccess { Toast.makeText(context, "Deleted wallet $name", Toast.LENGTH_SHORT).show() }
+                                        .onFailure { Toast.makeText(context, "Could not delete wallet: ${it.message}", Toast.LENGTH_LONG).show() }
+                                    reloadWallets()
+                                    refreshWalletDetails()
+                                    busy = false
+                                }
                             }
                         )
                         "activity" -> ActivityPage(

@@ -1741,4 +1741,124 @@ class NodeControllerNetworkTest {
             assertEquals("stohn-wallet", activeWalletField().get(node))
         }
     }
+
+    @Test
+    fun deleteWalletUnloadsAndRemovesAStoredWallet() {
+        val walletDir = java.nio.file.Files.createTempDirectory("delete-wallet").toFile()
+        try {
+            File(walletDir, "savings").apply {
+                mkdirs()
+                File(this, "wallet.dat").writeText("wallet")
+            }
+            val backend = WalletBackend(
+                loaded = listOf("stohn-wallet", "savings"),
+                onDisk = listOf("stohn-wallet", "savings"),
+                dataDir = walletDir
+            )
+            withWalletBackend(backend, active = "stohn-wallet") { node ->
+                prefs(node).edit().putString("receive_addresses_MAINNET_savings", "[]").commit()
+
+                kotlinx.coroutines.runBlocking { node.deleteWallet("savings") }
+
+                assertEquals(listOf("savings"), backend.unloadCalls)
+                assertEquals(listOf("stohn-wallet"), backend.loaded)
+                assertFalse("the wallet file must be deleted", File(walletDir, "savings").exists())
+                assertNull(prefs(node).getString("receive_addresses_MAINNET_savings", null))
+                assertEquals("stohn-wallet", activeWalletField().get(node))
+            }
+        } finally {
+            walletDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun deleteWalletSwitchesAwayFromTheActiveWalletFirst() {
+        val walletDir = java.nio.file.Files.createTempDirectory("delete-active-wallet").toFile()
+        try {
+            listOf("stohn-wallet", "savings").forEach { name ->
+                File(walletDir, name).apply {
+                    mkdirs()
+                    File(this, "wallet.dat").writeText("wallet")
+                }
+            }
+            val backend = WalletBackend(
+                loaded = listOf("stohn-wallet", "savings"),
+                onDisk = listOf("stohn-wallet", "savings"),
+                dataDir = walletDir
+            )
+            withWalletBackend(backend, active = "stohn-wallet") { node ->
+                kotlinx.coroutines.runBlocking { node.deleteWallet("stohn-wallet") }
+
+                assertEquals("savings", activeWalletField().get(node))
+                assertEquals("savings", node.activeWallet.value)
+                assertEquals(listOf("stohn-wallet"), backend.unloadCalls)
+                assertFalse("the deleted active wallet file must be gone", File(walletDir, "stohn-wallet").exists())
+                assertTrue("the new active wallet file must stay", File(walletDir, "savings").exists())
+            }
+        } finally {
+            walletDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun deleteWalletRefusesWhileAPendingSendRecordExists() {
+        val walletDir = java.nio.file.Files.createTempDirectory("delete-pending-wallet").toFile()
+        try {
+            File(walletDir, "savings").apply {
+                mkdirs()
+                File(this, "wallet.dat").writeText("wallet")
+            }
+            val backend = WalletBackend(
+                loaded = listOf("stohn-wallet", "savings"),
+                onDisk = listOf("stohn-wallet", "savings"),
+                dataDir = walletDir
+            )
+            withWalletBackend(backend, active = "stohn-wallet") { node ->
+                PendingSendStore(
+                    prefs(node),
+                    key = { NodeController.pendingSendKey(RuntimeBackend.Network.MAINNET, "savings") }
+                ).record(PendingSend("recipient-address", 1_000L, 100L, 1L, txid = "pendingtxid"))
+
+                val failure = runCatching {
+                    kotlinx.coroutines.runBlocking { node.deleteWallet("savings") }
+                }
+
+                assertTrue("a wallet with a pending send must not be deleted", failure.isFailure)
+                assertTrue("its pending record must stay", failure.exceptionOrNull()?.message?.contains("pending payment") == true)
+                assertTrue("the wallet file must stay", File(walletDir, "savings").exists())
+                assertTrue("nothing must be unloaded", backend.unloadCalls.isEmpty())
+                assertTrue(
+                    "the pending send record must stay on disk",
+                    prefs(node).getString("pending_send_intents_MAINNET_savings", null) != null
+                )
+            }
+        } finally {
+            walletDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun deleteWalletRefusesTheOnlyWallet() {
+        val walletDir = java.nio.file.Files.createTempDirectory("delete-only-wallet").toFile()
+        try {
+            File(walletDir, "stohn-wallet").apply {
+                mkdirs()
+                File(this, "wallet.dat").writeText("wallet")
+            }
+            val backend = WalletBackend(
+                loaded = listOf("stohn-wallet"),
+                onDisk = listOf("stohn-wallet"),
+                dataDir = walletDir
+            )
+            withWalletBackend(backend, active = "stohn-wallet") { node ->
+                val failure = runCatching { kotlinx.coroutines.runBlocking { node.deleteWallet("stohn-wallet") } }
+
+                assertTrue("the only wallet must not be deleted", failure.isFailure)
+                assertTrue("the only wallet file must stay", File(walletDir, "stohn-wallet").exists())
+                assertTrue("nothing must be unloaded", backend.unloadCalls.isEmpty())
+            }
+        } finally {
+            walletDir.deleteRecursively()
+        }
+    }
 }
