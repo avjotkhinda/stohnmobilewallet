@@ -171,9 +171,16 @@ interface RuntimeBackend {
         /** The node data directory, shared with the controller so both sides measure the same tree. */
         fun dataDirectory(context: Context): File = File(File(context.filesDir, "fullmode"), "stohn-data")
 
-        /** Where Core keeps wallet files for [network] under [dataDir]. */
-        fun walletDirectory(dataDir: File, network: Network): File =
-            if (network == Network.TESTNET) File(dataDir, "testnet3/wallets") else dataDir
+        /**
+         * Where Core keeps wallet files for [network] under [dataDir]. Matches Core's own wallet
+         * directory rule: use the `wallets` subdirectory when it exists, otherwise the network
+         * data directory itself.
+         */
+        fun walletDirectory(dataDir: File, network: Network): File {
+            val base = if (network == Network.TESTNET) File(dataDir, "testnet3") else dataDir
+            val wallets = File(base, "wallets")
+            return if (wallets.isDirectory) wallets else base
+        }
 
         /** Where Core keeps wallet files for [network] under the app's node data directory. */
         fun walletDirectory(context: Context, network: Network): File =

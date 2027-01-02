@@ -1838,6 +1838,61 @@ class NodeControllerNetworkTest {
     }
 
     @Test
+    fun deleteWalletWhileStoppedHandlesInactiveAndActiveWalletsOnDisk() {
+        val node = node()
+        val nodeDataDir = NodeController::class.java.getDeclaredField("dataDir").apply { isAccessible = true }
+            .get(node) as File
+        val walletDir = RuntimeBackend.walletDirectory(nodeDataDir, RuntimeBackend.Network.MAINNET)
+        val activeDir = File(walletDir, "stohn-wallet")
+        val inactiveDir = File(walletDir, "savings")
+        val otherDir = File(walletDir, "travel")
+        val backendField = NodeController::class.java.getDeclaredField("backend").apply { isAccessible = true }
+        val activeField = activeWalletField()
+        val flowField = NodeController::class.java.getDeclaredField("_activeWallet").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val flow = flowField.get(node) as kotlinx.coroutines.flow.MutableStateFlow<String?>
+        val previousBackend = backendField.get(node)
+        val previousActive = activeField.get(node)
+        val previousFlow = flow.value
+        val previousPrefs = prefs(node).getString("active_wallet_name_MAINNET", null)
+        try {
+            listOf(activeDir, inactiveDir, otherDir).forEach { dir ->
+                dir.deleteRecursively()
+                dir.mkdirs()
+                File(dir, "wallet.dat").writeText("wallet")
+            }
+            backendField.set(node, null)
+            activeField.set(node, "stohn-wallet")
+            flow.value = "stohn-wallet"
+            prefs(node).edit().putString("active_wallet_name_MAINNET", "stohn-wallet").commit()
+
+            kotlinx.coroutines.runBlocking { node.deleteWallet("savings") }
+
+            assertFalse("the inactive wallet file must be gone", inactiveDir.exists())
+            assertTrue("the active wallet file must stay", activeDir.exists())
+            assertEquals("deleting an inactive wallet must not switch", "stohn-wallet", node.activeWallet.value)
+
+            kotlinx.coroutines.runBlocking { node.deleteWallet("stohn-wallet") }
+
+            assertFalse("the deleted active wallet file must be gone", activeDir.exists())
+            assertTrue("the remaining wallet file must stay", otherDir.exists())
+            assertEquals("travel", activeField.get(node))
+            assertEquals("travel", node.activeWallet.value)
+            assertEquals("travel", prefs(node).getString("active_wallet_name_MAINNET", null))
+            assertEquals(listOf("travel"), kotlinx.coroutines.runBlocking { node.wallets() }.map { it.name })
+        } finally {
+            backendField.set(node, previousBackend)
+            activeField.set(node, previousActive)
+            flow.value = previousFlow
+            prefs(node).edit().apply {
+                if (previousPrefs == null) remove("active_wallet_name_MAINNET")
+                else putString("active_wallet_name_MAINNET", previousPrefs)
+            }.commit()
+            listOf(activeDir, inactiveDir, otherDir).forEach { it.deleteRecursively() }
+        }
+    }
+
+    @Test
     fun deleteWalletWorksWhileTheNodeIsStopped() {
         val node = node()
         val nodeDataDir = NodeController::class.java.getDeclaredField("dataDir").apply { isAccessible = true }

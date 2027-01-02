@@ -45,6 +45,7 @@ import com.google.zxing.MultiFormatWriter
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -168,6 +169,9 @@ fun StohnWalletScreen(
         node.clearLockWarning()
     }
     var busy by remember { mutableStateOf(false) }
+    // The credential prompt that must pass before a wallet is permanently deleted.
+    var deleteAuthRequest by remember { mutableStateOf<WalletDeleteAuthRequest?>(null) }
+    var deleteAuthResult by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
     // Payments the wallet never confirmed. Read whenever the home screen opens, so a user who left
     // the send screen still sees the warning instead of paying twice.
     var pendingSends by remember { mutableStateOf(emptyList<PendingSend>()) }
@@ -258,6 +262,50 @@ fun StohnWalletScreen(
                 walletLoadError = null
                 onRefreshed?.invoke(tx)
             }
+        }
+    }
+    // Asks for the PIN or wallet passkey before a delete. A wallet with no way to verify either
+    // cannot be deleted until the user sets an app-lock PIN.
+    suspend fun requestDeleteAuthorization(walletName: String): Boolean {
+        val hasPin = runCatching { AppAuthManager.hasPin(context) }.getOrDefault(true)
+        val request = when {
+            hasPin -> WalletDeleteAuthRequest(walletName, WalletDeleteAuthMode.PIN)
+            !state.isRunning -> {
+                Toast.makeText(
+                    context,
+                    "Set an app-lock PIN before deleting a wallet while the node is stopped.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return false
+            }
+            else -> when (runCatching { node.walletIsEncrypted(walletName) }.getOrNull()) {
+                true -> WalletDeleteAuthRequest(walletName, WalletDeleteAuthMode.PASSKEY)
+                false -> {
+                    Toast.makeText(
+                        context,
+                        "Set an app-lock PIN before deleting an unencrypted wallet.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return false
+                }
+                null -> {
+                    Toast.makeText(
+                        context,
+                        "Could not check the wallet protection. Set an app-lock PIN and try again.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return false
+                }
+            }
+        }
+        val result = CompletableDeferred<Boolean>()
+        deleteAuthRequest = request
+        deleteAuthResult = result
+        return try {
+            result.await()
+        } finally {
+            deleteAuthRequest = null
+            deleteAuthResult = null
         }
     }
     val rootRoutes = setOf("home", "wallets", "activity", "settings")
@@ -873,9 +921,24 @@ fun StohnWalletScreen(
                             },
                             onDelete = { name ->
                                 scope.launch {
+                                    if (!requestDeleteAuthorization(name)) return@launch
                                     busy = true
                                     runCatching { node.deleteWallet(name) }
-                                        .onSuccess { Toast.makeText(context, "Deleted wallet $name", Toast.LENGTH_SHORT).show() }
+                                        .onSuccess { result ->
+                                            when {
+                                                !result.appDataCleared -> Toast.makeText(
+                                                    context,
+                                                    "Wallet $name was deleted, but its app data could not be cleared",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                                !result.activeWalletSwitched -> Toast.makeText(
+                                                    context,
+                                                    "Wallet $name was deleted, but the active wallet could not be changed",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                                else -> Toast.makeText(context, "Deleted wallet $name", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
                                         .onFailure { Toast.makeText(context, "Could not delete wallet: ${it.message}", Toast.LENGTH_LONG).show() }
                                     reloadWallets()
                                     refreshWalletDetails()
@@ -1161,6 +1224,22 @@ fun StohnWalletScreen(
         when (dialog) {
             DialogKind.Security -> SecurityDialog(node, walletInfo, onDismiss = { dialog = null })
             null -> Unit
+        }
+
+        deleteAuthRequest?.let { request ->
+            WalletDeleteAuthDialog(
+                request = request,
+                verifyPin = { AppAuthManager.submitPin(context, it) },
+                verifyPasskey = { chars -> node.verifyWalletPassphrase(request.walletName, chars) },
+                onDismiss = {
+                    deleteAuthResult?.complete(false)
+                    deleteAuthRequest = null
+                },
+                onAuthorized = {
+                    deleteAuthResult?.complete(true)
+                    deleteAuthRequest = null
+                }
+            )
         }
 
         if (setupMode != SETUP_OFF) {

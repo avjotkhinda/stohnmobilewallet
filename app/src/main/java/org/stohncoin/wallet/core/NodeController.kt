@@ -188,6 +188,13 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         val active: Boolean
     )
 
+    /** Outcome of deleting a wallet: the file is gone, and whether its app data was cleared too. */
+    data class WalletDeleteResult(
+        val walletName: String,
+        val appDataCleared: Boolean,
+        val activeWalletSwitched: Boolean = true
+    )
+
     fun start() {
         if (_state.value.isRunning || _state.value.status == Status.STOPPING || rootBlocked) return
         userStopped = false
@@ -482,22 +489,14 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
      * network has none, so setup asks for the first wallet name; an existing wallet is reused.
      */
     private fun hasWalletOnDisk(network: Network): Boolean {
-        val base = when (network) {
-            Network.MAINNET -> dataDir
-            Network.TESTNET -> File(dataDir, "testnet3")
-        }
-        val wallets = File(base, "wallets")
-        val dedicated = wallets.isDirectory
-        val walletDir = if (dedicated) wallets else base
+        val walletDir = RuntimeBackend.walletDirectory(dataDir, network)
         val entries = runCatching { walletDir.listFiles() }.getOrNull() ?: return false
         return entries.any { entry ->
             when {
                 entry.isDirectory ->
-                    dedicated || (
-                        !BackupStagingCleanup.isMigrationWorkspaceName(entry.name) &&
-                            File(entry, "wallet.dat").isFile
-                        )
-                entry.isFile -> dedicated || isWalletFile(entry)
+                    !BackupStagingCleanup.isMigrationWorkspaceName(entry.name) &&
+                        File(entry, "wallet.dat").isFile
+                entry.isFile -> isWalletFile(entry)
                 else -> false
             }
         }
@@ -1604,6 +1603,38 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         }
     }
 
+    /** True when Core reports the loaded wallet [name] as encrypted, or null when it cannot answer. */
+    suspend fun walletIsEncrypted(name: String): Boolean? = withContext(Dispatchers.IO) {
+        requireNotRootBlocked()
+        val b = backend ?: return@withContext null
+        val walletName = runCatching { validateWalletName(name) }.getOrNull() ?: return@withContext null
+        runCatching { WalletRpc(b, walletName).walletInfo().encrypted }.getOrNull()
+    }
+
+    /** Checks the passkey of the loaded wallet [name] by a short unlock, then locks it again. */
+    suspend fun verifyWalletPassphrase(name: String, passphrase: CharArray): Boolean = walletMutex.withLock {
+        try {
+            requireNotRootBlocked()
+            val b = backend ?: return@withLock false
+            val walletName = validateWalletName(name)
+            val rpc = WalletRpc(b, walletName)
+            val info = rpc.walletInfo()
+            if (!info.encrypted) return@withLock true
+            try {
+                guardStorage("Verifying the wallet passkey") { rpc.unlock(passphrase, seconds = 1) }
+                runCatching { rpc.lock() }
+                true
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                if (t.reportsStorageFailure()) throw reportStorageFailure(t, "Verifying the wallet passkey")
+                false
+            }
+        } finally {
+            passphrase.fill('\u0000')
+        }
+    }
+
     /**
      * Deletes [name] from the active network. A wallet with an unresolved pending payment record
      * is refused, so the evidence of an in-flight payment is not lost. A loaded wallet is unloaded
@@ -1611,13 +1642,16 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
      * so one wallet stays active. App-side data for that wallet is removed too. The only wallet
      * cannot be deleted.
      */
-    suspend fun deleteWallet(name: String) = withContext(Dispatchers.IO) {
+    suspend fun deleteWallet(name: String): WalletDeleteResult = withContext(Dispatchers.IO) {
         val walletName = validateWalletName(name)
         sendMutex.withLock {
             walletMutex.withLock {
                 requireNotRootBlocked()
                 val b = backend
                 val network = activeScope().network
+                // Captured before any active-wallet switch below, because the legacy keys belong to
+                // the wallet that was active before the switch.
+                val legacyOwner = legacyOwnerScope(prefs)
                 val loaded = if (b != null) guardStorage("Listing wallets") { loadedWalletNames(b) } else emptySet()
                 val onDisk = if (b != null) {
                     guardStorage("Listing wallets") { walletNamesOnDisk(b) }
@@ -1630,24 +1664,28 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 check(unresolvedPendingSendsFor(b, network, walletName).isEmpty()) {
                     "Wallet '$walletName' has an unresolved pending payment. Check Transactions before you delete it."
                 }
-                if (walletName == activeScope().walletName) {
+                // Pick and open the next wallet before touching the active wallet. A failure here
+                // leaves the current active wallet unchanged.
+                val wasActive = walletName == activeScope().walletName
+                val next = if (wasActive) {
                     val candidates = (loaded + onDisk)
                         .filter { it != walletName && it.isNotBlank() }
                         .distinct()
-                    val next = candidates.firstOrNull { it in loaded } ?: candidates.firstOrNull()
-                    check(next != null) { "The only wallet on this network cannot be deleted" }
-                    if (b != null && next !in loaded) {
-                        guardStorage("Opening wallet '$next'") {
+                    val candidate = candidates.firstOrNull { it in loaded } ?: candidates.firstOrNull()
+                    check(candidate != null) { "The only wallet on this network cannot be deleted" }
+                    if (b != null && candidate !in loaded) {
+                        guardStorage("Opening wallet '$candidate'") {
                             b.rpcCall(
                                 "loadwallet",
-                                org.json.JSONArray().put(next),
+                                org.json.JSONArray().put(candidate),
                                 readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
                             )
                         }
                     }
-                    setActiveWalletName(next, network)
-                }
-                if (b != null && walletName in loaded) {
+                    candidate
+                } else null
+                val wasLoaded = b != null && walletName in loaded
+                if (wasLoaded) {
                     guardStorage("Unloading wallet '$walletName'") {
                         b.rpcCall(
                             "unloadwallet",
@@ -1656,23 +1694,51 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                         )
                     }
                 }
-                guardStorage("Deleting wallet '$walletName'") {
-                    val walletDir = RuntimeBackend.walletDirectory(
-                        b?.dataDir ?: RuntimeBackend.dataDirectory(appContext),
-                        network
-                    )
-                    val targets = listOf(
-                        File(walletDir, walletName),
-                        File(File(walletDir, "wallets"), walletName)
-                    )
-                    val target = targets.firstOrNull { it.exists() }
-                        ?: error("The wallet file for '$walletName' was not found on this device")
-                    val deleted = if (target.isDirectory) target.deleteRecursively() else target.delete()
-                    check(deleted && !target.exists()) {
-                        "The wallet file for '$walletName' could not be deleted"
+                try {
+                    guardStorage("Deleting wallet '$walletName'") {
+                        val walletDir = RuntimeBackend.walletDirectory(
+                            b?.dataDir ?: RuntimeBackend.dataDirectory(appContext),
+                            network
+                        )
+                        val target = File(walletDir, walletName)
+                        check(target.exists()) { "The wallet file for '$walletName' was not found on this device" }
+                        val deleted = if (target.isDirectory) target.deleteRecursively() else target.delete()
+                        check(deleted && !target.exists()) {
+                            "The wallet file for '$walletName' could not be deleted"
+                        }
+                    }
+                } catch (t: Throwable) {
+                    // The file is still there: open the wallet again so the node matches the app.
+                    if (wasLoaded && b != null) {
+                        runCatching {
+                            b.rpcCall(
+                                "loadwallet",
+                                org.json.JSONArray().put(walletName),
+                                readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS
+                            )
+                        }.onFailure { Log.w("NodeController", "Could not reopen wallet '$walletName' after a failed delete", it) }
+                    }
+                    throw t
+                }
+                // The wallet file is gone. From here on the delete is a success, and cleanup
+                // problems are warnings only.
+                var appDataCleared = true
+                try {
+                    appDataCleared = forgetWalletData(network, walletName, legacyOwner)
+                } catch (t: Throwable) {
+                    Log.w("NodeController", "Wallet '$walletName' was deleted, but app data cleanup failed", t)
+                    appDataCleared = false
+                }
+                var activeWalletSwitched = true
+                if (wasActive && next != null) {
+                    try {
+                        setActiveWalletName(next, network)
+                    } catch (t: Throwable) {
+                        Log.w("NodeController", "Wallet '$walletName' was deleted, but the active wallet switch failed", t)
+                        activeWalletSwitched = false
                     }
                 }
-                forgetWalletData(network, walletName)
+                WalletDeleteResult(walletName, appDataCleared, activeWalletSwitched)
             }
         }
     }
@@ -1703,13 +1769,40 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         return stillPending
     }
 
-    /** Removes the app-side records and files that belong to a deleted wallet. */
-    private fun forgetWalletData(network: Network, walletName: String) {
+    /**
+     * Clears the old shared keys that belong to [walletName] when it is [legacyOwner]. Called
+     * before an active-wallet switch so the next wallet cannot claim the deleted wallet's state.
+     */
+    private fun clearLegacyWalletData(network: Network, walletName: String, legacyOwner: String): Boolean {
+        val scope = "$network:$walletName"
+        if (legacyOwner != scope) return true
+        val pendingKey = pendingSendKey(network, walletName)
+        val pendingOwner = prefs.getString(PendingSendStore.OWNER_KEY, null)
+        val editor = prefs.edit()
+            .remove(KEY_LAST_BACKUP_AT)
+            .remove(KEY_SENDS_SINCE_BACKUP)
+            .remove(LEGACY_KEY_CREATED_HEIGHT + walletName)
+        if (pendingOwner == pendingKey || pendingOwner == null) {
+            editor.remove(PendingSendStore.KEY)
+                .remove(PendingSendStore.RETIRED_KEY)
+                .remove(PendingSendStore.DAMAGED_KEY)
+                .remove(PendingSendStore.OWNER_KEY)
+        }
+        if (!editor.commit()) return false
+        return appContext.getSharedPreferences(PaymentNotifier.PREFS, Context.MODE_PRIVATE).edit()
+            .remove(PaymentNotifier.KEY_SEEN)
+            .remove(PaymentNotifier.KEY_CONFIRMED)
+            .commit()
+    }
+
+    /** Removes the app-side records and files of a deleted wallet; false when any cleanup failed. */
+    private fun forgetWalletData(network: Network, walletName: String, legacyOwner: String): Boolean {
         val scope = "$network:$walletName"
         val pendingKey = pendingSendKey(network, walletName)
         val editor = prefs.edit()
             .remove(ReceiveAddressBook.key(network.name, walletName))
             .remove(creationHeightKey(network, walletName))
+            .remove(LEGACY_KEY_CREATED_HEIGHT + walletName)
             .remove(backupLastKey(scope))
             .remove(backupSendsKey(scope))
             .remove(pendingKey)
@@ -1718,25 +1811,42 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         if (prefs.getString(pendingWalletCreationKey(network), null) == walletName) {
             editor.remove(pendingWalletCreationKey(network))
         }
+        if (prefs.getString(KEY_FIRST_WALLET_NAME, null) == walletName) {
+            editor.remove(KEY_FIRST_WALLET_NAME)
+        }
         if (prefs.getString(PendingSendStore.OWNER_KEY, null) == pendingKey) {
-            editor.remove(PendingSendStore.KEY).remove(PendingSendStore.OWNER_KEY)
+            editor.remove(PendingSendStore.KEY)
+                .remove(PendingSendStore.RETIRED_KEY)
+                .remove(PendingSendStore.DAMAGED_KEY)
+                .remove(PendingSendStore.OWNER_KEY)
         }
-        if (!editor.commit()) {
-            throw StorageFailureException("Wallet deleted, but its saved app data could not be cleared")
-        }
+        val recordsCleared = editor.commit()
         val scopeKey = notificationScope(network, walletName)
-        appContext.getSharedPreferences(PaymentNotifier.PREFS, Context.MODE_PRIVATE).edit()
+        val notificationsCleared = appContext.getSharedPreferences(PaymentNotifier.PREFS, Context.MODE_PRIVATE).edit()
             .remove(PaymentNotifier.seenKey(scopeKey))
             .remove(PaymentNotifier.confirmedKey(scopeKey))
             .remove(PaymentNotifier.KEY_BASELINE_PREFIX + scopeKey)
             .remove(PaymentNotifier.KEY_CONFIRMED_BASELINE_PREFIX + scopeKey)
-            .apply()
-        runCatching {
+            .commit()
+        val labelsCleared = runCatching {
             val dir = AddressBook.scopedDir(appContext.filesDir, network.name, walletName)
             if (dir.exists() && !dir.deleteRecursively()) {
                 Log.w("NodeController", "address book cleanup failed for $walletName")
+                false
+            } else {
+                true
             }
+        }.getOrDefault(false)
+        val legacyCleared = clearLegacyWalletData(network, walletName, legacyOwner)
+        val cleared = recordsCleared && notificationsCleared && labelsCleared && legacyCleared
+        if (!cleared) {
+            logDiagnostic(
+                "deleteWallet",
+                "wallet $walletName deleted, but app data cleanup failed " +
+                    "(records=$recordsCleared notifications=$notificationsCleared labels=$labelsCleared)"
+            )
         }
+        return cleared
     }
 
     internal fun validateWalletName(raw: String): String {
@@ -1768,30 +1878,21 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
 
     /** Wallet names found on disk for [network], used while the node is stopped. */
     private fun walletNamesOnDisk(network: Network): Set<String> {
-        val base = if (network == Network.TESTNET) File(dataDir, "testnet3") else dataDir
-        val wallets = File(base, "wallets")
-        val dedicated = wallets.isDirectory
-        val dirs = buildList {
-            add(if (dedicated) wallets else base)
-            // A mainnet data dir can hold both the dedicated wallet dir and flat legacy wallets.
-            if (dedicated) add(base)
-        }
+        val walletDir = RuntimeBackend.walletDirectory(dataDir, network)
+        val entries = runCatching { walletDir.listFiles() }.getOrNull() ?: return emptySet()
         val names = mutableSetOf<String>()
-        for (dir in dirs) {
-            val entries = runCatching { dir.listFiles() }.getOrNull() ?: continue
-            for (entry in entries) {
-                if (entry.name.startsWith(".")) continue
-                when {
-                    entry.isDirectory -> {
-                        if (!BackupStagingCleanup.isMigrationWorkspaceName(entry.name) &&
-                            File(entry, "wallet.dat").isFile
-                        ) {
-                            names += entry.name
-                        }
+        for (entry in entries) {
+            if (entry.name.startsWith(".")) continue
+            when {
+                entry.isDirectory -> {
+                    if (!BackupStagingCleanup.isMigrationWorkspaceName(entry.name) &&
+                        File(entry, "wallet.dat").isFile
+                    ) {
+                        names += entry.name
                     }
-                    entry.isFile -> if (isWalletFile(entry)) names += entry.name
-                    else -> Unit
                 }
+                entry.isFile -> if (isWalletFile(entry)) names += entry.name
+                else -> Unit
             }
         }
         return names
