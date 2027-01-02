@@ -12,13 +12,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,7 +36,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -69,7 +71,7 @@ internal fun recoverBiometricAfterFailure(turnOff: () -> Boolean, deleteKey: () 
 @Composable
 fun LockScreen(onUnlocked: () -> Unit) {
     val context = LocalContext.current
-    var pin by remember { mutableStateOf("") }
+    val pinState = rememberTextFieldState()
     var error by remember { mutableStateOf<String?>(null) }
     var blockedMillis by remember { mutableLongStateOf(0L) }
     // Read once: false means the keystore could not hand over the encrypted store at all. The
@@ -157,36 +159,30 @@ fun LockScreen(onUnlocked: () -> Unit) {
     LockScreenContent(
         hasPin = hasPin,
         biometricEnabled = biometricEnabled,
-        pin = pin,
-        onPinChange = {
-            val filtered = filterPinInput(it)
-            if (filtered != pin) {
-                pin = filtered
-                error = null
-            }
-        },
+        pinState = pinState,
+        onPinChange = { error = null },
         error = error,
         blockedMillis = blockedMillis,
         onUnlock = {
-            when (val verdict = AppAuthManager.submitPin(context, pin)) {
+            when (val verdict = AppAuthManager.submitPin(context, pinState.text.toString())) {
                 is AppAuthManager.PinVerdict.Success -> {
-                    pin = ""
+                    pinState.edit { replace(0, length, "") }
                     error = null
                     blockedMillis = 0L
                     onUnlocked()
                 }
                 is AppAuthManager.PinVerdict.Incorrect -> {
-                    pin = ""
+                    pinState.edit { replace(0, length, "") }
                     error = "Incorrect PIN"
                 }
                 is AppAuthManager.PinVerdict.Blocked -> {
-                    pin = ""
+                    pinState.edit { replace(0, length, "") }
                     blockedMillis = verdict.retryAfterMillis
                     error = "Too many attempts"
                 }
                 is AppAuthManager.PinVerdict.Unavailable -> {
                     // The store went away between composition and submission: refuse, never grant.
-                    pin = ""
+                    pinState.edit { replace(0, length, "") }
                     error = null
                     storeAvailable = false
                 }
@@ -208,14 +204,14 @@ fun LockScreen(onUnlocked: () -> Unit) {
 internal fun LockScreenContent(
     hasPin: Boolean,
     biometricEnabled: Boolean,
-    pin: String,
-    onPinChange: (String) -> Unit,
+    pinState: TextFieldState,
     error: String?,
     blockedMillis: Long,
     onUnlock: () -> Unit,
     onBiometric: () -> Unit,
     storeAvailable: Boolean = true,
-    onRetryStore: () -> Unit = {}
+    onRetryStore: () -> Unit = {},
+    onPinChange: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -233,11 +229,20 @@ internal fun LockScreenContent(
         Spacer(modifier = Modifier.height(32.dp))
 
         if (storeAvailable && hasPin) {
-            OutlinedTextField(
-                value = pin,
-                onValueChange = { onPinChange(filterPinInput(it)) },
+            val pinInputTransformation = InputTransformation {
+                val wasEdit = originalText.toString() != toString()
+                val filtered = filterPinInput(toString())
+                if (filtered != toString()) {
+                    replace(0, length, filtered)
+                }
+                if (wasEdit) {
+                    onPinChange()
+                }
+            }
+            OutlinedSecureTextField(
+                state = pinState,
                 label = { Text("Enter PIN") },
-                visualTransformation = PasswordVisualTransformation(),
+                inputTransformation = pinInputTransformation,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, autoCorrectEnabled = false, capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None),
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
@@ -261,7 +266,7 @@ internal fun LockScreenContent(
                 modifier = Modifier.fillMaxWidth(),
                 // Any non-empty PIN can be submitted: a new PIN must be six digits, but a shorter
                 // PIN set by an earlier release still verifies in AppAuthManager.submitPin.
-                enabled = pin.isNotEmpty() && blockedMillis == 0L
+                enabled = pinState.text.isNotEmpty() && blockedMillis == 0L
             ) {
                 Text("Unlock")
             }

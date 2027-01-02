@@ -4,6 +4,8 @@ package org.stohncoin.wallet.ui
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -44,8 +46,7 @@ class LockScreenTest {
             LockScreenContent(
                 hasPin = hasPin,
                 biometricEnabled = biometricEnabled,
-                pin = pin,
-                onPinChange = {},
+                pinState = rememberTextFieldState(pin),
                 error = error,
                 blockedMillis = blockedMillis,
                 onUnlock = { unlocked = true },
