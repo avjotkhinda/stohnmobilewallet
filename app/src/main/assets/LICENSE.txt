@@ -1,5 +1,5 @@
 StohnWallet
-Copyright (c) 2026 Avjot Singh.
+Copyright (c) 2026-2027 Avjot Singh.
 ALL RIGHTS RESERVED.
 
 The original StohnWallet source, UI design, artwork, branding, and other
