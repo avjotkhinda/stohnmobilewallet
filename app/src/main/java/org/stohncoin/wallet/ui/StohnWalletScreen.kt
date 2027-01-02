@@ -885,27 +885,26 @@ fun StohnWalletScreen(
                             onBackup = { name ->
                                 scope.launch {
                                     busy = true
-                                    val ready = if (node.activeWallet.value == name) {
-                                        true
-                                    } else {
-                                        runCatching { node.switchWallet(name) }
-                                            .onFailure {
-                                                Toast.makeText(
-                                                    context,
-                                                    "Could not open wallet for backup: ${it.message}",
-                                                    Toast.LENGTH_LONG
-                                                ).show()
-                                            }
-                                            .isSuccess
-                                    }
+                                    openBackupForWallet(
+                                        walletName = name,
+                                        activeWallet = node.activeWallet.value,
+                                        switchWallet = { node.switchWallet(it) },
+                                        onSwitchFailed = { error ->
+                                            Toast.makeText(
+                                                context,
+                                                walletBackupSwitchError(error),
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        },
+                                        openBackup = {
+                                            backupPassword = ""
+                                            backupVerification = null
+                                            backupVerifyError = null
+                                            backupFrom = "wallets"
+                                            route = "backup"
+                                        }
+                                    )
                                     reloadWallets()
-                                    if (ready) {
-                                        backupPassword = ""
-                                        backupVerification = null
-                                        backupVerifyError = null
-                                        backupFrom = "wallets"
-                                        route = "backup"
-                                    }
                                     busy = false
                                 }
                             }
@@ -1489,6 +1488,32 @@ private const val RECEIVE_REFRESH_INTERVAL_MILLIS = 5_000L
 private const val SETUP_OFF = 0
 private const val SETUP_FIRST_WALLET = 1
 private const val SETUP_NEW_WALLET = 2
+
+/**
+ * Opens the backup flow for [walletName]. A wallet that is not active is switched to first, so the
+ * backup saves the wallet the user chose to delete. A failed switch reports the error and does not
+ * open the backup flow.
+ */
+/** The error shown when the wallet cannot be switched to before a backup. */
+internal fun walletBackupSwitchError(error: Throwable): String =
+    "Could not open wallet for backup: ${error.message ?: "unknown error"}"
+
+internal suspend fun openBackupForWallet(
+    walletName: String,
+    activeWallet: String?,
+    switchWallet: suspend (String) -> Unit,
+    onSwitchFailed: (Throwable) -> Unit,
+    openBackup: () -> Unit
+) {
+    if (activeWallet != walletName) {
+        val failure = runCatching { switchWallet(walletName) }.exceptionOrNull()
+        if (failure != null) {
+            onSwitchFailed(failure)
+            return
+        }
+    }
+    openBackup()
+}
 
 /**
  * The toast shown after a restore. Kept as a pure function so the three cases are

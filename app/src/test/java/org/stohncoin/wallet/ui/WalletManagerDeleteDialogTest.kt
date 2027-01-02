@@ -10,6 +10,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,7 +23,11 @@ class WalletManagerDeleteDialogTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private fun render(onDelete: (String) -> Unit) {
+    private fun render(
+        onBackup: (String) -> Unit = {},
+        nodeRunning: Boolean = true,
+        onDelete: (String) -> Unit
+    ) {
         compose.setContent {
             WalletManagerPage(
                 balance = 0L,
@@ -31,13 +36,14 @@ class WalletManagerDeleteDialogTest {
                     NodeController.WalletSummary(name = "savings", loaded = true, active = false)
                 ),
                 activeWalletName = "savings",
-                nodeRunning = true,
+                nodeRunning = nodeRunning,
                 onImport = {},
                 onSecurity = {},
                 onCreate = {},
                 onSwitch = {},
                 onUnload = {},
-                onDelete = onDelete
+                onDelete = onDelete,
+                onBackup = onBackup
             )
         }
     }
@@ -53,6 +59,49 @@ class WalletManagerDeleteDialogTest {
         compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
 
         assertEquals(listOf("savings"), deleted)
+        compose.onNodeWithText("Delete wallet 'savings'?").assertDoesNotExist()
+    }
+
+    @Test
+    fun deleteIsAvailableWhileTheNodeIsStopped() {
+        val deleted = mutableListOf<String>()
+        render(nodeRunning = false) { deleted += it }
+
+        compose.onNodeWithText("Delete").performScrollTo().performClick()
+        compose.onNodeWithText("Delete wallet 'savings'?").assertIsDisplayed()
+        compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+
+        assertEquals(listOf("savings"), deleted)
+    }
+
+    @Test
+    fun backUpFirstIsHiddenWhileTheNodeIsStopped() {
+        val backedUp = mutableListOf<String>()
+        val deleted = mutableListOf<String>()
+        render(onBackup = { backedUp += it }, nodeRunning = false, onDelete = { deleted += it })
+
+        compose.onNodeWithText("Delete").performScrollTo().performClick()
+        compose.onNodeWithText("Delete wallet 'savings'?").assertIsDisplayed()
+
+        compose.onNodeWithText("Back up first").assertDoesNotExist()
+        compose.onNodeWithText("Cancel").assertIsDisplayed()
+        assertTrue("Back up must not start while the node is stopped", backedUp.isEmpty())
+        assertTrue("the dialog must not delete on its own", deleted.isEmpty())
+    }
+
+    @Test
+    fun backUpFirstCallsOnBackupAndDoesNotDelete() {
+        var deleted: String? = null
+        val backedUp = mutableListOf<String>()
+        render(onDelete = { deleted = it }, onBackup = { backedUp += it })
+
+        compose.onNodeWithText("Delete").performScrollTo().performClick()
+        compose.onNodeWithText("Delete wallet 'savings'?").assertIsDisplayed()
+
+        compose.onNodeWithText("Back up first").performClick()
+
+        assertEquals(listOf("savings"), backedUp)
+        assertNull("Back up first must not delete the wallet", deleted)
         compose.onNodeWithText("Delete wallet 'savings'?").assertDoesNotExist()
     }
 

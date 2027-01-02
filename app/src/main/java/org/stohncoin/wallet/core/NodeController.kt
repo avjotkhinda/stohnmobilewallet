@@ -1481,11 +1481,12 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
     /** Lists the wallets on the active network, active first, then by name. */
     suspend fun wallets(): List<WalletSummary> {
         requireNotRootBlocked()
-        val active = activeScope().walletName
-        val b = backend ?: return active?.let { listOf(WalletSummary(it, loaded = false, active = true)) }.orEmpty()
+        val scope = activeScope()
+        val active = scope.walletName
+        val b = backend
         return guardStorage("Listing wallets") {
-            val loaded = loadedWalletNames(b)
-            val onDisk = walletNamesOnDisk(b)
+            val loaded = if (b != null) loadedWalletNames(b) else emptySet()
+            val onDisk = if (b != null) walletNamesOnDisk(b) else walletNamesOnDisk(scope.network)
             val names = (loaded + onDisk + listOfNotNull(active))
                 .filter { it.isNotBlank() }
                 .distinct()
@@ -1615,10 +1616,14 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         sendMutex.withLock {
             walletMutex.withLock {
                 requireNotRootBlocked()
-                val b = backend ?: error("Start the node before deleting a wallet")
+                val b = backend
                 val network = activeScope().network
-                val loaded = guardStorage("Listing wallets") { loadedWalletNames(b) }
-                val onDisk = guardStorage("Listing wallets") { walletNamesOnDisk(b) }
+                val loaded = if (b != null) guardStorage("Listing wallets") { loadedWalletNames(b) } else emptySet()
+                val onDisk = if (b != null) {
+                    guardStorage("Listing wallets") { walletNamesOnDisk(b) }
+                } else {
+                    walletNamesOnDisk(network)
+                }
                 check(walletName in loaded || walletName in onDisk) {
                     "Wallet '$walletName' was not found on this network"
                 }
@@ -1631,7 +1636,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                         .distinct()
                     val next = candidates.firstOrNull { it in loaded } ?: candidates.firstOrNull()
                     check(next != null) { "The only wallet on this network cannot be deleted" }
-                    if (next !in loaded) {
+                    if (b != null && next !in loaded) {
                         guardStorage("Opening wallet '$next'") {
                             b.rpcCall(
                                 "loadwallet",
@@ -1642,7 +1647,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                     }
                     setActiveWalletName(next, network)
                 }
-                if (walletName in loaded) {
+                if (b != null && walletName in loaded) {
                     guardStorage("Unloading wallet '$walletName'") {
                         b.rpcCall(
                             "unloadwallet",
@@ -1652,7 +1657,10 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                     }
                 }
                 guardStorage("Deleting wallet '$walletName'") {
-                    val walletDir = RuntimeBackend.walletDirectory(b.dataDir, network)
+                    val walletDir = RuntimeBackend.walletDirectory(
+                        b?.dataDir ?: RuntimeBackend.dataDirectory(appContext),
+                        network
+                    )
                     val targets = listOf(
                         File(walletDir, walletName),
                         File(File(walletDir, "wallets"), walletName)
@@ -1671,7 +1679,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
 
     /** Pending sends for one wallet that Core does not yet report as settled; caller holds both locks. */
     private suspend fun unresolvedPendingSendsFor(
-        b: RuntimeBackend,
+        b: RuntimeBackend?,
         network: Network,
         walletName: String
     ): List<PendingSend> {
@@ -1680,7 +1688,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
             "Wallet '$walletName' has a damaged pending payment record. Check Transactions before you delete it."
         }
         val live = guardStorage("Loading pending payments") { store.live() }
-        if (live.isEmpty()) return live
+        if (live.isEmpty() || b == null) return live
         val stillPending = try {
             reconcilePending(live, WalletRpc(b, walletName))
         } catch (c: CancellationException) {
@@ -1756,6 +1764,37 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 wallets.optJSONObject(i)?.optString("name")?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
             }
         }
+    }
+
+    /** Wallet names found on disk for [network], used while the node is stopped. */
+    private fun walletNamesOnDisk(network: Network): Set<String> {
+        val base = if (network == Network.TESTNET) File(dataDir, "testnet3") else dataDir
+        val wallets = File(base, "wallets")
+        val dedicated = wallets.isDirectory
+        val dirs = buildList {
+            add(if (dedicated) wallets else base)
+            // A mainnet data dir can hold both the dedicated wallet dir and flat legacy wallets.
+            if (dedicated) add(base)
+        }
+        val names = mutableSetOf<String>()
+        for (dir in dirs) {
+            val entries = runCatching { dir.listFiles() }.getOrNull() ?: continue
+            for (entry in entries) {
+                if (entry.name.startsWith(".")) continue
+                when {
+                    entry.isDirectory -> {
+                        if (!BackupStagingCleanup.isMigrationWorkspaceName(entry.name) &&
+                            File(entry, "wallet.dat").isFile
+                        ) {
+                            names += entry.name
+                        }
+                    }
+                    entry.isFile -> if (isWalletFile(entry)) names += entry.name
+                    else -> Unit
+                }
+            }
+        }
+        return names
     }
 
     suspend fun createWalletBackup(destination: File, password: CharArray): WalletBackupManager.BackupResult =

@@ -108,22 +108,20 @@ fun WalletManagerPage(
                             }
                         }
                     }
-                    if (nodeRunning) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (!wallet.active) {
-                                TextButton(onClick = { onSwitch(wallet.name) }) { Text("Switch", color = Electric, fontSize = 12.sp) }
-                                if (wallet.loaded) {
-                                    TextButton(onClick = { onUnload(wallet.name) }) { Text("Unload", color = Danger, fontSize = 12.sp) }
-                                }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (nodeRunning && !wallet.active) {
+                            TextButton(onClick = { onSwitch(wallet.name) }) { Text("Switch", color = Electric, fontSize = 12.sp) }
+                            if (wallet.loaded) {
+                                TextButton(onClick = { onUnload(wallet.name) }) { Text("Unload", color = Danger, fontSize = 12.sp) }
                             }
-                            TextButton(onClick = { pendingDelete = wallet.name }) { Text("Delete", color = Danger, fontSize = 12.sp) }
                         }
+                        TextButton(onClick = { pendingDelete = wallet.name }) { Text("Delete", color = Danger, fontSize = 12.sp) }
                     }
                 }
             }
         }
         if (!nodeRunning) {
-            item { Text("Start the node to create, switch, unload or delete wallets.", color = Electric, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 4.dp)) }
+            item { Text("Start the node to create, switch or unload wallets. You can delete wallets while the node is stopped.", color = Electric, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 4.dp)) }
         }
         if (nodeRunning) {
             item {
@@ -151,8 +149,8 @@ fun WalletManagerPage(
                 Text(
                     "This permanently deletes the wallet file from this device. If you have no backup, " +
                         "the funds in this wallet cannot be recovered. If this is the active wallet, " +
-                        "the app switches to another wallet on this network first. You can create an " +
-                        "encrypted backup first.",
+                        "the app switches to another wallet on this network first." +
+                        if (nodeRunning) " You can create an encrypted backup first." else "",
                     fontSize = 12.sp
                 )
             },
@@ -164,10 +162,12 @@ fun WalletManagerPage(
             },
             dismissButton = {
                 Row {
-                    TextButton(onClick = {
-                        pendingDelete = null
-                        onBackup(name)
-                    }) { Text("Back up first", color = Electric) }
+                    if (nodeRunning) {
+                        TextButton(onClick = {
+                            pendingDelete = null
+                            onBackup(name)
+                        }) { Text("Back up first", color = Electric) }
+                    }
                     TextButton(onClick = { pendingDelete = null }) { Text("Cancel") }
                 }
             }
