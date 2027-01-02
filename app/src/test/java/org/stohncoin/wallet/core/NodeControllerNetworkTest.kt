@@ -1354,7 +1354,7 @@ class NodeControllerNetworkTest {
         assertNull(node.skippedPeer())
     }
 
-    private class WalletBackend(
+    private open class WalletBackend(
         loaded: List<String>,
         onDisk: List<String>,
         override val dataDir: File = File("/tmp/fake-wallets")
@@ -3053,6 +3053,43 @@ class NodeControllerNetworkTest {
                 else putString("active_wallet_name_MAINNET", previousPrefsActive)
             }.commit()
             tempDataDir.deleteRecursively()
+        }
+    }
+
+
+    @Test
+    fun failedActiveDeleteReportsNextWalletUnloadFailure() {
+        val tempRoot = java.nio.file.Files.createTempDirectory("delete-failed-rollback").toFile()
+        try {
+            File(tempRoot, "wallets/backup").apply {
+                mkdirs()
+                File(this, "wallet.dat").writeText("backup wallet")
+            }
+            // "shared" is loaded and on disk, but has no file, so deletion fails after the switch.
+            val backend = object : WalletBackend(
+                loaded = listOf("shared"),
+                onDisk = listOf("shared", "backup"),
+                dataDir = tempRoot
+            ) {
+                override suspend fun rpcCall(method: String, params: org.json.JSONArray, walletName: String?, readTimeoutMillis: Int): org.json.JSONObject {
+                    if (method == "unloadwallet" && params.optString(0) == "backup") {
+                        throw org.stohncoin.wallet.runtime.CoreRpcException("cannot unload backup")
+                    }
+                    return super.rpcCall(method, params, walletName, readTimeoutMillis)
+                }
+            }
+            withWalletBackend(backend, active = "shared") { node ->
+                val result = kotlinx.coroutines.runBlocking { node.deleteWallet("shared") }
+
+                assertFalse("delete must fail", result.deleted)
+                assertTrue(
+                    "warning must name the failed next-wallet unload",
+                    result.warning?.contains("Could not unload wallet 'backup'") == true
+                )
+                assertEquals("shared", activeWalletField().get(node))
+            }
+        } finally {
+            tempRoot.deleteRecursively()
         }
     }
 
