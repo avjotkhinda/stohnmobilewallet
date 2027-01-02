@@ -1375,12 +1375,22 @@ internal fun WalletHome(
                 border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF24394E))
             ) {
                 Column(Modifier.padding(20.dp)) {
+                    val context = LocalContext.current
+                    var hideBalance by remember { mutableStateOf(context.getSharedPreferences("appearance", android.content.Context.MODE_PRIVATE).getBoolean("hideBalance", false)) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Total Balance", color = DarkMuted, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        Icon(Icons.Default.Visibility, null, tint = DarkMuted, modifier = Modifier.size(17.dp))
+                        Icon(
+                            if (hideBalance) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            contentDescription = if (hideBalance) "Show balance" else "Hide balance",
+                            tint = DarkMuted,
+                            modifier = Modifier.size(17.dp).clickable {
+                                hideBalance = !hideBalance
+                                context.getSharedPreferences("appearance", android.content.Context.MODE_PRIVATE).edit().putBoolean("hideBalance", hideBalance).apply()
+                            }
+                        )
                     }
                     Spacer(Modifier.height(7.dp))
-                    Text(Amounts.format(balance), fontSize = 32.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    Text(if (hideBalance) "••••••" else Amounts.format(balance), fontSize = 32.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     Text("STOHN", color = Electric, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Text("Available in your Stohn wallet", color = DarkMuted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
                     Spacer(Modifier.height(18.dp))
