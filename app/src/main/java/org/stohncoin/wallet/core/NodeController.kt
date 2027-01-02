@@ -1623,7 +1623,8 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
 
     /** The wallet database file for [walletName] in the layout Core actually uses. */
     private suspend fun walletDatFile(b: RuntimeBackend?, network: Network, walletName: String): File? {
-        val entry = walletEntryPath(b?.dataDir ?: dataDir, network, walletName)
+        val coreOnDisk = if (b != null) runCatching { walletNamesOnDisk(b) }.getOrNull() else null
+        val entry = runCatching { walletEntryPath(b?.dataDir ?: dataDir, network, walletName, coreOnDisk) }.getOrNull() ?: return null
         return when {
             entry.isDirectory -> File(entry, "wallet.dat").takeIf { it.isFile }
             entry.isFile -> entry
@@ -1707,7 +1708,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 } else {
                     walletNamesOnDisk(network)
                 }
-                check(walletName in loaded || walletName in onDisk) {
+                check(walletName in loaded || walletName in onDisk || onDisk.any { File(it).name == walletName }) {
                     "Wallet '$walletName' was not found on this network"
                 }
                 check(unresolvedPendingSendsFor(b, network, walletName).isEmpty()) {
@@ -1755,7 +1756,8 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                         val target = walletEntryPath(
                             b?.dataDir ?: dataDir,
                             network,
-                            walletName
+                            walletName,
+                            onDisk
                         )
                         check(target.exists()) { "The wallet file for '$walletName' was not found on this device" }
                         val deleted = if (target.isDirectory) target.deleteRecursively() else target.delete()
@@ -2028,12 +2030,40 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
      * Resolves the wallet path Core actually uses. Core reports wallet names relative to its own
      * wallet directory, and [RuntimeBackend.walletDirectory] applies Core's wallet-directory rule,
      * so never infer the layout by matching directory contents.
+     *
+     * Core-reported names are validated before use: a reported path must resolve inside Core's
+     * wallet base directory, and there must be exactly one reported path whose final component
+     * matches [walletName]. Path traversal and ambiguous basename matches are rejected so a
+     * crafted report cannot select a different file.
      */
     private fun walletEntryPath(
         nodeDataDir: File,
         network: Network,
-        walletName: String
-    ): File = File(RuntimeBackend.walletDirectory(nodeDataDir, network), walletName)
+        walletName: String,
+        coreOnDisk: Set<String>? = null
+    ): File {
+        val walletDir = RuntimeBackend.walletDirectory(nodeDataDir, network)
+        val baseDir = RuntimeBackend.walletBaseDirectory(nodeDataDir, network)
+        val baseCanonical = canonicalFileOrNormalized(baseDir)
+        val reported = coreOnDisk
+        if (reported == null) {
+            return File(walletDir, walletName)
+        }
+        val matches = reported.filter { File(it).name == walletName }
+        val valid = matches.filter { name ->
+            val resolved = canonicalFileOrNormalized(File(walletDir, name))
+            resolved.path == baseCanonical.path ||
+                resolved.path.startsWith(baseCanonical.path + File.separator)
+        }
+        check(matches.isNotEmpty()) { "Wallet '$walletName' was not reported by Core" }
+        check(valid.isNotEmpty()) { "Core-reported wallet path for '$walletName' escapes the wallet directory" }
+        check(valid.size <= 1) { "Multiple Core-reported wallet paths for '$walletName'" }
+        return File(walletDir, valid.first())
+    }
+
+    /** Canonical file when possible, otherwise a normalized absolute path. */
+    private fun canonicalFileOrNormalized(file: File): File =
+        runCatching { file.canonicalFile }.getOrElse { file.absoluteFile.normalize() }
 
     suspend fun createWalletBackup(destination: File, password: CharArray): WalletBackupManager.BackupResult =
         walletMutex.withLock {

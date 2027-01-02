@@ -2927,26 +2927,27 @@ class NodeControllerNetworkTest {
                     File(this, "wallet.dat").writeText("wallet")
                 }
             }
-            // Core's wallet directory is `wallets`; the same name also exists in the legacy root.
+            // Core reports a wallet path that escapes the `wallets` folder, so the legacy root copy
+            // is Core's wallet even though the same name also exists under `wallets`.
             File(tempRoot, "wallets/shared").apply {
                 mkdirs()
-                File(this, "wallet.dat").writeText("core wallet")
+                File(this, "wallet.dat").writeText("decoy wallet")
             }
             File(tempRoot, "shared").apply {
                 mkdirs()
-                File(this, "wallet.dat").writeText("legacy wallet")
+                File(this, "wallet.dat").writeText("core wallet")
             }
             val backend = WalletBackend(
                 loaded = listOf("backup"),
-                onDisk = listOf("backup", "shared"),
+                onDisk = listOf("backup", "../shared"),
                 dataDir = tempRoot
             )
             withWalletBackend(backend, active = "backup") { node ->
                 val result = kotlinx.coroutines.runBlocking { node.deleteWallet("shared") }
 
                 assertTrue("Core's wallet must be deleted", result.deleted)
-                assertFalse("Core's wallet file must be gone", File(tempRoot, "wallets/shared").exists())
-                assertTrue("the legacy root copy must stay", File(tempRoot, "shared/wallet.dat").exists())
+                assertFalse("Core's wallet file must be gone", File(tempRoot, "shared").exists())
+                assertTrue("the wallets-folder copy must stay", File(tempRoot, "wallets/shared/wallet.dat").exists())
                 assertEquals("backup", activeWalletField().get(node))
             }
         } finally {
