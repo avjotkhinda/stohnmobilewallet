@@ -1849,14 +1849,15 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                         requirePrefsCommit(editor.commit(), "Saving the active wallet")
                         activeWalletSwitched = applyActiveWalletName(next, network)
                         if (!activeWalletSwitched) {
-                            // Reconcile the in-memory active wallet with the saved value so a failed
-                            // switch does not leave prefs and state out of sync.
-                            synchronized(scopeLock) {
-                                activeWalletName = next
-                                _activeWallet.value = next
-                            }
-                            runCatching { refreshBackupReminder() }
-                                .onFailure { Log.w("NodeController", "Could not refresh backup reminder after deleting '$walletName'", it) }
+                            // applyActiveWalletName returned false: the active network changed while
+                            // the delete ran, so the new network's scope must not be overwritten.
+                            // Revert the committed prefs for the network we operated on to the
+                            // current in-memory active wallet, so prefs and state agree, and keep
+                            // the switch reported as failed for the toast.
+                            val currentInMemory = synchronized(scopeLock) { activeWalletName }
+                            runCatching {
+                                prefs.edit().putString(walletNameKey(network), currentInMemory).commit()
+                            }.onFailure { Log.w("NodeController", "Could not revert the active wallet after a failed switch deleting '$walletName'", it) }
                         }
                         if (activeWalletSwitched) {
                             runCatching { refreshBackupReminder() }
