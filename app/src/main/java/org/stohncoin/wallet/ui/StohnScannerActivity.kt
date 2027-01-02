@@ -19,6 +19,7 @@ import android.os.Build
 import android.provider.MediaStore
 import android.util.AttributeSet
 import android.view.View
+import android.view.WindowManager
 import android.widget.ImageButton
 import android.widget.Toast
 import androidx.core.view.ViewCompat
@@ -48,6 +49,7 @@ class StohnScannerActivity : CaptureActivity() {
     private var galleryRunning = false
 
     override fun initializeContent(): DecoratedBarcodeView {
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
