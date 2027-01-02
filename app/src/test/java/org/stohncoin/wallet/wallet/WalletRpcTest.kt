@@ -658,7 +658,9 @@ class WalletRpcTest {
         assertTrue(params.getBoolean(3))
 
         assertEquals("an entry with no txid is not a transaction", 2, transactions.size)
-        val received = transactions[0]
+        val sent = transactions[0]
+        assertEquals("bbbb", sent.txid)
+        val received = transactions[1]
         assertEquals("aaaa", received.txid)
         assertEquals("receive", received.category)
         assertEquals(150_000_000L, received.amountSatoshis)
@@ -667,8 +669,6 @@ class WalletRpcTest {
         assertEquals("SaddrAlice", received.address)
         assertEquals(1794240000L, received.time)
 
-        val sent = transactions[1]
-        assertEquals("bbbb", sent.txid)
         assertEquals(-25_000_000L, sent.amountSatoshis)
         assertEquals(-1_000L, sent.feeSatoshis)
         assertEquals("", sent.address)
@@ -1093,10 +1093,10 @@ class WalletRpcTest {
 
         val txs = WalletRpc(runtime).transactions()
 
-        assertTrue(txs[0].conflictedOrAbandoned)
-        assertEquals(listOf("dd"), txs[0].conflicts)
+        assertFalse("an ordinary unconfirmed transaction is not conflicted", txs[0].conflictedOrAbandoned)
         assertTrue(txs[1].conflictedOrAbandoned)
-        assertFalse("an ordinary unconfirmed transaction is not conflicted", txs[2].conflictedOrAbandoned)
+        assertTrue(txs[2].conflictedOrAbandoned)
+        assertEquals(listOf("dd"), txs[2].conflicts)
     }
 
     @Test

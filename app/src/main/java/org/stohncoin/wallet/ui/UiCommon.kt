@@ -82,10 +82,16 @@ val DarkText = Color(0xFFF4F8FF)
 val DarkMuted = Color(0xFFB7C8DF)
 
 
-val Blue = Color(0xFF1687FF)
+val StohnBlue = Color(0xFF1687FF)
+val StohnElectric = Color(0xFF62C8FF)
+
+// Theme-aware accent colors: these read the selected theme during composition, so switching
+// themes updates every screen that uses them without separate plumbing.
+val Blue: Color get() = Appearance.scheme().primary
+val Electric: Color get() = Appearance.scheme().secondary
 
 
-val Electric = Color(0xFF62C8FF)
+
 
 
 val Success = Color(0xFF31D49A)
@@ -95,8 +101,8 @@ val Danger = Color(0xFFFF665F)
 
 
 val DarkScheme = darkColorScheme(
-    primary = Blue,
-    secondary = Electric,
+    primary = StohnBlue,
+    secondary = StohnElectric,
     background = DarkBg,
     surface = DarkSurface,
     onBackground = DarkText,
@@ -218,7 +224,8 @@ internal fun pinCheckError(verdict: AppAuthManager.PinVerdict): String? = when (
 
 
 @Composable
-fun AnimatedBackdrop(dark: Boolean, animate: Boolean = Appearance.animationEnabled.value) {
+fun AnimatedBackdrop(dark: Boolean) {
+    val animate = Appearance.animationEnabled.value
     val strength = if (dark) 1f else 0.45f
     // A slow breathing motion. When animation is disabled the value stays at 0 and the backdrop
     // is fully static, which saves battery on slower devices.

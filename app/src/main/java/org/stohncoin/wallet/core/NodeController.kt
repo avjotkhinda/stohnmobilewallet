@@ -1,6 +1,8 @@
 package org.stohncoin.wallet.core
 
+import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.PowerManager
@@ -2792,6 +2794,12 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         fun isIgnoringBatteryOptimizations(context: Context): Boolean =
             (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
                 .isIgnoringBatteryOptimizations(context.packageName)
+
+        /** True when Android has placed this app in the restricted background state. */
+        fun isBackgroundRestricted(context: Context): Boolean =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isBackgroundRestricted == true
+            } else false
 
         /** Asks for the exemption only when it is not granted, so automatic starts do not repeat. */
         fun requestBatteryOptimizationExemption(context: Context) {

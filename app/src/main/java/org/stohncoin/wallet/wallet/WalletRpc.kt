@@ -373,7 +373,7 @@ class WalletRpc(private val runtime: RuntimeBackend, private val walletName: Str
                     conflicts = parseConflictTxids(item.optJSONArray("walletconflicts"))
                 ).takeIf { it.txid.isNotBlank() }?.let(::add)
             }
-        }
+        }.reversed()
     }
 
     /** One connected peer as Core reports it in `getpeerinfo`. */

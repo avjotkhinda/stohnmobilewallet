@@ -300,7 +300,7 @@ fun StohnWalletScreen(
             pendingSendSubtractFee = false
         }
         route = when (route) {
-            "security", "node", "diagnostics" -> "settings"
+            "security", "node", "diagnostics", "appearance" -> "settings"
             "backup" -> backupFrom
             "txdetail" -> "activity"
             "addressbook" -> addressBookFrom
@@ -789,7 +789,7 @@ fun StohnWalletScreen(
 
     MaterialTheme(colorScheme = Appearance.scheme()) {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF06101C), DarkBg, Color(0xFF02070D))))) {
-            AnimatedBackdrop(true, Appearance.animationEnabled.value)
+            AnimatedBackdrop(true)
             Scaffold(
                 containerColor = Color.Transparent,
                 topBar = {
@@ -1309,6 +1309,7 @@ private fun AppHeader(route: String, onBack: () -> Unit, onActivity: () -> Unit)
         "node" -> "Node Status"
         "diagnostics" -> "Node Diagnostics"
         "security" -> "Security"
+        "appearance" -> "Appearance"
         "backup" -> "Backup Wallet"
         "txdetail" -> "Transaction"
         "sent" -> "Sent"

@@ -322,6 +322,7 @@ fun SettingsPage(
     var notificationPrivacy by remember { mutableStateOf(PaymentNotifier.isPrivacyEnabled(context)) }
     var notificationPermissionOn by remember { mutableStateOf(PaymentNotifier.notificationsAvailable(context)) }
     var batteryOptimizationIgnored by remember { mutableStateOf(NodeController.isIgnoringBatteryOptimizations(context)) }
+    var batteryBackgroundRestricted by remember { mutableStateOf(NodeController.isBackgroundRestricted(context)) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) {
@@ -334,6 +335,7 @@ fun SettingsPage(
     LifecycleResumeEffect(Unit) {
         notificationPermissionOn = PaymentNotifier.notificationsAvailable(context)
         batteryOptimizationIgnored = NodeController.isIgnoringBatteryOptimizations(context)
+        batteryBackgroundRestricted = NodeController.isBackgroundRestricted(context)
         onPauseOrDispose { }
     }
     LazyColumn(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
@@ -424,7 +426,11 @@ fun SettingsPage(
         item {
             SettingCard(
                 "Battery optimization",
-                if (batteryOptimizationIgnored) "Allowed · Tap to change in Android settings" else "Restricted · Tap to allow",
+                when {
+                    batteryOptimizationIgnored -> "Allowed · Tap to change in Android settings"
+                    batteryBackgroundRestricted -> "Restricted · Tap to allow"
+                    else -> "Optimized · Tap to allow"
+                },
                 Icons.Default.BatteryFull,
                 onClick = { NodeController.openBatteryOptimizationSettings(context) }
             )
