@@ -1635,6 +1635,18 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
         }
     }
 
+    /** Offline passkey check using the wallet file Core reports, or false when it cannot be read. */
+    private suspend fun checkPassphraseOffline(
+        b: RuntimeBackend?,
+        network: Network,
+        walletName: String,
+        passphrase: CharArray
+    ): Boolean {
+        val runtime = b ?: createOfflineWalletRuntime(network)
+        val source = walletDatFile(b, network, walletName) ?: return false
+        return CoreWalletMigration(runtime).checkPassphrase(source, passphrase)
+    }
+
     /**
      * True when the wallet [name] is encrypted, or null when it cannot be checked. A loaded
      * wallet uses Core's RPC answer; otherwise the wallet tool reads a copy of the file.
@@ -1680,9 +1692,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 }
             }
             val network = activeScope().network
-            val runtime = b ?: createOfflineWalletRuntime(network)
-            val source = walletDatFile(b, network, walletName) ?: return@withLock false
-            CoreWalletMigration(runtime).checkPassphrase(source, passphrase)
+            checkPassphraseOffline(b, network, walletName, passphrase)
         } finally {
             passphrase.fill('\u0000')
         }
