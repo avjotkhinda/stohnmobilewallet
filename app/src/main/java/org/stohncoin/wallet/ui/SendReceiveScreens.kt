@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -34,7 +35,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -126,7 +126,7 @@ fun SendPage(
     }
     // The passkey must never be persisted into saved state (it would outlive the process and
     // leak into the Activity's saved-state bundle), so it lives in a plain remember holder.
-    var passphrase by remember { mutableStateOf("") }
+    val passphraseState = remember { TextFieldState() }
     var estimate by remember { mutableStateOf<WalletRpc.FeeEstimate?>(null) }
     var feePreset by rememberSaveable { mutableStateOf(FeePreset.Automatic.name) }
     var customFeeText by rememberSaveable { mutableStateOf("") }
@@ -459,9 +459,16 @@ fun SendPage(
             )
         }
         if (info?.encrypted == true) item {
-            OutlinedTextField(
-                passphrase, { passphrase = filterPasswordInput(it) }, Modifier.fillMaxWidth(), label = { Text("Wallet passkey") },
-                singleLine = true, visualTransformation = PasswordVisualTransformation(),
+            val passInputTransformation = androidx.compose.foundation.text.input.InputTransformation {
+                val raw = toString()
+                val filtered = filterPasswordInput(raw)
+                if (filtered != raw) replace(0, length, filtered)
+            }
+            OutlinedSecureTextField(
+                state = passphraseState,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Wallet passkey") },
+                inputTransformation = passInputTransformation,
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     autoCorrectEnabled = false,
                     capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None
@@ -497,7 +504,7 @@ fun SendPage(
                 },
                 enabled = !busy && pending.isEmpty() && !corrupt && estimate != null &&
                     address.isNotBlank() && (Amounts.parse(amountText) ?: 0L) > 0L &&
-                    (info?.encrypted != true || passphrase.isNotEmpty()),
+                    (info?.encrypted != true || passphraseState.text.isNotEmpty()),
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 shape = RoundedCornerShape(16.dp)
             ) { Text("Review & Send", fontWeight = FontWeight.Bold) }
@@ -561,7 +568,7 @@ fun SendPage(
         val highFee = estimate?.let { isHighFee(it.feeSatoshis, it.recipientSatoshis) } == true
         var highFeeAck by remember { mutableStateOf(false) }
         AlertDialog(
-            onDismissRequest = { showConfirm = false; passphrase = "" },
+            onDismissRequest = { showConfirm = false; passphraseState.edit { replace(0, length, "") } },
             title = { Text("Confirm transaction", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -606,14 +613,14 @@ fun SendPage(
                     showConfirm = false
                     scope.launch {
                         onBusy(true)
-                        val passChars = if (info?.encrypted == true) passphrase.toCharArray() else null
+                        val passChars = if (info?.encrypted == true) passphraseState.text.toString().toCharArray() else null
                         // The writable copy now owns the passkey; dropping the text-field String
                         // here means the immutable copy is collectable before the RPC even starts.
-                        passphrase = ""
+                        passphraseState.edit { replace(0, length, "") }
                         try {
                             val txid = node.send(confirmed, passChars)
                             runCatching { withContext(Dispatchers.IO) { persistLabel(bookDir, address.trim(), label, addressBookKey) } }
-                            passphrase = ""
+                            passphraseState.edit { replace(0, length, "") }
                             if (onSent != null) {
                                 onSent(SentReceipt(txid, confirmed.recipientSatoshis, address.trim()))
                             } else {
@@ -632,7 +639,7 @@ fun SendPage(
                                     // not a failure, and a retry is not needed: show it as sent and refresh.
                                     // Core holds it, but it may not be one of this wallet's own transactions, so
                                     // the home screen and Transactions may not list it after the refresh below.
-                                    passphrase = ""
+                                    passphraseState.edit { replace(0, length, "") }
                                     if (onSent != null) {
                                         onSent(SentReceipt("", confirmed.recipientSatoshis, address.trim()))
                                     } else {
@@ -672,13 +679,13 @@ fun SendPage(
                             }
                         } finally {
                             passChars?.fill('\u0000')
-                            passphrase = ""
+                            passphraseState.edit { replace(0, length, "") }
                             onBusy(false)
                         }
                     }
                 }) { Text("Send") }
             },
-            dismissButton = { TextButton(onClick = { showConfirm = false; passphrase = "" }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { showConfirm = false; passphraseState.edit { replace(0, length, "") } }) { Text("Cancel") } }
         )
     }
 

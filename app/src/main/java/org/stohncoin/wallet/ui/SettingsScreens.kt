@@ -27,7 +27,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -865,12 +866,12 @@ internal fun SecurityPinDialog(
     onPinSaved: (String) -> Boolean,
     onLockDisabled: () -> Boolean
 ) {
-    var currentPin by remember { mutableStateOf("") }
-    var pin by remember { mutableStateOf("") }
-    var confirmPin by remember { mutableStateOf("") }
+    val currentPinState = remember { TextFieldState() }
+    val pinState = remember { TextFieldState() }
+    val confirmPinState = remember { TextFieldState() }
     var error by remember { mutableStateOf<String?>(null) }
     fun currentPinAccepted(): Boolean {
-        val message = pinCheckError(verifyCurrentPin(currentPin))
+        val message = pinCheckError(verifyCurrentPin(currentPinState.text.toString()))
         error = message
         return message == null
     }
@@ -879,8 +880,10 @@ internal fun SecurityPinDialog(
         confirmButton = {
             Button(onClick = {
                 if (hasPin && !currentPinAccepted()) return@Button
-                if (isValidPinSetup(pin, confirmPin)) {
-                    if (onPinSaved(pin)) onDismiss()
+                val pinValue = pinState.text.toString()
+                val confirmPinValue = confirmPinState.text.toString()
+                if (isValidPinSetup(pinValue, confirmPinValue)) {
+                    if (onPinSaved(pinValue)) onDismiss()
                 } else {
                     error = "PINs must match and be ${AppAuthManager.pinLengthText()} digits"
                 }
@@ -899,26 +902,38 @@ internal fun SecurityPinDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (hasPin) {
-                    OutlinedTextField(
-                        value = currentPin,
-                        onValueChange = { currentPin = filterPinInput(it); error = null },
+                    OutlinedSecureTextField(
+                        state = currentPinState,
                         label = { Text("Current PIN") },
-                        visualTransformation = PasswordVisualTransformation(),
+                        inputTransformation = androidx.compose.foundation.text.input.InputTransformation {
+                            error = null
+                            val raw = toString()
+                            val filtered = filterPinInput(raw)
+                            if (filtered != raw) replace(0, length, filtered)
+                        },
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword)
                     )
                 }
-                OutlinedTextField(
-                    value = pin,
-                    onValueChange = { pin = filterPinInput(it); error = null },
+                OutlinedSecureTextField(
+                    state = pinState,
                     label = { Text(if (hasPin) "New PIN (${AppAuthManager.pinLengthText()} digits)" else "Enter PIN (${AppAuthManager.pinLengthText()} digits)") },
-                    visualTransformation = PasswordVisualTransformation(),
+                    inputTransformation = androidx.compose.foundation.text.input.InputTransformation {
+                        error = null
+                        val raw = toString()
+                        val filtered = filterPinInput(raw)
+                        if (filtered != raw) replace(0, length, filtered)
+                    },
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword)
                 )
-                OutlinedTextField(
-                    value = confirmPin,
-                    onValueChange = { confirmPin = filterPinInput(it); error = null },
+                OutlinedSecureTextField(
+                    state = confirmPinState,
                     label = { Text("Confirm PIN") },
-                    visualTransformation = PasswordVisualTransformation(),
+                    inputTransformation = androidx.compose.foundation.text.input.InputTransformation {
+                        error = null
+                        val raw = toString()
+                        val filtered = filterPinInput(raw)
+                        if (filtered != raw) replace(0, length, filtered)
+                    },
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword)
                 )
                 error?.let { Text(it, color = Danger, fontSize = 11.sp) }
@@ -971,13 +986,13 @@ private fun BiometricPinDialog(
     verifyCurrentPin: (String) -> AppAuthManager.PinVerdict,
     onConfirmed: () -> Boolean
 ) {
-    var currentPin by remember { mutableStateOf("") }
+    val currentPinState = remember { TextFieldState() }
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
             Button(onClick = {
-                val message = pinCheckError(verifyCurrentPin(currentPin))
+                val message = pinCheckError(verifyCurrentPin(currentPinState.text.toString()))
                 if (message != null) {
                     error = message
                     return@Button
@@ -992,11 +1007,15 @@ private fun BiometricPinDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(message, color = DarkMuted, fontSize = 12.sp)
-                OutlinedTextField(
-                    value = currentPin,
-                    onValueChange = { currentPin = filterPinInput(it); error = null },
+                OutlinedSecureTextField(
+                    state = currentPinState,
                     label = { Text("Current PIN") },
-                    visualTransformation = PasswordVisualTransformation(),
+                    inputTransformation = androidx.compose.foundation.text.input.InputTransformation {
+                        error = null
+                        val raw = toString()
+                        val filtered = filterPinInput(raw)
+                        if (filtered != raw) replace(0, length, filtered)
+                    },
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword)
                 )
                 error?.let { Text(it, color = Danger, fontSize = 11.sp) }
@@ -1018,19 +1037,28 @@ fun BackupPage(
     onVerify: () -> Unit,
     onUpgrade: () -> Unit
 ) {
+    val passwordState = remember { TextFieldState(password) }
+    LaunchedEffect(password) {
+        if (passwordState.text.toString() != password) {
+            passwordState.edit { replace(0, length, password) }
+        }
+    }
     LazyColumn(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Text("Backup Wallet", fontSize = 25.sp, fontWeight = FontWeight.Bold); Text("Export or restore an encrypted wallet backup", color = DarkMuted, fontSize = 12.sp) }
         item {
             Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF0A1722)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1D2F3E))) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Backup password", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                    OutlinedTextField(
-                        password,
-                        { onPasswordChange(filterPasswordInput(it)) },
+                    OutlinedSecureTextField(
+                        state = passwordState,
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("Use a strong backup password") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        inputTransformation = androidx.compose.foundation.text.input.InputTransformation {
+                            val raw = toString()
+                            val filtered = filterPasswordInput(raw)
+                            if (filtered != raw) replace(0, length, filtered)
+                            onPasswordChange(toString())
+                        },
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrectEnabled = false, capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None),
                         shape = RoundedCornerShape(14.dp)
                     )
@@ -1169,19 +1197,22 @@ fun SecurityDialog(node: NodeController, info: WalletRpc.WalletInfoSnapshot?, on
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val encrypted = info?.encrypted == true
-    var oldPass by remember { mutableStateOf("") }
-    var newPass by remember { mutableStateOf("") }
-    var confirmPass by remember { mutableStateOf("") }
+    val oldPassState = remember { TextFieldState() }
+    val newPassState = remember { TextFieldState() }
+    val confirmPassState = remember { TextFieldState() }
     var working by remember { mutableStateOf(false) }
     AlertDialog(onDismissRequest = onDismiss, confirmButton = {
         Button(onClick = {
-            if (newPass.length < 8) { Toast.makeText(context, "Use at least 8 characters", Toast.LENGTH_SHORT).show(); return@Button }
-            if (newPass != confirmPass) { Toast.makeText(context, "Passkeys do not match", Toast.LENGTH_SHORT).show(); return@Button }
-            if (encrypted && newPass == oldPass) { Toast.makeText(context, "New passkey must be different from the current passkey", Toast.LENGTH_SHORT).show(); return@Button }
+            val newPassValue = newPassState.text.toString()
+            val confirmPassValue = confirmPassState.text.toString()
+            val oldPassValue = oldPassState.text.toString()
+            if (newPassValue.length < 8) { Toast.makeText(context, "Use at least 8 characters", Toast.LENGTH_SHORT).show(); return@Button }
+            if (newPassValue != confirmPassValue) { Toast.makeText(context, "Passkeys do not match", Toast.LENGTH_SHORT).show(); return@Button }
+            if (encrypted && newPassValue == oldPassValue) { Toast.makeText(context, "New passkey must be different from the current passkey", Toast.LENGTH_SHORT).show(); return@Button }
             scope.launch {
                 working = true
-                val oldChars = if (encrypted) oldPass.toCharArray() else null
-                val newChars = newPass.toCharArray()
+                val oldChars = if (encrypted) oldPassValue.toCharArray() else null
+                val newChars = newPassValue.toCharArray()
                 try {
                     if (encrypted) node.changeWalletPassphrase(oldChars!!, newChars)
                     else node.setWalletPassphrase(newChars)
@@ -1192,35 +1223,52 @@ fun SecurityDialog(node: NodeController, info: WalletRpc.WalletInfoSnapshot?, on
                 } finally {
                     oldChars?.fill('\u0000')
                     newChars.fill('\u0000')
-                    oldPass = ""
-                    newPass = ""
-                    confirmPass = ""
+                    oldPassState.edit { replace(0, length, "") }
+                    newPassState.edit { replace(0, length, "") }
+                    confirmPassState.edit { replace(0, length, "") }
                     working = false
                 }
             }
         }, enabled = !working) { Text(if (working) "Working…" else if (encrypted) "Change passkey" else "Set passkey") }
     }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }, title = { Text(if (encrypted) "Change wallet passkey" else "Add wallet passkey", fontWeight = FontWeight.Black) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (encrypted) OutlinedTextField(
-                oldPass, { oldPass = filterPasswordInput(it) }, Modifier.fillMaxWidth(), label = { Text("Current passkey") },
-                singleLine = true, visualTransformation = PasswordVisualTransformation(),
+            if (encrypted) OutlinedSecureTextField(
+                state = oldPassState,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Current passkey") },
+                inputTransformation = androidx.compose.foundation.text.input.InputTransformation {
+                    val raw = toString()
+                    val filtered = filterPasswordInput(raw)
+                    if (filtered != raw) replace(0, length, filtered)
+                },
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     autoCorrectEnabled = false,
                     capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None
                 )
             )
-            OutlinedTextField(
-                newPass, { newPass = filterPasswordInput(it) }, Modifier.fillMaxWidth(),
-                label = { Text(if (encrypted) "New passkey" else "Passkey") }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
+            OutlinedSecureTextField(
+                state = newPassState,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(if (encrypted) "New passkey" else "Passkey") },
+                inputTransformation = androidx.compose.foundation.text.input.InputTransformation {
+                    val raw = toString()
+                    val filtered = filterPasswordInput(raw)
+                    if (filtered != raw) replace(0, length, filtered)
+                },
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     autoCorrectEnabled = false,
                     capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None
                 )
             )
-            OutlinedTextField(
-                confirmPass, { confirmPass = filterPasswordInput(it) }, Modifier.fillMaxWidth(), label = { Text("Confirm passkey") },
-                singleLine = true, visualTransformation = PasswordVisualTransformation(),
+            OutlinedSecureTextField(
+                state = confirmPassState,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Confirm passkey") },
+                inputTransformation = androidx.compose.foundation.text.input.InputTransformation {
+                    val raw = toString()
+                    val filtered = filterPasswordInput(raw)
+                    if (filtered != raw) replace(0, length, filtered)
+                },
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     autoCorrectEnabled = false,
                     capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None

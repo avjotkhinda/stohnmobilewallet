@@ -26,7 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -103,7 +103,7 @@ fun WalletSetupPage(
     var createdName by rememberSaveable(sessionKey) { mutableStateOf(walletName) }
 
     // Backup
-    var backupPassword by remember { mutableStateOf("") }
+    val backupPasswordState = remember { TextFieldState() }
     var backupSaved by remember { mutableStateOf(false) }
     var backupError by remember { mutableStateOf<String?>(null) }
     var backupUri by remember { mutableStateOf<Uri?>(null) }
@@ -112,16 +112,16 @@ fun WalletSetupPage(
     var verifyingBackup by remember { mutableStateOf(false) }
 
     // Wallet passkey
-    var passkey by remember { mutableStateOf("") }
-    var passkeyConfirm by remember { mutableStateOf("") }
+    val passkeyState = remember { TextFieldState() }
+    val passkeyConfirmState = remember { TextFieldState() }
     var passkeyError by remember { mutableStateOf<String?>(null) }
     // Tracked separately from the wallet's encrypted flag, which is re-read on every
     // composition below, so a wallet that becomes encrypted elsewhere is not missed.
     var passkeySetLocally by rememberSaveable(sessionKey) { mutableStateOf(false) }
 
     // App security
-    var pin by remember { mutableStateOf("") }
-    var pinConfirm by remember { mutableStateOf("") }
+    val pinState = remember { TextFieldState() }
+    val pinConfirmState = remember { TextFieldState() }
     var pinError by remember { mutableStateOf<String?>(null) }
     var appLockSet by remember { mutableStateOf(runCatching { AppAuthManager.hasPin(context) }.getOrDefault(false)) }
     val passkeyLength = 8
@@ -138,7 +138,7 @@ fun WalletSetupPage(
         }
         scope.launch {
             working = true
-            val passChars = backupPassword.toCharArray()
+            val passChars = backupPasswordState.text.toString().toCharArray()
             try {
                 if (writeBackup != null) writeBackup(context, uri, passChars)
                 else saveWalletBackupToUri(context, node, uri, passChars)
@@ -162,11 +162,11 @@ fun WalletSetupPage(
             // The wallet already exists by the backup step. Going back to the name step would
             // ask to create it again, so close setup and keep the created wallet active.
             step == WalletSetupSteps.BACKUP -> {
-                backupPassword = ""
+                backupPasswordState.edit { replace(0, length, "") }
                 onFinished()
             }
             step == WalletSetupSteps.PASSKEY -> {
-                backupPassword = ""
+                backupPasswordState.edit { replace(0, length, "") }
                 step = WalletSetupSteps.BACKUP
             }
             step == WalletSetupSteps.APP_LOCK || step == WalletSetupSteps.DONE -> onFinished()
@@ -280,13 +280,16 @@ fun WalletSetupPage(
                         if (!walletReady) {
                             WalletLoadStatus(walletLoadError, onRetryWallet, enabled = !working, accent = Blue)
                         }
-                        OutlinedTextField(
-                            value = backupPassword,
-                            onValueChange = { backupPassword = filterPasswordInput(it); backupError = null },
+                        OutlinedSecureTextField(
+                            state = backupPasswordState,
                             modifier = Modifier.fillMaxWidth(),
                             label = { Text("Backup password") },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
+                            inputTransformation = androidx.compose.foundation.text.input.InputTransformation {
+                                backupError = null
+                                val raw = toString()
+                                val filtered = filterPasswordInput(raw)
+                                if (filtered != raw) replace(0, length, filtered)
+                            },
                             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                             shape = RoundedCornerShape(14.dp)
                         )
@@ -296,7 +299,7 @@ fun WalletSetupPage(
                             color = DarkMuted,
                             fontSize = 10.sp
                         )
-                        backupPasswordWarning(backupPassword)?.let { warning ->
+                        backupPasswordWarning(backupPasswordState.text.toString())?.let { warning ->
                             Text(warning, color = Color(0xFFE9B455), fontSize = 10.sp)
                         }
                         Button(
@@ -305,7 +308,7 @@ fun WalletSetupPage(
                                 backupLauncher.launch("stohn-wallet-backup.dat")
                             },
                             enabled = walletReady && !working && !backupSaved &&
-                                isValidBackupPassword(backupPassword),
+                                isValidBackupPassword(backupPasswordState.text.toString()),
                             modifier = Modifier.fillMaxWidth().height(50.dp),
                             shape = RoundedCornerShape(15.dp)
                         ) { Text(if (working) "Saving…" else "Choose location and save backup") }
@@ -335,12 +338,12 @@ fun WalletSetupPage(
                                     val uri = backupUri ?: return@OutlinedButton
                                     scope.launch {
                                         verifyingBackup = true
-                                        val chars = backupPassword.toCharArray()
+                                        val chars = backupPasswordState.text.toString().toCharArray()
                                         try {
                                             val verification = verifySavedBackup(context, node, uri, chars)
                                             backupVerification = verification
                                             backupVerifyError = null
-                                            backupPassword = ""
+                                            backupPasswordState.edit { replace(0, length, "") }
                                             toast(context, "Backup verified")
                                         } catch (t: Throwable) {
                                             backupVerification = null
@@ -352,7 +355,7 @@ fun WalletSetupPage(
                                     }
                                 },
                                 enabled = backupUri != null && !verifyingBackup && !working &&
-                                    isValidBackupPassword(backupPassword),
+                                    isValidBackupPassword(backupPasswordState.text.toString()),
                                 modifier = Modifier.fillMaxWidth().height(44.dp),
                                 shape = RoundedCornerShape(15.dp)
                             ) { Text(if (verifyingBackup) "Verifying…" else "Verify backup") }
@@ -367,13 +370,13 @@ fun WalletSetupPage(
                         }
                         backupError?.let { Text("Backup failed: $it", color = Danger, fontSize = 11.sp) }
                         Button(
-                            onClick = { backupPassword = ""; advance(WalletSetupSteps.BACKUP) },
+                            onClick = { backupPasswordState.edit { replace(0, length, "") }; advance(WalletSetupSteps.BACKUP) },
                             enabled = walletReady && !working,
                             modifier = Modifier.fillMaxWidth().height(50.dp),
                             shape = RoundedCornerShape(15.dp)
                         ) { Text("Continue") }
                         TextButton(
-                            onClick = { backupPassword = ""; advance(WalletSetupSteps.BACKUP) },
+                            onClick = { backupPasswordState.edit { replace(0, length, "") }; advance(WalletSetupSteps.BACKUP) },
                             enabled = walletReady && !working
                         ) {
                             Text("Skip this step for now", color = DarkMuted, fontSize = 12.sp)
@@ -406,23 +409,29 @@ fun WalletSetupPage(
                             if (!walletReady) {
                                 WalletLoadStatus(walletLoadError, onRetryWallet, enabled = !working)
                             }
-                            OutlinedTextField(
-                                value = passkey,
-                                onValueChange = { passkey = filterPasswordInput(it); passkeyError = null },
+                            OutlinedSecureTextField(
+                                state = passkeyState,
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text("Passkey") },
-                                singleLine = true,
-                                visualTransformation = PasswordVisualTransformation(),
+                                inputTransformation = androidx.compose.foundation.text.input.InputTransformation {
+                                    passkeyError = null
+                                    val raw = toString()
+                                    val filtered = filterPasswordInput(raw)
+                                    if (filtered != raw) replace(0, length, filtered)
+                                },
                                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                                 shape = RoundedCornerShape(14.dp)
                             )
-                            OutlinedTextField(
-                                value = passkeyConfirm,
-                                onValueChange = { passkeyConfirm = filterPasswordInput(it); passkeyError = null },
+                            OutlinedSecureTextField(
+                                state = passkeyConfirmState,
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text("Confirm passkey") },
-                                singleLine = true,
-                                visualTransformation = PasswordVisualTransformation(),
+                                inputTransformation = androidx.compose.foundation.text.input.InputTransformation {
+                                    passkeyError = null
+                                    val raw = toString()
+                                    val filtered = filterPasswordInput(raw)
+                                    if (filtered != raw) replace(0, length, filtered)
+                                },
                                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                                 shape = RoundedCornerShape(14.dp)
                             )
@@ -436,18 +445,18 @@ fun WalletSetupPage(
                             Button(
                                 onClick = {
                                     when {
-                                        passkey.length < passkeyLength ->
+                                        passkeyState.text.length < passkeyLength ->
                                             passkeyError = "Use at least $passkeyLength characters"
-                                        passkey != passkeyConfirm ->
+                                        passkeyState.text.toString() != passkeyConfirmState.text.toString() ->
                                             passkeyError = "The passkeys do not match"
                                         else -> scope.launch {
                                             working = true
-                                            val chars = passkey.toCharArray()
+                                            val chars = passkeyState.text.toString().toCharArray()
                                             try {
                                                 node.setWalletPassphrase(chars)
                                                 passkeySetLocally = true
-                                                passkey = ""
-                                                passkeyConfirm = ""
+                                                passkeyState.edit { replace(0, length, "") }
+                                                passkeyConfirmState.edit { replace(0, length, "") }
                                                 passkeyError = null
                                                 toast(context, "Wallet passkey set")
                                             } catch (t: Throwable) {
@@ -459,7 +468,7 @@ fun WalletSetupPage(
                                         }
                                     }
                                 },
-                                enabled = !working && walletReady && passkey.isNotEmpty(),
+                                enabled = !working && walletReady && passkeyState.text.isNotEmpty(),
                                 modifier = Modifier.fillMaxWidth().height(50.dp),
                                 shape = RoundedCornerShape(15.dp)
                             ) { Text(if (working) "Setting…" else "Set wallet passkey") }
@@ -496,23 +505,29 @@ fun WalletSetupPage(
                                 color = DarkMuted,
                                 fontSize = 12.sp
                             )
-                            OutlinedTextField(
-                                value = pin,
-                                onValueChange = { pin = filterPinInput(it); pinError = null },
+                            OutlinedSecureTextField(
+                                state = pinState,
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text("PIN (${AppAuthManager.pinLengthText()} digits)") },
-                                singleLine = true,
-                                visualTransformation = PasswordVisualTransformation(),
+                                inputTransformation = androidx.compose.foundation.text.input.InputTransformation {
+                                    pinError = null
+                                    val raw = toString()
+                                    val filtered = filterPinInput(raw)
+                                    if (filtered != raw) replace(0, length, filtered)
+                                },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                                 shape = RoundedCornerShape(14.dp)
                             )
-                            OutlinedTextField(
-                                value = pinConfirm,
-                                onValueChange = { pinConfirm = filterPinInput(it); pinError = null },
+                            OutlinedSecureTextField(
+                                state = pinConfirmState,
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text("Confirm PIN") },
-                                singleLine = true,
-                                visualTransformation = PasswordVisualTransformation(),
+                                inputTransformation = androidx.compose.foundation.text.input.InputTransformation {
+                                    pinError = null
+                                    val raw = toString()
+                                    val filtered = filterPinInput(raw)
+                                    if (filtered != raw) replace(0, length, filtered)
+                                },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                                 shape = RoundedCornerShape(14.dp)
                             )
@@ -524,17 +539,19 @@ fun WalletSetupPage(
                             pinError?.let { Text(it, color = Danger, fontSize = 11.sp) }
                             Button(
                                 onClick = {
-                                    if (!isValidPinSetup(pin, pinConfirm)) {
+                                    val pinValue = pinState.text.toString()
+                                    val pinConfirmValue = pinConfirmState.text.toString()
+                                    if (!isValidPinSetup(pinValue, pinConfirmValue)) {
                                         pinError =
                                             "The PINs must match and be ${AppAuthManager.pinLengthText()} digits"
                                     } else {
                                         runCatching {
-                                            AppAuthManager.setPin(context, pin)
+                                            AppAuthManager.setPin(context, pinValue)
                                         }
                                             .onSuccess { saved ->
                                                 if (saved) {
-                                                    pin = ""
-                                                    pinConfirm = ""
+                                                    pinState.edit { replace(0, length, "") }
+                                                    pinConfirmState.edit { replace(0, length, "") }
                                                     pinError = null
                                                     appLockSet = true
                                                     toast(context, "App lock is on")
@@ -547,7 +564,7 @@ fun WalletSetupPage(
                                             }
                                     }
                                 },
-                                enabled = !working && pin.isNotEmpty(),
+                                enabled = !working && pinState.text.isNotEmpty(),
                                 modifier = Modifier.fillMaxWidth().height(50.dp),
                                 shape = RoundedCornerShape(15.dp)
                             ) { Text("Turn on app lock") }

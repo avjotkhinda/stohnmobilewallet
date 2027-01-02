@@ -35,7 +35,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -130,7 +130,7 @@ fun TransactionDetailPage(
     var bumpQuote by remember { mutableStateOf<WalletRpc.FeeBumpQuote?>(null) }
     var bumpError by remember { mutableStateOf<String?>(null) }
     var bumpBusy by remember { mutableStateOf(false) }
-    var bumpPassphrase by remember { mutableStateOf("") }
+    val bumpPassphraseState = remember { TextFieldState() }
     var bumpAttempt by remember { mutableIntStateOf(0) }
     var bumpCustom by remember { mutableStateOf(false) }
     var bumpFeeText by remember { mutableStateOf("") }
@@ -142,13 +142,13 @@ fun TransactionDetailPage(
         "Enter a fee rate in STOHN per kB"
     } else null
     val bumpCanPreview = !bumpBusy && (!bumpCustom || bumpRateSatPerKb != null) &&
-        (!needsPasskey || bumpPassphrase.isNotEmpty())
+        (!needsPasskey || bumpPassphraseState.text.isNotEmpty())
     LaunchedEffect(bumpOpen, bumpAttempt) {
         if (!bumpOpen || !bumpQueryReady) return@LaunchedEffect
         val gateway = bumpGateway ?: return@LaunchedEffect
         bumpBusy = true
         bumpError = null
-        val passChars = if (needsPasskey) bumpPassphrase.toCharArray() else null
+        val passChars = if (needsPasskey) bumpPassphraseState.text.toString().toCharArray() else null
         try {
             runCatching { gateway.prepareFeeBump(tx.txid, bumpQueryRate, passChars) }
                 .onSuccess { bumpQuote = it }
@@ -234,7 +234,7 @@ fun TransactionDetailPage(
                                     bumpOpen = true
                                     bumpQuote = null
                                     bumpError = null
-                                    bumpPassphrase = ""
+                                    bumpPassphraseState.edit { replace(0, length, "") }
                                     bumpCustom = false
                                     bumpFeeText = ""
                                     bumpQueryRate = null
@@ -291,7 +291,7 @@ fun TransactionDetailPage(
         val closeDialog = {
             if (!bumpBusy) {
                 bumpOpen = false
-                bumpPassphrase = ""
+                bumpPassphraseState.edit { replace(0, length, "") }
             }
         }
         AlertDialog(
@@ -312,7 +312,7 @@ fun TransactionDetailPage(
                                         if (custom) {
                                             bumpQueryReady = false
                                         } else {
-                                            bumpQueryReady = !needsPasskey || bumpPassphrase.isNotEmpty()
+                                            bumpQueryReady = !needsPasskey || bumpPassphraseState.text.isNotEmpty()
                                             if (bumpQueryReady) bumpAttempt++
                                         }
                                     }
@@ -354,16 +354,16 @@ fun TransactionDetailPage(
                         Text("Core chooses the higher fee from its own estimate.", color = DarkMuted, fontSize = 11.sp)
                     }
                     if (needsPasskey) {
-                        OutlinedTextField(
-                            value = bumpPassphrase,
-                            onValueChange = {
-                                bumpPassphrase = filterPasswordInput(it)
-                                if (bumpError != null) bumpError = null
-                            },
+                        OutlinedSecureTextField(
+                            state = bumpPassphraseState,
                             modifier = Modifier.fillMaxWidth(),
                             label = { Text("Wallet passkey") },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
+                            inputTransformation = androidx.compose.foundation.text.input.InputTransformation {
+                                if (bumpError != null) bumpError = null
+                                val raw = toString()
+                                val filtered = filterPasswordInput(raw)
+                                if (filtered != raw) replace(0, length, filtered)
+                            },
                             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                                 autoCorrectEnabled = false,
                                 capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None
@@ -418,14 +418,14 @@ fun TransactionDetailPage(
                     }
                 } else {
                     Button(
-                        enabled = !bumpBusy && (!needsPasskey || bumpPassphrase.isNotEmpty()),
+                        enabled = !bumpBusy && (!needsPasskey || bumpPassphraseState.text.isNotEmpty()),
                         onClick = {
                             val gateway = bumpGateway ?: return@Button
                             scope.launch {
                                 bumpBusy = true
                                 bumpError = null
-                                val passChars = if (needsPasskey) bumpPassphrase.toCharArray() else null
-                                bumpPassphrase = ""
+                                val passChars = if (needsPasskey) bumpPassphraseState.text.toString().toCharArray() else null
+                                bumpPassphraseState.edit { replace(0, length, "") }
                                 var newTxid: String? = null
                                 try {
                                     newTxid = gateway.sendFeeBump(quote, passChars)
