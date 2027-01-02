@@ -1602,25 +1602,6 @@ internal fun deleteWalletToastMessage(
     }
 }
 
-// Aliases kept so the delete-success toast stays testable under the names used elsewhere.
-internal fun deleteWalletSuccessToastMessage(
-    walletName: String,
-    appDataCleared: Boolean,
-    activeWalletSwitched: Boolean
-): String = deleteWalletToastMessage(walletName, appDataCleared, activeWalletSwitched)
-
-internal fun deleteToastMessage(
-    walletName: String,
-    appDataCleared: Boolean,
-    activeWalletSwitched: Boolean
-): String = deleteWalletToastMessage(walletName, appDataCleared, activeWalletSwitched)
-
-internal fun walletDeleteToastMessage(
-    walletName: String,
-    appDataCleared: Boolean,
-    activeWalletSwitched: Boolean
-): String = deleteWalletToastMessage(walletName, appDataCleared, activeWalletSwitched)
-
 internal fun restoreToastMessage(
     walletLoaded: Boolean,
     labelsRestored: Boolean,
