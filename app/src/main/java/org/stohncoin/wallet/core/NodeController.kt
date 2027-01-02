@@ -489,14 +489,18 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
      * network has none, so setup asks for the first wallet name; an existing wallet is reused.
      */
     private fun hasWalletOnDisk(network: Network): Boolean {
-        val walletDir = RuntimeBackend.walletDirectory(dataDir, network)
+        val base = RuntimeBackend.walletBaseDirectory(dataDir, network)
+        val dedicated = File(base, "wallets").isDirectory
+        val walletDir = if (dedicated) File(base, "wallets") else base
         val entries = runCatching { walletDir.listFiles() }.getOrNull() ?: return false
         return entries.any { entry ->
             when {
                 entry.isDirectory ->
-                    !BackupStagingCleanup.isMigrationWorkspaceName(entry.name) &&
-                        File(entry, "wallet.dat").isFile
-                entry.isFile -> isWalletFile(entry)
+                    dedicated || (
+                        !BackupStagingCleanup.isMigrationWorkspaceName(entry.name) &&
+                            File(entry, "wallet.dat").isFile
+                        )
+                entry.isFile -> dedicated || isWalletFile(entry)
                 else -> false
             }
         }
@@ -1736,7 +1740,7 @@ class NodeController private constructor(context: Context) : SendGateway, FeeBum
                 try {
                     if (wasLoaded) {
                         guardStorage("Unloading wallet '$walletName'") {
-                            b!!.rpcCall(
+                            b.rpcCall(
                                 "unloadwallet",
                                 org.json.JSONArray().put(walletName),
                                 readTimeoutMillis = RuntimeBackend.LOAD_WALLET_READ_TIMEOUT_MILLIS

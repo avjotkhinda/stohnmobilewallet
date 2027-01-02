@@ -70,6 +70,7 @@
 ./app/src/main/java/org/stohncoin/wallet/ui/StohnWalletScreen.kt
 ./app/src/main/java/org/stohncoin/wallet/ui/TransactionScreens.kt
 ./app/src/main/java/org/stohncoin/wallet/ui/UiCommon.kt
+./app/src/main/java/org/stohncoin/wallet/ui/WalletDeleteAuthDialog.kt
 ./app/src/main/java/org/stohncoin/wallet/ui/WalletSetupScreen.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/AddressBook.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/AddressPoisoning.kt
@@ -81,6 +82,7 @@
 ./app/src/main/java/org/stohncoin/wallet/wallet/BackupStagingCleanup.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/BackupVerifier.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/CoreWalletMigration.kt
+./app/src/main/java/org/stohncoin/wallet/wallet/CoreWalletPassphrase.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/ReceiveAddressBook.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/Scrypt.kt
 ./app/src/main/java/org/stohncoin/wallet/wallet/StorageFailureException.kt
@@ -106,6 +108,7 @@
 ./app/src/main/res/xml/network_security_config.xml
 ./app/src/test/java/org/stohncoin/wallet/core/AppUpdateTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/FeeBumpPendingParityTest.kt
+./app/src/test/java/org/stohncoin/wallet/core/NodeControllerBatteryOptimizationPromptTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/NodeControllerDebugHookTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/NodeControllerLockTest.kt
 ./app/src/test/java/org/stohncoin/wallet/core/NodeControllerNetworkTest.kt
@@ -177,8 +180,12 @@
 ./app/src/test/java/org/stohncoin/wallet/ui/TransactionDetailPageTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/UiCommonShareCopyFailureTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/WalletCreateRegressionTest.kt
+./app/src/test/java/org/stohncoin/wallet/ui/WalletDeleteAuthDecisionTest.kt
+./app/src/test/java/org/stohncoin/wallet/ui/WalletDeleteAuthDialogTest.kt
+./app/src/test/java/org/stohncoin/wallet/ui/WalletDeleteBackupTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/WalletHomePendingSendTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/WalletHomeSkippedPeerTest.kt
+./app/src/test/java/org/stohncoin/wallet/ui/WalletManagerDeleteDialogTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/WalletSetupCompletionScreenTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/WalletSetupFlowTest.kt
 ./app/src/test/java/org/stohncoin/wallet/ui/WalletSetupStepOrderTest.kt
@@ -204,7 +211,9 @@
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupStagingCleanupTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupVerificationTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/BackupVerifierTest.kt
+./app/src/test/java/org/stohncoin/wallet/wallet/CoreMasterKeyFixture.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/CoreWalletMigrationImportTest.kt
+./app/src/test/java/org/stohncoin/wallet/wallet/CoreWalletPassphraseTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/ReceiveAddressBookTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/ScryptTest.kt
 ./app/src/test/java/org/stohncoin/wallet/wallet/StorageFailureTest.kt
