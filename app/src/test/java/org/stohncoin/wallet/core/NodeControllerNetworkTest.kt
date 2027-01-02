@@ -3002,4 +3002,58 @@ class NodeControllerNetworkTest {
             override fun apply() { if (!fail) real.apply() }
         }
     }
+
+    @Test
+    fun stoppedNodeOfflinePasskeyFailsWhenPasskeyIsEmpty() {
+        val node = node()
+        val dataDirField = NodeController::class.java.getDeclaredField("dataDir").apply { isAccessible = true }
+        val backendField = NodeController::class.java.getDeclaredField("backend").apply { isAccessible = true }
+        val activeField = activeWalletField()
+        val flowField = NodeController::class.java.getDeclaredField("_activeWallet").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val flow = flowField.get(node) as kotlinx.coroutines.flow.MutableStateFlow<String?>
+        val previousDataDir = dataDirField.get(node)
+        val previousBackend = backendField.get(node)
+        val previousActive = activeField.get(node)
+        val previousFlow = flow.value
+        val previousPrefsActive = prefs(node).getString("active_wallet_name_MAINNET", null)
+        val previousOfflineFactory = node.createOfflineWalletRuntime
+        val tempDataDir = java.nio.file.Files.createTempDirectory("offline-passkey-empty").toFile()
+        try {
+            File(tempDataDir, "stohn-wallet").apply {
+                mkdirs()
+                File(this, "wallet.dat").writeText("wallet")
+            }
+            dataDirField.set(node, tempDataDir)
+            backendField.set(node, null)
+            activeField.set(node, "stohn-wallet")
+            flow.value = "stohn-wallet"
+            prefs(node).edit().putString("active_wallet_name_MAINNET", "stohn-wallet").commit()
+            val fakeRuntime = WalletBackend(emptyList(), emptyList(), dataDir = tempDataDir).apply {
+                infoOutput = "Format: sqlite, encrypted with mkey"
+                dumpContents = org.stohncoin.wallet.wallet.CoreMasterKeyFixture.dumpFor("offline passkey")
+            }
+            node.createOfflineWalletRuntime = { fakeRuntime }
+
+            assertEquals(true, kotlinx.coroutines.runBlocking { node.walletIsEncrypted("stohn-wallet") })
+            assertFalse(
+                "an empty passkey must not be accepted while stopped",
+                kotlinx.coroutines.runBlocking {
+                    node.verifyWalletPassphrase("stohn-wallet", charArrayOf())
+                }
+            )
+        } finally {
+            node.createOfflineWalletRuntime = previousOfflineFactory
+            dataDirField.set(node, previousDataDir)
+            backendField.set(node, previousBackend)
+            activeField.set(node, previousActive)
+            flow.value = previousFlow
+            prefs(node).edit().apply {
+                if (previousPrefsActive == null) remove("active_wallet_name_MAINNET")
+                else putString("active_wallet_name_MAINNET", previousPrefsActive)
+            }.commit()
+            tempDataDir.deleteRecursively()
+        }
+    }
+
 }
