@@ -913,19 +913,19 @@ fun StohnWalletScreen(
                                                     "Could not delete wallet $name: ${result.warning ?: "unknown error"}",
                                                     Toast.LENGTH_LONG
                                                 ).show()
-                                                return@launch
-                                            }
-                                            val message = deleteWalletToastMessage(
-                                                name,
-                                                result.appDataCleared,
-                                                result.activeWalletSwitched
-                                            )
-                                            val duration = if (result.appDataCleared && result.activeWalletSwitched) {
-                                                Toast.LENGTH_SHORT
                                             } else {
-                                                Toast.LENGTH_LONG
+                                                val message = deleteWalletToastMessage(
+                                                    name,
+                                                    result.appDataCleared,
+                                                    result.activeWalletSwitched
+                                                )
+                                                val duration = if (result.appDataCleared && result.activeWalletSwitched) {
+                                                    Toast.LENGTH_SHORT
+                                                } else {
+                                                    Toast.LENGTH_LONG
+                                                }
+                                                Toast.makeText(context, message, duration).show()
                                             }
-                                            Toast.makeText(context, message, duration).show()
                                         }
                                         .onFailure { Toast.makeText(context, "Could not delete wallet: ${it.message}", Toast.LENGTH_LONG).show() }
                                     reloadWallets()
